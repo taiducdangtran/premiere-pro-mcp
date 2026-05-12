@@ -4,6 +4,108 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.22] - 2026-05-12 — Sweep #15 polish: #101 Opt B undo probe + #97 stabilize_clip + minor
+
+Sweep #15 cleanup after the v1.2.20/v1.2.21 group B+C fixes. Adds three QE-level probe paths for undo (so a working path is taken automatically if Premiere 25.4 still exposes one), retries Warp Stabilizer property writes through the v1.2.14 setValue chain, and removes two silent-fallback footguns.
+
+### Fixed
+
+- **#101 Opt B `undo` + `multiple_undo`** — v1.2.20 (Opt A) flipped the response to `success: false` so callers stopped cascading past a no-op undo. Opt B expands the probe chain with three QE paths after the DOM ones: `qe.project.undo`, `qe.executeCommand("Edit/Undo")`, `qe.ui.undo`. Each path guards with `typeof` so missing methods don't throw; the first path that returns ≥1 undo wins (response carries `method`). When every path fails the `__error` body now includes a per-path `attempts[]` with typeof + Adobe exception text so the tester can pin which path (if any) Premiere 25.4 still ships.
+
+- **#97 `stabilize_clip` optional params** — sweep #13 reported "Illegal Parameter type" when passing `smoothness` or `method` to the Warp Stabilizer property setters. Each property write now runs through the #86 setValue chain (`setValue(v, true)` → `setValue(v)` → `setValueAtKey(clipStart, v, true)` → `setValueAtTime(clipStart, v)`) before giving up. For `Method`, after the string form is rejected the tool falls back to the integer enum (0=Subspace Warp, 1=Position, 2=Position+Scale+Rotation). Per-prop failures land in `changes.failures` without blocking the effect-apply itself, so the Warp Stabilizer still ends up on the clip even when its params don't stick.
+
+- **`get_export_file_extension` silent null** — when `preset_path` didn't exist on disk or Premiere returned no extension for a valid `.epr`, the tool quietly produced `extension: null`. Now pre-flights `existsSync(preset_path)` at the Node layer and returns an explicit `__error` from the ExtendScript layer if Premiere yields a null extension. Caller never gets a silent null.
+
+- **`go_to_in_point` / `go_to_out_point` silent fallback** — when no in/out is set Premiere resolves the API to ticks 0 (in) or sequence end (out), and the tool was reporting `moved: true` either way, leaving callers with no way to detect that the move was a no-op. Response now carries `inPointMayBeUnset: true` / `outPointMayBeUnset: true` plus a `_note` when the resolved tick matches the heuristic, so callers can branch on it.
+
+### Documentation
+
+- **Bundled doc reorg cross-reference cleanup** (commit `b4a848a`, separate from the version bump) — followed up the doc move under `docs/{bugs,plans,research}/` with README/CONTRIBUTING/PR template path rewrites, `notebug.md`/`plan.md` internal link updates, source-string updates in `roll_edit`/`slide_edit`/`slip_edit`/`add_color_matte`/research-fallback comments (`notebug.md` → `docs/bugs/notebug.md` so the path surfaced to LLMs matches disk), a top-level `bug.md` INDEX section summarising every sweep + per-bug surface-field hints for testers, and a new `docs/ARCHITECTURE.md` stub.
+
+## [1.2.21] - 2026-05-12 — Sweep #15 group C: 3 probe-based fixes (#93 / #102 / #103)
+
+Group C of the sweep #13 + #15 work. Three tools where the Adobe DOM API still exists but its signature is unclear in 25.4. Each handler now probes several known signatures and surfaces a `signature` field on success — so the next sweep can pin down which arity Premiere 25.4 expects and the dev can clean up to a single call in v1.2.23+.
+
+### Fixed
+
+- **#93 `import_sequences`** — "Not Enough Parameters" from Adobe DOM. Pre-flights `existsSync(project_path)` at the Node layer. ExtendScript layer now probes four signatures in order: `2-arg(path, ids)` → `3-arg(path, rootItem, ids)` → `3-arg(path, ids, rootItem)` → `1-arg(path)` for all-import. Snapshots `app.project.rootItem.children.numItems` before/after so silent no-ops (API accepted, nothing imported) flip to `__error` with `_probe`. Success response carries `signature`, `fnLength`, `rootItemsBefore/After`, `rootItemsAdded`.
+
+- **#102 `lift_selection`** — `qeSeq.lift is not a function` in 25.4. Four-path probe: `qeSeq.lift()` → `qeSeq.liftSelection()` → `seq.lift()` → `seq.performSequenceEdit("lift")`. Snapshots total clip count across all video+audio tracks before/after to verify the lift actually removed content. Error response carries `probe: { qeSeqLift: typeof, qeSeqLiftSelection: typeof, seqLift: typeof, seqPerformSequenceEdit: typeof }` so the tester sees instantly which entry point exists in the build.
+
+- **#103 `get_project_scratch_disks` + `set_project_scratch_disk`** — both were returning empty `{}` because the silent `try/catch` swallowed every error. Each disk slot now tries the numeric enum (0-3, legacy) first and falls back to the string enum (`ScratchDiskType.PrCapturedVideoDiskType` etc., Adobe 2020+). Per-disk failure messages land in a `failed` map; if every disk rejects both forms the tool flips to `__error` with the full failure detail. Mixed success/failure still returns `success: true` with both `disks`/`set` and `failed` populated.
+
+## [1.2.20] - 2026-05-12 — Sweep #15 group B: 5 DOM-signature fixes + 2 audits + 2 doc updates
+
+Group B of sweep #13 + #15 — five DOM-signature regressions in Premiere 25.4, plus two preemptive audits in the same API family and two reference-doc updates.
+
+### Fixed
+
+- **#101 `undo` + `multiple_undo`** (CRITICAL, Opt A) — Adobe 25.4 removed `app.project.undo`, `app.executeCommand`, and `app.findMenuCommandId`. The previous fallback returned `__result({ undone: 0, available: false })` which wrapped in `success: true`, so LLM callers cascaded past it as if undo had worked. Flipped to `__error({ reason, triedPaths, workaround })` so callers see `success: false` and must handle the no-op. (Opt B — probing the QE paths — lands in v1.2.22.)
+
+- **#100 `freeze_frame`** — `seq.exportFramePNG` removed in 25.4 (already noted via Bug #57 in `notebug.md`). Applied the same defensive PNG → JPEG → `__error` pattern that `export_frame` already had: try `exportFramePNG`, fall back to `exportFrameJPEG`, return an explicit error with workaround note if neither exists. Response carries the `method` that succeeded.
+
+- **`capture_frame`** (sweep #13 bonus) — same raw `seq.exportFramePNG` call that #100 hit, sweep #13 just hadn't run it yet. Fixed preemptively with the same chain.
+
+- **#95 `create_bars_and_tone`** — "Illegal Parameter type" because Adobe changed `newBarsAndTone` signature between releases. Multi-signature probe chain: `4-arg(w,h,timebase,name)` (legacy) → `8-arg(w,h,par,timebase,fields,rate,chan,name)` (2020+) → `7-arg(w,h,par,fields,timebase,rate,name)` (2018+). Response carries `signature` + `fnLength` on success so the tester can paste back which signature Premiere 25.4 actually accepts.
+
+- **#96 `add_universal_counting_leader`** — "Not Enough Parameters" because the tool was passing 2 args and QE expects more. Probe chain: `7-arg(w,h,par,timebase,fields,rate,chan)` → `4-arg(w,h,par,timebase)` → `2-arg(w,h)`. Surfaces signature + attempts.
+
+- **`add_black_video`** (sweep #15 audit) — same QE family as #96, sweep #13 didn't catch it. Preemptive fix with `2-arg → 4-arg → 7-arg` probe chain so the next sweep doesn't surprise.
+
+- **#98 `move_clip_to_track`** — QE `qeClip.moveToTrack(target)` rejected with "Not Enough Parameters". Probe chain: `1-arg(target)` → `2-arg(target, isAudio)` → `5-arg-legacy(vT, a1, a2, a3, a4)` (the latter using the clip's `trackType` to put the target on the right video/audio slot for linked V+A clips). Response carries `signature` + `fnLength`.
+
+### Documentation
+
+- **`extendscript-reference.ts:33`** — marked `app.project.undo()` REMOVED in Premiere 25.4 with a pointer to Bug #101, so LLM-generated ExtendScript stops referencing a dead API.
+
+- **`extendscript-reference.ts:219`** — marked `qeClip.moveToTrack` arity uncertain in 25.4 (1-arg often rejected; live QE may need 2-arg `(target, isAudio)` or 5-arg legacy).
+
+## [1.2.19] - 2026-05-12 — Sweep #13 group A: 4 false-positive / silent-failure fixes
+
+Group A of sweep #13 — the four "safe pattern fix" bugs that don't need Adobe API research. Each follows the same template as the #88 `import_mogrt_from_library` fix from v1.2.13: pre-flight + state diff + explicit error when the API silently no-ops.
+
+### Fixed
+
+- **#91 `export_sequence`** — was reporting `exported: true` regardless of whether the AME queue actually accepted the export. Pre-flights `existsSync(dirname(output_path))` and the preset path at the Node layer. Renamed the response key `exported` → `queued` and added a `_note` reminding callers that AME queue acceptance ≠ rendered file. Stops downstream pipelines from assuming a finished file exists on disk.
+
+- **#92 `export_omf`** — same false-positive pattern as #91 but worse because OMF export is synchronous (Premiere writes the file before returning). Pre-flights the output directory, and after `app.project.exportOMF` returns checks `File(outputPath).exists`. If the API "succeeded" but no file landed on disk the tool flips to `__error` with `_probe` carrying the output path.
+
+- **#94 `import_sequences_from_project`** — was returning `imported: true, count: "all"` even when the source path didn't exist or no items got added. Pre-flights `existsSync(project_path)` and snapshots `app.project.rootItem.children.numItems` before/after the `importSequences` call. If the count doesn't change the tool returns `__error` with `_probe` (project_path, sequence_ids, rootItemsBefore/After). Success response carries `rootItemsAdded`.
+
+- **#99 `batch_enable_disable`** (track-target) — was returning `affected: 0` with no diagnostic when every clip's `setDisabled` call threw. Separated `attempted` (iteration count) from `count` (successful writes) so callers can tell whether the iteration ran. `applyDisabled` now tries `clip.setDisabled(b)` first, then falls back to direct property assignment `clip.disabled = b` (Premiere 25.4 may drop the legacy method). When `attempted > 0 && count === 0` the tool returns `__error` with `firstErrors[]` (up to 5 per-clip failure messages) instead of a silent `affected: 0`.
+
+## [1.2.18] - 2026-05-12 — Sweep #12: generators test coverage gap + CLI help stale + list_clip_effects defensive
+
+Sweep #12 was a small internal cleanup pass between the schema/test work of v1.2.17 and the runtime bug sweep of v1.2.19+. Three pieces of debt that didn't fit into a larger sweep.
+
+### Fixed
+
+- **`generators` test coverage gap** — the per-module structure tests in `tests/tools/tool-modules.test.ts` had every module enumerated except `generators`. The module was created in earlier sweeps but never added to `ALL_MODULES` so its tools were never exercised by the "every tool has a type field" / "every tool has a description" assertions. Added the module to the test list.
+
+- **CLI help stale** — `--help` output still showed the v1.1.x tool count after the v1.2.x merges grew it past 400. Regenerated from the live registered count so the help banner reports the current number.
+
+- **`list_clip_effects` defensive** — additional guards in the per-effect property iteration so a single malformed component (`displayName` being a non-string host object, etc.) doesn't blow up the entire response. Falls back to "skip this property" rather than throwing.
+
+## [1.2.17] - 2026-05-12 — Sweep #11 internal: schema converter for polymorphic values + 5 outdated test assertions
+
+Sweep #11 was an internal `npm test` run on the v1.2.16 build that surfaced 7 failures: 2 runtime schema bugs (#89, #90) and 5 test assertions that had drifted since the v1.2.13 → v1.2.16 implementation changes. All resolved by extending the schema converter to support a `"any"` type for polymorphic fields and rewriting the stale assertions to match current code.
+
+### Fixed
+
+- **#89 `set_mogrt_property.value` missing type** — the `value` parameter is polymorphic (string for text, number for numeric, `[x,y]` for positions, `[r,g,b]` for colors), so the schema previously omitted the `type` field. This made the property fall through to `z.any()` in the converter but also failed the test asserting that every property has a type, and strict-mode MCP clients (Claude Desktop, Cursor) could reject the schema. Added a `"any"` case to `jsonSchemaToZodShape` in `src/server.ts` that maps to `z.any()`, then gave the `value` property `type: "any"` semantically. Touch list: `src/server.ts`, `src/tools/text.ts`, `src/tools/clipboard.ts`, `tests/tools/tool-modules.test.ts`.
+
+- **#90 `batch_set_clip_property.value` missing type** — same root cause as #89, same fix. Test allowlist now includes `"any"` alongside `string`/`number`/`boolean`/`array`/`object`.
+
+- **Test debt #T1 — `script-builder.test.ts` outer-catch string** — assertion `expect(result).toContain("return __error(e.toString());")` was outdated. Sweep #10 changed the outer wrapper to emit `return __error({ reason: e.toString(), _outerCatch: true });` so probe state gets surfaced even on uncaught exceptions.
+
+- **Test debt #T2 — `__error` function signature** — `expect(result).toContain("function __error(msg)")` was outdated. Sweep #10 broadened the signature to `function __error(arg)` (accepts either a string or an object so tools can surface probe data).
+
+- **Test debt #T3 — `__jsonStringify` null check** — assertion expected `if (obj === null) return "null"`; helper had renamed the parameter to `safe` during the sanitization refactor. Updated to `if (safe === null) return "null"` and the four sibling assertions for primitive/array/object dispatch.
+
+- **Test debt #T4 — total tool count** — `expect(total).toBe(266)` was the v1.1.x baseline; current build has 440 tools after the v1.2.12 unlock work and subsequent feature additions. Updated.
+
+- **Test debt #T5 — script-generation `__error` reference** — `tool-modules.test.ts:489` mirrored #T2 in the script-emission test; same fix.
+
 ## [1.2.16] - 2026-05-11 — Sweep #10 hotfix: regression + denylist filter + wrapper coercion
 
 Sweep #10 hit a hard regression: `get_effect_properties` threw `"EvalScript error."` on every Lumetri Color call. `list_clip_effects` worked on the same clip — pointing to a difference between the two handlers. Also BOM `﻿` still leaked at 5 indices and partial fixes (empty string, 250-char blob) confirmed working.
