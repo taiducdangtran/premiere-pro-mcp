@@ -417,9 +417,18 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
             catch(e2) {}
           }
           if (!method) {
-            return __error({
-              reason: "capture_frame: seq.exportFramePNG and exportFrameJPEG both unavailable in this Premiere build (removed in 25.4).",
-              workaround: "Use File > Export > Frame in the UI."
+            // Sweep #18 fix (v1.2.23): __error → __result({failed:true,
+            // deprecated:true}) for consistent permanent-removal signalling.
+            return __result({
+              failed: true,
+              deprecated: true,
+              tool: "capture_frame",
+              error: "seq.exportFramePNG and exportFrameJPEG both unavailable in this Premiere build (removed in 25.4).",
+              workaround: "Use File > Export > Frame in the Premiere UI.",
+              probe: {
+                exportFramePNG: typeof seq.exportFramePNG,
+                exportFrameJPEG: typeof seq.exportFrameJPEG
+              }
             });
           }
 
@@ -533,11 +542,14 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
 
           // Verify the OMF actually landed on disk before reporting success.
           // exportOMF is synchronous (unlike AME queue), so the file should exist immediately.
+          // Sweep #18 fix (v1.2.23): __error → __result({failed:true}) so the
+          // _probe field survives MCP transport.
           var outFile = new File("${escapeForExtendScript(outputPath)}");
           if (!outFile.exists) {
-            return __error({
-              reason: "export_omf: API returned without error but the OMF file was not written to disk. " +
-                      "Verify output path is writable and the sequence has audio tracks.",
+            return __result({
+              failed: true,
+              tool: "export_omf",
+              error: "API returned without error but the OMF file was not written to disk. Verify output path is writable and the sequence has audio tracks.",
               _probe: { outputPath: "${escapeForExtendScript(outputPath)}" }
             });
           }

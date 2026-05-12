@@ -1520,12 +1520,10 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
           var clip = result.clip;
           var changes = { stabilized: true };
           ${args.smoothness !== undefined || args.method !== undefined ? `
-          // Bug #97 fix (v1.2.22): "Illegal Parameter type" when Adobe Warp Stabilizer
-          // property setters reject the value. Smoothness is numeric; Method may
-          // be an enum-index rather than a string. Try multiple setter shapes —
-          // setValue(v,true) → setValue(v) → setValueAtKey(time,v,true) → integer
-          // fallback for Method — and capture per-prop errors in changes.failures.
-          var METHOD_INDEX = { "Subspace Warp": 0, "Position": 1, "Position, Scale, Rotation": 2 };
+          // Bug #97 (v1.2.22 + v1.2.23 pin): sweep #18 confirmed methodSignature
+          // "string" works on Premiere 25.4 — int-enum fallback removed. The
+          // setValue chain is kept because individual property writes can still
+          // need the time-based variants for some clip states.
           var clipStartTicks = clip.start && clip.start.ticks ? clip.start.ticks : "0";
           var failures = [];
 
@@ -1552,19 +1550,9 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
                 ${args.method !== undefined ? `
                 if (prop.displayName === "Method") {
                   var methodStr = "${escapeForExtendScript(args.method)}";
-                  var methodIdx = METHOD_INDEX[methodStr];
-                  // Try string first, then integer enum index
-                  var fMethod = tryProp(prop, methodStr, "Method(string)");
-                  if (fMethod && methodIdx !== undefined) {
-                    var fMethodInt = tryProp(prop, methodIdx, "Method(int)");
-                    if (!fMethodInt) { changes.method = methodStr; changes.methodSignature = "int(" + methodIdx + ")"; }
-                    else failures.push({ label: "Method", errors: fMethod.errors.concat(fMethodInt.errors) });
-                  } else if (!fMethod) {
-                    changes.method = methodStr;
-                    changes.methodSignature = "string";
-                  } else {
-                    failures.push(fMethod);
-                  }
+                  var fMethod = tryProp(prop, methodStr, "Method");
+                  if (fMethod) failures.push(fMethod);
+                  else changes.method = methodStr;
                 }` : ""}
               }
               break;

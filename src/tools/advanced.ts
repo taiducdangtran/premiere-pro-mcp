@@ -159,10 +159,17 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           });
 
           if (!sig) {
-            return __error({
-              reason: "move_clip_to_track: every known qeClip.moveToTrack signature was rejected by Premiere 25.4.",
+            // Sweep #18 fix (v1.2.23): __error → __result({failed:true}) so
+            // attempts[] reaches the tester.
+            return __result({
+              failed: true,
+              tool: "move_clip_to_track",
+              error: "every known qeClip.moveToTrack signature was rejected by Premiere 25.4.",
               fnLength: fnLength,
-              attempts: attempts
+              attempts: attempts,
+              clipName: result.clip.name,
+              targetTrackIndex: target,
+              trackType: result.trackType
             });
           }
           return __result({

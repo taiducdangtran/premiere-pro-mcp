@@ -41,8 +41,12 @@ export function getGeneratorTools(bridgeOptions: BridgeOptions) {
           });
 
           if (!sig) {
-            return __error({
-              reason: "add_black_video: every known newBlackVideo signature was rejected by Premiere 25.4 QE.",
+            // Sweep #18 fix (v1.2.23): __error → __result({failed:true}) so
+            // attempts[] reaches the tester.
+            return __result({
+              failed: true,
+              tool: "add_black_video",
+              error: "every known newBlackVideo signature was rejected by Premiere 25.4 QE.",
               fnLength: fnLength,
               attempts: attempts
             });
@@ -170,8 +174,13 @@ export function getGeneratorTools(bridgeOptions: BridgeOptions) {
           });
 
           if (!sig) {
-            return __error({
-              reason: "add_universal_counting_leader: every known newUniversalCountingLeader signature was rejected by Premiere 25.4 QE.",
+            // Sweep #18 fix (v1.2.23): __error swallowed attempts[]. Switch to
+            // __result({failed:true}) so the per-signature error array reaches
+            // the tester for v1.2.24+ signature pinning.
+            return __result({
+              failed: true,
+              tool: "add_universal_counting_leader",
+              error: "every known newUniversalCountingLeader signature was rejected by Premiere 25.4 QE.",
               fnLength: fnLength,
               attempts: attempts
             });

@@ -326,9 +326,19 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
             catch(e2) {}
           }
           if (!method) {
-            return __error({
-              reason: "freeze_frame: seq.exportFramePNG and exportFrameJPEG both unavailable in this Premiere build (removed in 25.4).",
-              workaround: "Use capture_frame tool (returns base64) or File > Export > Frame in the UI."
+            // Sweep #18 fix (v1.2.23): __error → __result({failed:true,
+            // deprecated:true}) so callers can detect a permanent removal
+            // distinct from a transient error.
+            return __result({
+              failed: true,
+              deprecated: true,
+              tool: "freeze_frame",
+              error: "seq.exportFramePNG and exportFrameJPEG both unavailable in this Premiere build (removed in 25.4).",
+              workaround: "Use File > Export > Frame in the Premiere UI; no MCP equivalent until Adobe restores a frame-export API.",
+              probe: {
+                exportFramePNG: typeof seq.exportFramePNG,
+                exportFrameJPEG: typeof seq.exportFrameJPEG
+              }
             });
           }
 
@@ -683,8 +693,12 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
 
           var clipsAfter = countClips();
           if (!sig) {
-            return __error({
-              reason: "lift_selection: no working lift API found in Premiere 25.4.",
+            // Sweep #18 fix (v1.2.23): __error → __result({failed:true}) so
+            // probe map + attempts[] reach the tester.
+            return __result({
+              failed: true,
+              tool: "lift_selection",
+              error: "no working lift API found in Premiere 25.4.",
               workaround: "Set sequence in/out points then use Edit > Lift in the UI (shortcut Cmd/Ctrl+;).",
               attempts: attempts,
               clipsBefore: clipsBefore,
@@ -1209,8 +1223,11 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
           var project = app.project;
           if (!project) return __error("No project open");
           if (typeof project.setScratchDiskPath !== "function") {
-            return __error({
-              reason: "set_project_scratch_disk: project.setScratchDiskPath is not a function in this Premiere build.",
+            // Sweep #18 fix (v1.2.23): switch to __result({failed:true}).
+            return __result({
+              failed: true,
+              tool: "set_project_scratch_disk",
+              error: "project.setScratchDiskPath is not a function in this Premiere build (removed in 25.4).",
               probe: { typeOfFn: typeof project.setScratchDiskPath }
             });
           }
@@ -1244,12 +1261,16 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
           var nSet = 0; for (var k in set) if (set.hasOwnProperty(k)) nSet++;
           var nFailed = 0; for (var k2 in failed) if (failed.hasOwnProperty(k2)) nFailed++;
           if (nSet === 0 && nFailed > 0) {
-            return __error({
-              reason: "set_project_scratch_disk: every setScratchDiskPath call was rejected (both numeric and string disk-type forms).",
-              failed: failed
+            // Sweep #18 fix (v1.2.23): __error → __result({failed:true}) so the
+            // per-disk failure detail reaches the tester for v1.2.24+ enum work.
+            return __result({
+              failed: true,
+              tool: "set_project_scratch_disk",
+              error: "every setScratchDiskPath call was rejected (both numeric and string disk-type forms).",
+              failedDetail: failed
             });
           }
-          return __result({ set: set, failed: nFailed > 0 ? failed : undefined });
+          return __result({ set: set, failedDetail: nFailed > 0 ? failed : undefined });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -1265,8 +1286,13 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
           var project = app.project;
           if (!project) return __error("No project open");
           if (typeof project.getScratchDiskPath !== "function") {
-            return __error({
-              reason: "get_project_scratch_disks: project.getScratchDiskPath is not a function in this Premiere build.",
+            // Sweep #18 fix (v1.2.23): switch to __result({failed:true}). The
+            // tester confirmed this branch fires on 25.4 (API removed) — surface
+            // it cleanly instead of as a thrown error.
+            return __result({
+              failed: true,
+              tool: "get_project_scratch_disks",
+              error: "project.getScratchDiskPath is not a function in this Premiere build (removed in 25.4).",
               probe: { typeOfFn: typeof project.getScratchDiskPath }
             });
           }
@@ -1300,12 +1326,15 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
           var nGot = 0; for (var k in disks) if (disks.hasOwnProperty(k)) nGot++;
           var nFailed = 0; for (var k2 in failed) if (failed.hasOwnProperty(k2)) nFailed++;
           if (nGot === 0 && nFailed > 0) {
-            return __error({
-              reason: "get_project_scratch_disks: every getScratchDiskPath call was rejected (both numeric and string disk-type forms).",
-              failed: failed
+            // Sweep #18 fix (v1.2.23): __error → __result({failed:true}).
+            return __result({
+              failed: true,
+              tool: "get_project_scratch_disks",
+              error: "every getScratchDiskPath call was rejected (both numeric and string disk-type forms).",
+              failedDetail: failed
             });
           }
-          return __result({ disks: disks, failed: nFailed > 0 ? failed : undefined });
+          return __result({ disks: disks, failedDetail: nFailed > 0 ? failed : undefined });
         `);
         return sendCommand(script, bridgeOptions);
       },

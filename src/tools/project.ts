@@ -100,94 +100,34 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
       handler: async (args: { count?: number }) => {
         const count = args.count || 1;
         const script = buildToolScript(`
-          // Bug #101 Opt B (v1.2.22): expand the probe chain with three QE-level paths
-          // (qe.project.undo, qe.executeCommand, qe.ui.undo). Each is guarded by a
-          // typeof check so missing methods don't throw; any path that works wins.
-          // Falls back to __error with full triedPaths + probe map if all fail.
+          // Bug #101 (v1.2.23 pin): sweep #18 confirmed qe.project.undo is the
+          // only working path on Premiere 25.4. v1.2.22 probed five paths;
+          // pinned to the single working one. Falls back to __error if QE
+          // isn't available or every call throws.
+          app.enableQE();
+          if (!qe || !qe.project || typeof qe.project.undo !== "function") {
+            return __error({
+              reason: "undo API unavailable: qe.project.undo is missing in this Premiere build (verified missing in pre-25.4 builds; required for sweep #18 path).",
+              available: false,
+              workaround: "Press Cmd/Ctrl+Z in the Premiere UI manually.",
+              probe: { qeProjectUndo: qe && qe.project ? typeof qe.project.undo : "qe.project missing" }
+            });
+          }
           var undone = 0;
-          var attempts = [];
-
-          // Path 1: app.project.undo() — legacy
-          if (typeof app.project.undo === "function") {
-            attempts.push("app.project.undo: function");
-            for (var i = 0; i < ${count}; i++) {
-              try { app.project.undo(); undone++; } catch(e1) { break; }
-            }
-            if (undone > 0) return __result({ undone: undone, method: "app.project.undo" });
-            attempts.push("app.project.undo: defined but all calls threw");
-          } else {
-            attempts.push("app.project.undo: " + (typeof app.project.undo));
+          var lastError = null;
+          for (var i = 0; i < ${count}; i++) {
+            try { qe.project.undo(); undone++; }
+            catch(e) { lastError = e.toString(); break; }
           }
-
-          // Path 2: app.executeCommand(findMenuCommandId("Undo"))
-          if (typeof app.executeCommand === "function" && typeof app.findMenuCommandId === "function") {
-            attempts.push("app.executeCommand+findMenuCommandId: function");
-            try {
-              var cmdId = app.findMenuCommandId("Undo");
-              if (cmdId) {
-                for (var j = 0; j < ${count}; j++) {
-                  try { app.executeCommand(cmdId); undone++; } catch(e2) { break; }
-                }
-                if (undone > 0) return __result({ undone: undone, method: "app.executeCommand" });
-              }
-              attempts.push("app.executeCommand: cmdId=" + cmdId + " — no effect");
-            } catch(e2b) { attempts.push("app.executeCommand: " + e2b.toString()); }
-          } else {
-            attempts.push("app.executeCommand: " + (typeof app.executeCommand) +
-                         "; findMenuCommandId: " + (typeof app.findMenuCommandId));
+          if (undone === 0) {
+            return __error({
+              reason: "undo: qe.project.undo threw on the first call.",
+              undone: 0,
+              lastError: lastError,
+              workaround: "Press Cmd/Ctrl+Z in the Premiere UI manually."
+            });
           }
-
-          // Path 3: qe.project.undo()
-          try {
-            app.enableQE();
-            if (qe && qe.project && typeof qe.project.undo === "function") {
-              attempts.push("qe.project.undo: function");
-              for (var k = 0; k < ${count}; k++) {
-                try { qe.project.undo(); undone++; } catch(e3) { break; }
-              }
-              if (undone > 0) return __result({ undone: undone, method: "qe.project.undo" });
-              attempts.push("qe.project.undo: defined but all calls threw");
-            } else {
-              attempts.push("qe.project.undo: " + (qe && qe.project ? typeof qe.project.undo : "qe.project missing"));
-            }
-          } catch(eQE) { attempts.push("qe.project.undo (enableQE failed): " + eQE.toString()); }
-
-          // Path 4: qe.executeCommand("Edit/Undo") — undocumented menu invocation
-          try {
-            if (qe && typeof qe.executeCommand === "function") {
-              attempts.push("qe.executeCommand: function");
-              for (var m = 0; m < ${count}; m++) {
-                try { qe.executeCommand("Edit/Undo"); undone++; } catch(e4) { break; }
-              }
-              if (undone > 0) return __result({ undone: undone, method: "qe.executeCommand" });
-              attempts.push("qe.executeCommand('Edit/Undo'): all calls threw");
-            } else {
-              attempts.push("qe.executeCommand: " + (qe ? typeof qe.executeCommand : "qe missing"));
-            }
-          } catch(eQC) { attempts.push("qe.executeCommand: " + eQC.toString()); }
-
-          // Path 5: qe.ui.undo() — undocumented UI-level invocation
-          try {
-            if (qe && qe.ui && typeof qe.ui.undo === "function") {
-              attempts.push("qe.ui.undo: function");
-              for (var n = 0; n < ${count}; n++) {
-                try { qe.ui.undo(); undone++; } catch(e5) { break; }
-              }
-              if (undone > 0) return __result({ undone: undone, method: "qe.ui.undo" });
-              attempts.push("qe.ui.undo: defined but all calls threw");
-            } else {
-              attempts.push("qe.ui.undo: " + (qe && qe.ui ? typeof qe.ui.undo : "qe.ui missing"));
-            }
-          } catch(eUU) { attempts.push("qe.ui.undo: " + eUU.toString()); }
-
-          return __error({
-            reason: "undo API removed in Premiere 25.4 — every probed path (DOM + QE) is unavailable or non-functional.",
-            undone: undone,
-            available: false,
-            triedPaths: ["app.project.undo", "app.executeCommand(findMenuCommandId('Undo'))", "qe.project.undo", "qe.executeCommand('Edit/Undo')", "qe.ui.undo"],
-            attempts: attempts,
-            workaround: "Press Cmd/Ctrl+Z in the Premiere UI manually."
-          });
+          return __result({ undone: undone, method: "qe.project.undo", requestedCount: ${count} });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -478,67 +418,47 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
         const path = escapeForExtendScript(args.project_path);
         const ids = JSON.stringify(args.sequence_ids ?? []);
         const script = buildToolScript(`
-          // Bug #93 fix (v1.2.20): "Not Enough Parameters" from Adobe DOM in 25.4.
-          // Probe several known importSequences signatures and pick the first one
-          // that doesn't throw. Snapshot rootItem count before/after to verify the
-          // call actually added items (some signatures may no-op silently).
+          // Bug #93 (v1.2.23 pin): sweep #18 confirmed the 2-arg(path, ids)
+          // signature works on Premiere 25.4. v1.2.21 probed four signatures;
+          // pinned to the single working one. State diff still runs to detect
+          // silent no-ops where the API accepts the call but adds nothing.
           var path = "${path}";
           var ids = ${ids};
-          var fn = app.project.importSequences;
-          if (typeof fn !== "function") {
-            return __error("import_sequences: app.project.importSequences is not a function in this Premiere build.");
-          }
-          var fnLength = fn.length;
-          var rootBefore = app.project.rootItem.children.numItems;
-          var attempts = [];
-
-          function trySig(label, fn) {
-            try { fn(); attempts.push(label + ": OK"); return label; }
-            catch(e) { attempts.push(label + ": " + e.toString()); return null; }
-          }
-
-          var sig = null;
-          // 2-arg(path, ids) — current implementation
-          if (!sig) sig = trySig("2-arg(path, ids)", function() {
-            app.project.importSequences(path, ids);
-          });
-          // 3-arg(path, targetBin, ids) — Adobe 2020+ pattern with bin first
-          if (!sig) sig = trySig("3-arg(path, rootItem, ids)", function() {
-            app.project.importSequences(path, app.project.rootItem, ids);
-          });
-          // 3-arg(path, ids, targetBin) — Adobe alt ordering
-          if (!sig) sig = trySig("3-arg(path, ids, rootItem)", function() {
-            app.project.importSequences(path, ids, app.project.rootItem);
-          });
-          // 1-arg(path) — old "import all" form
-          if (!sig && ids.length === 0) sig = trySig("1-arg(path)", function() {
-            app.project.importSequences(path);
-          });
-
-          var rootAfter = app.project.rootItem.children.numItems;
-          if (!sig) {
-            return __error({
-              reason: "import_sequences: every known importSequences signature was rejected by Premiere 25.4.",
-              fnLength: fnLength,
-              attempts: attempts,
-              rootItemsBefore: rootBefore,
-              rootItemsAfter: rootAfter
+          if (typeof app.project.importSequences !== "function") {
+            return __result({
+              failed: true,
+              tool: "import_sequences",
+              error: "app.project.importSequences is not a function in this Premiere build.",
+              probe: { typeOfFn: typeof app.project.importSequences }
             });
           }
+          var rootBefore = app.project.rootItem.children.numItems;
+          try {
+            app.project.importSequences(path, ids);
+          } catch(e) {
+            return __result({
+              failed: true,
+              tool: "import_sequences",
+              error: "importSequences(path, ids) threw: " + e.toString(),
+              signature: "2-arg(path, ids)",
+              rootItemsBefore: rootBefore
+            });
+          }
+          var rootAfter = app.project.rootItem.children.numItems;
           if (rootAfter === rootBefore) {
-            return __error({
-              reason: "import_sequences: API call accepted (signature " + sig + ") but no project items were added. " +
-                      "Likely sequence_ids did not match any sequence in the source project, or the source file is invalid.",
-              signature: sig,
-              fnLength: fnLength,
+            return __result({
+              failed: true,
+              tool: "import_sequences",
+              error: "API call accepted but no project items were added. Likely sequence_ids did not match any sequence in the source project, or the source file is invalid.",
+              signature: "2-arg(path, ids)",
               rootItemsBefore: rootBefore,
-              rootItemsAfter: rootAfter
+              rootItemsAfter: rootAfter,
+              rootItemsAdded: 0
             });
           }
           return __result({
             imported: true,
-            signature: sig,
-            fnLength: fnLength,
+            signature: "2-arg(path, ids)",
             sequenceIds: ids,
             rootItemsBefore: rootBefore,
             rootItemsAfter: rootAfter,
@@ -613,8 +533,14 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
           });
 
           if (!sig) {
-            return __error({
-              reason: "create_bars_and_tone: every known newBarsAndTone signature was rejected by Premiere 25.4.",
+            // Sweep #18 fix (v1.2.23): switch __error → __result({failed:true})
+            // so the structured attempts[] survives the MCP transport. Caller
+            // checks data.failed instead of response.success. Sweep tester
+            // pastes attempts[] back to dev for v1.2.24+ signature pinning.
+            return __result({
+              failed: true,
+              tool: "create_bars_and_tone",
+              error: "every known newBarsAndTone signature was rejected by Premiere 25.4.",
               fnLength: fnLength,
               attempts: attempts
             });
@@ -860,15 +786,18 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
             }
             var rootAfter = app.project.rootItem.children.numItems;
             if (rootAfter === rootBefore) {
-              return __error({
-                reason: "import_sequences_from_project: API returned without error but no new project items were added. " +
-                        "Likely sequence_ids did not match any sequence in the source project, or the source file is empty/invalid. " +
-                        "Pass an empty sequence_ids array to import all sequences.",
+              // Sweep #18 fix (v1.2.23): __error → __result({failed:true}) so
+              // _probe data survives MCP transport.
+              return __result({
+                failed: true,
+                tool: "import_sequences_from_project",
+                error: "API returned without error but no new project items were added. Likely sequence_ids did not match any sequence in the source project, or the source file is empty/invalid. Pass an empty sequence_ids array to import all sequences.",
                 _probe: {
                   projectPath: path,
                   sequenceIds: ids,
                   rootItemsBefore: rootBefore,
-                  rootItemsAfter: rootAfter
+                  rootItemsAfter: rootAfter,
+                  rootItemsAdded: 0
                 }
               });
             }

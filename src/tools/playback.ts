@@ -246,20 +246,31 @@ export function getPlaybackTools(bridgeOptions: BridgeOptions) {
       parameters: {},
       handler: async () => {
         const script = buildToolScript(`
-          // Minor fix (v1.2.22): previously fell back silently to ticks "0" when
-          // no in-point was set. Now flag the heuristic so caller can detect.
+          // Sweep #18 fix (v1.2.23): v1.2.22 checked ticks === "0" as the
+          // "unset" sentinel, but Premiere 25.4 returns ticks "-101606400000000000"
+          // (~ -400000 seconds, 4.6 days negative) when no in-point is set —
+          // the heuristic never triggered and -400000 leaked to callers. New
+          // heuristic: any negative tick is nonsense for a real position so
+          // treat it as "unset". The handler refuses to move the playhead
+          // there and returns failed:true with the sentinel info.
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
           var inTicks;
           try { inTicks = seq.getInPointAsTime().ticks; }
           catch (ex) { inTicks = seq.getInPoint(); }
-          seq.setPlayerPosition(inTicks);
-          var moved = { moved: true, positionSeconds: __ticksToSeconds(inTicks), inPointTicks: String(inTicks) };
-          if (String(inTicks) === "0") {
-            moved.inPointMayBeUnset = true;
-            moved._note = "In-point resolved to ticks 0 (sequence start). Sequence may have no explicit in-point set; verify with get_sequence_in_out_points before relying on this.";
+          var inTicksStr = String(inTicks);
+          if (inTicksStr.charAt(0) === "-") {
+            return __result({
+              failed: true,
+              moved: false,
+              inPointMayBeUnset: true,
+              inPointTicks: inTicksStr,
+              positionSeconds: __ticksToSeconds(inTicks),
+              _note: "Sequence has no in-point set (Premiere returned a negative-tick sentinel). Set an in-point first, or use go_to_start to move the playhead to ticks 0."
+            });
           }
-          return __result(moved);
+          seq.setPlayerPosition(inTicks);
+          return __result({ moved: true, positionSeconds: __ticksToSeconds(inTicks), inPointTicks: inTicksStr });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -270,18 +281,29 @@ export function getPlaybackTools(bridgeOptions: BridgeOptions) {
       parameters: {},
       handler: async () => {
         const script = buildToolScript(`
-          // Minor fix (v1.2.22): previously fell back silently to sequence end
-          // when no out-point was set. Now flag the heuristic.
+          // Sweep #18 fix (v1.2.23): same negative-tick sentinel logic as
+          // go_to_in_point. Also keeps the "out-point equals sequence end"
+          // heuristic for builds that return a positive sentinel.
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
           var outTicks;
           try { outTicks = seq.getOutPointAsTime().ticks; }
           catch (ex) { outTicks = seq.getOutPoint(); }
+          var outTicksStr = String(outTicks);
+          if (outTicksStr.charAt(0) === "-") {
+            return __result({
+              failed: true,
+              moved: false,
+              outPointMayBeUnset: true,
+              outPointTicks: outTicksStr,
+              positionSeconds: __ticksToSeconds(outTicks),
+              _note: "Sequence has no out-point set (Premiere returned a negative-tick sentinel). Set an out-point first, or use go_to_end to move the playhead to the sequence end."
+            });
+          }
           seq.setPlayerPosition(outTicks);
-          var moved = { moved: true, positionSeconds: __ticksToSeconds(outTicks), outPointTicks: String(outTicks) };
-          // If out-point equals sequence end, it's likely unset.
+          var moved = { moved: true, positionSeconds: __ticksToSeconds(outTicks), outPointTicks: outTicksStr };
           var seqEndTicks = seq.end && seq.end.ticks ? String(seq.end.ticks) : null;
-          if (seqEndTicks && String(outTicks) === seqEndTicks) {
+          if (seqEndTicks && outTicksStr === seqEndTicks) {
             moved.outPointMayBeUnset = true;
             moved._note = "Out-point resolved to sequence end. Sequence may have no explicit out-point set; verify with get_sequence_in_out_points before relying on this.";
           }

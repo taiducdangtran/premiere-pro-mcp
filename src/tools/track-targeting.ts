@@ -1161,9 +1161,15 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
           if (!encoder) return __error("Encoder not available");
 
           if (typeof encoder.getFormatList !== "function") {
+            // Sweep #18 fix (v1.2.23): add failed+deprecated flags so callers
+            // can distinguish a permanent API removal from a transient error.
             return __result({
+              failed: true,
+              deprecated: true,
+              tool: "get_encoder_presets",
               available: false,
-              note: "encoder.getFormatList removed in Premiere 25.4. Provide a known preset path directly to encode_file/encode_project_item, or use the AME UI to discover preset filenames.",
+              error: "encoder.getFormatList removed in Premiere 25.4.",
+              workaround: "Provide a known preset path directly to encode_file/encode_project_item, or use the AME UI to discover preset filenames.",
               presets: []
             });
           }
@@ -1297,87 +1303,33 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
       handler: async (args: { count?: number }) => {
         const count = args.count ?? 1;
         const script = buildToolScript(`
-          // Bug #101 Opt B (v1.2.22): mirror the expanded probe chain from src/tools/project.ts
-          // — try DOM and QE paths, surface attempts on failure.
+          // Bug #101 (v1.2.23 pin): mirror the pinned single-path version from
+          // src/tools/project.ts — sweep #18 confirmed qe.project.undo is the
+          // only working path on Premiere 25.4.
+          app.enableQE();
+          if (!qe || !qe.project || typeof qe.project.undo !== "function") {
+            return __error({
+              reason: "multiple_undo API unavailable: qe.project.undo is missing in this Premiere build.",
+              available: false,
+              workaround: "Hold Cmd/Ctrl+Z in the Premiere UI manually.",
+              probe: { qeProjectUndo: qe && qe.project ? typeof qe.project.undo : "qe.project missing" }
+            });
+          }
           var undone = 0;
-          var attempts = [];
-
-          if (typeof app.project.undo === "function") {
-            attempts.push("app.project.undo: function");
-            for (var i = 0; i < ${count}; i++) {
-              try { app.project.undo(); undone++; } catch(e1) { break; }
-            }
-            if (undone > 0) return __result({ undone: undone, method: "app.project.undo" });
-            attempts.push("app.project.undo: defined but all calls threw");
-          } else {
-            attempts.push("app.project.undo: " + (typeof app.project.undo));
+          var lastError = null;
+          for (var i = 0; i < ${count}; i++) {
+            try { qe.project.undo(); undone++; }
+            catch(e) { lastError = e.toString(); break; }
           }
-
-          if (typeof app.executeCommand === "function" && typeof app.findMenuCommandId === "function") {
-            attempts.push("app.executeCommand+findMenuCommandId: function");
-            try {
-              var cmdId = app.findMenuCommandId("Undo");
-              if (cmdId) {
-                for (var j = 0; j < ${count}; j++) {
-                  try { app.executeCommand(cmdId); undone++; } catch(e2) { break; }
-                }
-                if (undone > 0) return __result({ undone: undone, method: "app.executeCommand" });
-              }
-              attempts.push("app.executeCommand: cmdId=" + cmdId + " — no effect");
-            } catch(e2b) { attempts.push("app.executeCommand: " + e2b.toString()); }
-          } else {
-            attempts.push("app.executeCommand: " + (typeof app.executeCommand) +
-                         "; findMenuCommandId: " + (typeof app.findMenuCommandId));
+          if (undone === 0) {
+            return __error({
+              reason: "multiple_undo: qe.project.undo threw on the first call.",
+              undone: 0,
+              lastError: lastError,
+              workaround: "Hold Cmd/Ctrl+Z in the Premiere UI manually."
+            });
           }
-
-          try {
-            app.enableQE();
-            if (qe && qe.project && typeof qe.project.undo === "function") {
-              attempts.push("qe.project.undo: function");
-              for (var k = 0; k < ${count}; k++) {
-                try { qe.project.undo(); undone++; } catch(e3) { break; }
-              }
-              if (undone > 0) return __result({ undone: undone, method: "qe.project.undo" });
-              attempts.push("qe.project.undo: defined but all calls threw");
-            } else {
-              attempts.push("qe.project.undo: " + (qe && qe.project ? typeof qe.project.undo : "qe.project missing"));
-            }
-          } catch(eQE) { attempts.push("qe.project.undo (enableQE failed): " + eQE.toString()); }
-
-          try {
-            if (qe && typeof qe.executeCommand === "function") {
-              attempts.push("qe.executeCommand: function");
-              for (var m = 0; m < ${count}; m++) {
-                try { qe.executeCommand("Edit/Undo"); undone++; } catch(e4) { break; }
-              }
-              if (undone > 0) return __result({ undone: undone, method: "qe.executeCommand" });
-              attempts.push("qe.executeCommand('Edit/Undo'): all calls threw");
-            } else {
-              attempts.push("qe.executeCommand: " + (qe ? typeof qe.executeCommand : "qe missing"));
-            }
-          } catch(eQC) { attempts.push("qe.executeCommand: " + eQC.toString()); }
-
-          try {
-            if (qe && qe.ui && typeof qe.ui.undo === "function") {
-              attempts.push("qe.ui.undo: function");
-              for (var n = 0; n < ${count}; n++) {
-                try { qe.ui.undo(); undone++; } catch(e5) { break; }
-              }
-              if (undone > 0) return __result({ undone: undone, method: "qe.ui.undo" });
-              attempts.push("qe.ui.undo: defined but all calls threw");
-            } else {
-              attempts.push("qe.ui.undo: " + (qe && qe.ui ? typeof qe.ui.undo : "qe.ui missing"));
-            }
-          } catch(eUU) { attempts.push("qe.ui.undo: " + eUU.toString()); }
-
-          return __error({
-            reason: "multiple_undo API removed in Premiere 25.4 — every probed path (DOM + QE) is unavailable or non-functional.",
-            undone: undone,
-            available: false,
-            triedPaths: ["app.project.undo", "app.executeCommand(findMenuCommandId('Undo'))", "qe.project.undo", "qe.executeCommand('Edit/Undo')", "qe.ui.undo"],
-            attempts: attempts,
-            workaround: "Hold Cmd/Ctrl+Z in the Premiere UI manually."
-          });
+          return __result({ undone: undone, method: "qe.project.undo", requestedCount: ${count} });
         `);
         return sendCommand(script, bridgeOptions);
       },

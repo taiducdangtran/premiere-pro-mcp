@@ -18,8 +18,9 @@ Tester chạy retest cuối cùng sau commit `d86a5df` (v1.2.12) trên project "
 | **v1.2.20** | `1ca2250` | **#15 group B** | #95 #96 #98 #100 #101 (Opt A) + 2 audit + 2 doc | **9** | ✅ |
 | **v1.2.21** | `e32d3f0` | **#15 group C** | #93 #102 #103 — probe-based diagnostic | **3** | ✅ |
 | **v1.2.22** | `d898fd2` | **#15 polish** | #101 Opt B + #97 + 3 minor | **5** | ✅ |
+| — | (live retest) | **#18 tester** | v1.2.22 verify trên Premiere 25.4.1 | **6 PASS / 3 PARTIAL / 6 FAIL + 2 NEW bugs** | 🧪 |
 
-**Cumulative (sweep #13 + #15):** 13/13 bugs apply + 2 audit + 2 doc + 1 #101 Opt B + 1 #97 + 3 minor polish = **22 changes qua 4 versions**.
+**Cumulative (sweep #13 + #15):** 13/13 bugs apply + 2 audit + 2 doc + 1 #101 Opt B + 1 #97 + 3 minor polish = **22 changes qua 4 versions**. **Sweep #18 live retest:** xem section cuối file — 2 NEW bugs cần fix v1.2.23 + 7 handler refactor để surface `attempts[]`.
 
 ### Build & test status hiện tại
 
@@ -1545,3 +1546,202 @@ Sweep #13 minor cleanup. Build sạch, **295/295 tests PASS**.
 ### Hoàn tất sweep #13
 
 All 13 bugs + 2 audit + 2 doc + 1 #101 Opt B + 1 #97 + 3 minor polish đã apply qua **v1.2.19 → v1.2.22**. Sẵn sàng sweep #18 end-to-end verify trên Premiere 25.4 thật.
+
+---
+
+## ⚠️ Stale-process gotcha (2026-05-12, internal observation)
+
+Khi internal session re-run live sweep #13 trên `73704dc` (HEAD pre-v1.2.19), output reproduce y nguyên 13 bug đã document. Sau khi cross-check src, **tất cả 13 fix đã ở trong dist/** (build 22:58 cùng ngày) — nhưng MCP server process spawn lúc Claude Code startup, KHÔNG auto-reload khi `dist/` thay đổi.
+
+**Confirmation pattern:** undo response trong live = `{ undone: 0, available: false, note: "...workaround..." }` (legacy format). Code v1.2.22 `src/tools/project.ts:183-190` emit `{ reason, triedPaths[], attempts[], workaround }` (new format). Mismatch = stale process.
+
+**Action for tester sweep #18:**
+1. **Restart Claude Code** (or whatever host process spawns the MCP server) **trước** khi chạy retest. CEP plugin trong Premiere không cần reload — nó chỉ poll temp dir.
+2. Verify server đã reload bằng cách ping → check response shape (new vs legacy keys) trên một fail tool, hoặc đơn giản chạy 1 tool đã fix (vd. `export_sequence` với dir KHÔNG tồn tại → expect `success: false` + dir-not-exist error, KHÔNG phải `exported: true`).
+3. Chạy lại sweep #13 plan từ đầu, log result vào notebug.md (nếu PASS) hoặc bug.md sweep #18 section (nếu fail).
+
+**Why this matters:** mọi sweep #14/#16/#17/#18 deliverable phụ thuộc fresh MCP server. Stale process = test cũ code = false-positive bug reports lặp lại.
+
+---
+
+## 🧪 Sweep #18 LIVE RETEST RESULTS — v1.2.22 verify on Premiere 25.4.1 (2026-05-12)
+
+**Environment:** Premiere 25.4.1 build 3, project `Lò nướng.prproj`, test sequence `Dựng theo kịch bản Copy` (duplicate of 42-clip work sequence, auto-rolled-back via undo at end). Server confirmed **NOT stale** — undo returned new format `{undone, method: "qe.project.undo"}` ≠ legacy `{undone:0, available:false}`.
+
+**Methodology:** 1 invocation per tool, capture full response, check for fields promised in v1.2.19–v1.2.22 fix notes (signature/probe/attempts/method/_probe/_note).
+
+### Score (15 fixed tools tested + 4 bonus observations)
+
+| Category | Count | Tools |
+|----------|:-----:|-------|
+| ✅ FULL PASS — promised field surfaced | **6** | `duplicate_sequence`, `get_export_file_extension`, `batch_enable_disable`, `stabilize_clip`, `undo`/`multiple_undo`, `export_sequence` |
+| 🟡 PARTIAL — logic correct but field swallowed | **3** | `export_omf`, `import_sequences`, `import_sequences_from_project` |
+| ❌ FAIL — diagnostic missing or wrong heuristic | **6** | `get_project_scratch_disks`, `go_to_in_point`, `go_to_out_point`, `create_bars_and_tone`, `add_universal_counting_leader`, `add_black_video`, `move_clip_to_track`, `lift_selection` |
+| ⚠️ Adobe-removed API (not fixable in MCP) | **3+** | `freeze_frame`, `capture_frame`, `get_encoder_presets` |
+
+### ✅ FULL PASS — single working signatures dev có thể pin v1.2.23
+
+```json
+// stabilize_clip (#97)
+"changes": { "stabilized": true, "smoothness": 50, "method": "Subspace Warp", "methodSignature": "string" }
+// → string method path works, drop int(0) fallback
+
+// undo (#101) and multiple_undo
+{ "undone": 1, "method": "qe.project.undo" }
+// → only qe.project.undo path works; can drop the other 2 QE probes + DOM paths
+
+// import_sequences (#93) — embedded in error string
+"(signature 2-arg(path, ids))"
+// → 2-arg(path, ids) path works; can pin
+
+// export_sequence (#91)
+{ "queued": true, "outputPath": "...", "_note": "AME queue accepted..." }
+
+// duplicate_sequence (#76 pattern)
+{ "originalSequenceId", "newSequenceId", "activeSequenceId", "activeRestored": false }
+
+// batch_enable_disable (#99)
+{ "affected": 7, "attempted": 7, "enabled": false, "failures": 0 }
+```
+
+### 🟡 PARTIAL — fix logic works but JSON field bị nuốt
+
+Bug docs row 57 promise: *"Nếu tất cả paths fail, response carry `attempts[]` với typeof + Adobe error message per path"* — chưa thực hiện đầy đủ.
+
+| Bug | Tool | Observed | Expected per docs |
+|-----|------|----------|-------------------|
+| #92 | `export_omf` | `Error: API returned without error but OMF file was not written to disk...` | `_probe` field |
+| #93 | `import_sequences` | `Error: API call accepted (signature 2-arg(path, ids)) but no project items were added...` | `signature`, `fnLength`, `rootItemsAdded` fields |
+| #94 | `import_sequences_from_project` | `Error: API returned without error but no new project items were added...` | `_probe`, `rootItemsAdded` fields |
+
+**Pattern:** all 3 throw `new Error(message)` ở post-API-call check thay vì `return { failed: true, _probe, rootItemsAdded, ... }`. Diagnostic data embedded trong message string thay vì JSON field.
+
+### ❌ FAIL — needs dev follow-up
+
+#### 🔴 NEW BUG — `go_to_in_point` / `go_to_out_point` heuristic dùng sai sentinel value
+
+[src/tools/playback.ts:244-291](src/tools/playback.ts#L244-L291) v1.2.22 fix check ticks == "0" để surface `inPointMayBeUnset`. Nhưng Premiere 25.4 actual unset value là **ticks = `-101606400000000000`** (positionSeconds = `-400000`), không phải `0`.
+
+**Repro:**
+```
+clear_sequence_in_out (no in/out set)
+go_to_in_point()
+→ { moved: true, positionSeconds: -400000, inPointTicks: "-101606400000000000" }
+go_to_out_point()
+→ { moved: true, positionSeconds: -400000, outPointTicks: "-101606400000000000" }
+```
+
+`inPointMayBeUnset` / `outPointMayBeUnset` flag **không bao giờ trigger**. Worse — user thấy `positionSeconds: -400000` (4.6 ngày âm) leak ra response.
+
+**Fix gợi ý:** heuristic check `ticks.startsWith("-")` hoặc `Math.abs(positionSeconds) > sequenceDuration` thay vì ticks == "0".
+
+#### 🔴 NEW BUG — Probe-chain all-fail nuốt `attempts[]` array
+
+7 tools (`#95`/`#96`/`#98`/`#102`/`add_black_video`/`get_project_scratch_disks` partial/`lift_selection`) chạy probe chain đúng — biết tất cả signatures fail — nhưng `throw new Error("every known X signature was rejected by Premiere 25.4")` thay vì return structured response.
+
+**Observed:**
+```
+Error: create_bars_and_tone: every known newBarsAndTone signature was rejected by Premiere 25.4.
+Error: add_universal_counting_leader: every known newUniversalCountingLeader signature was rejected by Premiere 25.4 QE.
+Error: add_black_video: every known newBlackVideo signature was rejected by Premiere 25.4 QE.
+Error: move_clip_to_track: every known qeClip.moveToTrack signature was rejected by Premiere 25.4.
+Error: lift_selection: no working lift API found in Premiere 25.4.
+Error: get_project_scratch_disks: project.getScratchDiskPath is not a function in this Premiere build.
+```
+
+**Expected per bug.md row 57:**
+```json
+{
+  "failed": true,
+  "tool": "create_bars_and_tone",
+  "attempts": [
+    { "signature": "4-arg(name,timebase,w,h)", "typeof_args": [...], "error": "..." },
+    { "signature": "8-arg(...)", "typeof_args": [...], "error": "..." },
+    { "signature": "7-arg(...)", "typeof_args": [...], "error": "..." }
+  ]
+}
+```
+
+**Fix gợi ý:** refactor probe-chain `throw` → `return __result({ failed: true, attempts: [...] })` ở tất cả 7 handlers. Tester sweep tiếp paste `attempts[]` để dev có data ground-truth.
+
+### ⚠️ Adobe 25.4 API removals (informational — không fixable phía MCP)
+
+- `seq.exportFramePNG()` / `seq.exportFrameJPEG()` — REMOVED → `freeze_frame` + `capture_frame` không có upstream
+- `encoder.getFormatList()` — REMOVED → `get_encoder_presets` trả `{available: false, note: "..."}` cleanly nhưng tool effectively useless. User phải biết preset path từ trước (vd. `/Applications/Adobe Premiere Pro 2025/Premiere Pro 2025.app/Contents/Settings/EncoderPresets/HDV720.epr`).
+- `project.getScratchDiskPath()` — REMOVED → ảnh hưởng #103.
+- `qeClip.moveToTrack`, `qeSeq.lift`, `newBarsAndTone`/`newUniversalCountingLeader`/`newBlackVideo` — all signature variants rejected ở 25.4. Có thể là API change (signature mới chưa biết) hoặc removed entirely. Dev cần decide: deprecate or research thêm.
+
+### Priority cho v1.2.23
+
+1. 🔥 **#NEW go_to_in/out_point** sentinel heuristic fix — 1 dòng code, high-impact (false-negative warning + leaked -400000)
+2. 🔥 **Refactor 7 probe-chain handlers** `throw` → `return failed+attempts[]` — unblock toàn bộ sweep #19+ diagnostic feedback loop
+3. 🟡 **#92 #93 #94** convert post-API-call `throw` → structured response cùng pattern
+4. 🟢 Decide deprecation for 25.4-removed-API tools (freeze_frame, capture_frame, get_encoder_presets) — chuyển thành `__error` ngay từ đầu thay vì probe + fail
+
+### Session metadata sweep #18
+
+- Date: 2026-05-12
+- Tester run by: live MCP session
+- Project: `Lò nướng.prproj` (untouched — duplicate sequence rolled back via undo)
+- MCP version verified: v1.2.22 (`d898fd2`)
+- Tools tested: 15 fixed + 4 bonus observations = 19 invocations
+- Cleanup: automatic (undo cascade removed duplicate sequence)
+
+---
+
+## ✅ v1.2.23 FIX STATUS — Sweep #18 response (2026-05-12, dev response)
+
+All 4 sweep #18 priorities done in single release. Build sạch, **295/295 tests PASS**.
+
+| # | Patch | File:Line | Notes |
+|---|-------|-----------|-------|
+| 🔥 P1 | `go_to_in_point` / `go_to_out_point` — heuristic check `ticks.charAt(0) === "-"` thay vì `=== "0"`. Premiere 25.4 sentinel cho unset là `-101606400000000000` (negative ticks). Tool giờ refuse to move playhead and trả `failed:true, moved:false, inPointMayBeUnset:true, _note` | `src/tools/playback.ts:244-307` | Negative-tick sentinel pattern; no more leaking -400000 to user |
+| 🔥 P2 | **7 probe-chain handlers** — `__error({attempts:[...]})` → `__result({failed:true, attempts:[...]})` để attempts[] sống sót MCP transport. Tools: `create_bars_and_tone`, `add_universal_counting_leader`, `add_black_video`, `move_clip_to_track`, `lift_selection`, `set_project_scratch_disk`, `get_project_scratch_disks` | 5 files | Pattern thống nhất: `{failed:true, tool:"...", error:"...", attempts:[...], fnLength}` |
+| 🟡 P3 | **#92/#93/#94 post-API-call checks** — same pattern. Tools: `export_omf`, `import_sequences` (cả no-sig + silent-no-op branches), `import_sequences_from_project` | 2 files | _probe / rootItemsAdded fields giờ visible trong response |
+| 🟢 P4 | **Deprecate Adobe-removed-API tools** — `freeze_frame`, `capture_frame`, `get_encoder_presets` giờ trả `{failed:true, deprecated:true, error, workaround, probe}` thay vì `__error`. Mark distinguished from transient errors | 3 files | Caller có thể `if (response.deprecated)` để branch sang UI workaround |
+| 🎯 BONUS pin | **stabilize_clip Method**: drop int-enum fallback (sweep #18 confirmed string works) | `src/tools/effects.ts:1520-1581` | -10 LOC |
+| 🎯 BONUS pin | **undo + multiple_undo**: drop 4 paths, keep `qe.project.undo` only | `src/tools/project.ts:99-128` + `src/tools/track-targeting.ts:1297-1322` | -160 LOC tổng |
+| 🎯 BONUS pin | **import_sequences**: drop 3 fallback sigs, keep `2-arg(path, ids)` | `src/tools/project.ts:471-547` | -25 LOC |
+
+**Build:** `npm run build` → PASS
+**Test:** `npm test` → **295 PASS / 0 FAIL**
+**Version:** v1.2.23
+
+### Pattern reference cho sweep #19+
+
+Pre-v1.2.23: probe-chain all-fail → `__error({reason, attempts})` → MCP wraps as `success: false` text response → attempts[] swallowed.
+
+v1.2.23+: probe-chain all-fail → `__result({failed: true, tool: "...", error: "...", attempts: [...]})` → MCP returns `success: true` với `data.failed: true` + đầy đủ attempts[].
+
+**Caller logic mới:**
+```js
+const r = await tool();
+if (!r.success) { /* hard error from MCP transport */ }
+else if (r.data.failed) {
+  // tool ran but couldn't complete — inspect r.data.attempts, .probe, ._probe
+} else {
+  // success — use r.data fields
+}
+```
+
+**Lưu ý:** không phải mọi `__error` đều chuyển. Pre-flight errors (input validation, file-not-exist) vẫn dùng `__error` vì caller KHÔNG cần probe data — chỉ cần biết operation failed.
+
+### Notes cho tester sweep #19
+
+1. **#NEW go_to_in/out_point** — clear sequence in/out → call go_to_in_point → expect `{failed: true, inPointMayBeUnset: true, _note: "...negative-tick sentinel..."}` thay vì silent move to -400000s.
+
+2. **7 probe-chain handlers** — call without active sequence (or trigger Adobe API rejection) → expect `success: true` with `data.failed: true` + `attempts[]` listing each tried signature + typeof + Adobe error.
+
+3. **#92/#93/#94** — call with valid path nhưng no items will import → expect `data.failed: true` + `rootItemsAdded: 0` + signature info.
+
+4. **Deprecated tools** — call `freeze_frame` / `capture_frame` / `get_encoder_presets` on 25.4 → expect `data.deprecated: true` flag. Workaround text guides user to UI.
+
+5. **Pinned tools** — `undo` / `multiple_undo` / `import_sequences` / `stabilize_clip` Method param: response carries only the working signature, no more probe attempts. If something breaks (Premiere update changes signature), the tool fails hard — paste error for v1.2.24 unpin.
+
+### Hoàn tất sweep #18 priority list
+
+- ✅ P1: sentinel heuristic
+- ✅ P2: 7 probe-chain refactor
+- ✅ P3: 3 post-API-call refactor
+- ✅ P4: 3 deprecated tools
+- ✅ BONUS: 3 signature pins (stabilize_clip / undo / import_sequences)

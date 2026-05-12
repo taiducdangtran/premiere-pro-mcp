@@ -4,6 +4,35 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.23] - 2026-05-12 — Sweep #18 response: failure-response refactor + 3 signature pins + deprecation flags
+
+Sweep #18 ran the v1.2.22 build against live Premiere 25.4.1 and uncovered two structural problems with the v1.2.19→v1.2.22 fix strategy. First, the `go_to_in_point` / `go_to_out_point` heuristic used the wrong sentinel: Premiere 25.4 returns ticks `-101606400000000000` (≈ -400,000 seconds) when no in/out is set, but the v1.2.22 check was `ticks === "0"` — so the warning flag never fired and the negative seconds leaked through to callers. Second, ten different `__error({ attempts: [...] })` call sites were losing their structured diagnostic when MCP rendered the error response as a plain text string — testers saw only the `reason` field, not the per-signature failures the dev needed to pin the working API. This release fixes the sentinel, refactors all ten sites to `__result({ failed: true, attempts: [...] })` so the data survives transport, pins three tools to the single signature sweep #18 confirmed (drop fallback chains for `stabilize_clip` Method, `undo`/`multiple_undo`, `import_sequences`), and marks the three Adobe-removed-API tools (`freeze_frame`, `capture_frame`, `get_encoder_presets`) with explicit `deprecated: true` flags.
+
+### Fixed
+
+- **`go_to_in_point` / `go_to_out_point` sentinel heuristic** — Premiere 25.4 returns ticks `-101606400000000000` (positionSeconds ≈ -400000) when no in/out is set. The v1.2.22 check `ticks === "0"` never fired because the sentinel is negative, not zero. Switched to `ticks.charAt(0) === "-"` (any negative value is a sentinel; real timeline positions are always ≥ 0). The tool now refuses to move the playhead to the bogus position and returns `{ failed: true, moved: false, inPointMayBeUnset: true, positionSeconds, _note }` so the caller can branch on it. `go_to_out_point` keeps the "out-point equals sequence end" heuristic for older builds.
+
+- **Probe-chain failure-response pattern refactor** — sweep #18 reported that ten handlers were calling `__error({ reason, attempts: [...] })` to surface their per-signature probe data, but the MCP transport renders an error response as a plain text string and the `attempts[]` array never reached the tester. Refactored all ten sites to `__result({ failed: true, tool, error, attempts, ... })` so the response is `success: true` with a `data.failed: true` flag and the full diagnostic survives. Caller checks `data.failed` instead of `response.success`.
+
+  - **Probe-chain all-fail (7 handlers):** `create_bars_and_tone`, `add_universal_counting_leader`, `add_black_video`, `move_clip_to_track`, `lift_selection`, `set_project_scratch_disk`, `get_project_scratch_disks`. Each surfaces `attempts[]` (per-signature `label: error` strings) and `fnLength` / `probe` when relevant.
+  - **Post-API-call verification (3 handlers):** `export_omf` (OMF file not on disk), `import_sequences` (no-sig branch + silent-no-op branch), `import_sequences_from_project` (rootItem count unchanged). Each surfaces `_probe` / `rootItemsBefore/After` / `rootItemsAdded` so the caller sees exactly what happened.
+
+  Pre-flight errors (input validation, file-not-exist) are **not** switched — those still use `__error` because the caller doesn't need probe data, just the failure signal.
+
+- **`freeze_frame` / `capture_frame` / `get_encoder_presets` deprecation flag** — sweep #18 confirmed `seq.exportFramePNG`, `seq.exportFrameJPEG`, and `encoder.getFormatList` are all removed in Premiere 25.4 with no replacement API. The handlers now return `{ failed: true, deprecated: true, tool, error, workaround, probe }` so callers can branch on `deprecated: true` to surface a UI-workaround message instead of treating it as a transient error.
+
+### Changed (signature pins)
+
+Sweep #18 paste-back data confirmed the single working signature for three probe-chain tools. Dropped the fallback chains:
+
+- **`stabilize_clip` Method param** — `methodSignature: "string"` works; integer-enum fallback removed. Method writes still go through the v1.2.14 setValue chain (`setValue(v, true)` → `setValue(v)` → `setValueAtKey` → `setValueAtTime`) because individual property writes can still need the time-based variants. -10 LOC.
+
+- **`undo` + `multiple_undo`** — `qe.project.undo` is the only working path on 25.4. Dropped the four DOM/QE fallback probes (`app.project.undo`, `app.executeCommand(findMenuCommandId)`, `qe.executeCommand("Edit/Undo")`, `qe.ui.undo`). Net -160 LOC across both handlers. The remaining handler short-circuits to `__error` if `qe.project.undo` is missing.
+
+- **`import_sequences`** — `2-arg(path, ids)` works; dropped the three fallback signatures. Pre-flight `existsSync(project_path)` + before/after `rootItem.children.numItems` snapshot retained so silent no-ops still surface as `data.failed: true`. -25 LOC.
+
+If Premiere updates change any of these signatures, the pinned tools will fail hard — paste the new error for v1.2.24 unpin.
+
 ## [1.2.22] - 2026-05-12 — Sweep #15 polish: #101 Opt B undo probe + #97 stabilize_clip + minor
 
 Sweep #15 cleanup after the v1.2.20/v1.2.21 group B+C fixes. Adds three QE-level probe paths for undo (so a working path is taken automatically if Premiere 25.4 still exposes one), retries Warp Stabilizer property writes through the v1.2.14 setValue chain, and removes two silent-fallback footguns.
