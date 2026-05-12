@@ -1,5 +1,6 @@
 import { buildToolScript, escapeForExtendScript } from "../bridge/script-builder.js";
 import { sendCommand, BridgeOptions } from "../bridge/file-bridge.js";
+import { existsSync } from "node:fs";
 
 export function getSequenceTools(bridgeOptions: BridgeOptions) {
   return {
@@ -713,11 +714,27 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
         required: ["preset_path"],
       },
       handler: async (args: { preset_path: string }) => {
+        // Minor fix (v1.2.22): pre-flight preset_path so callers get an explicit
+        // error instead of `extension: null` for a missing/wrong path.
+        if (typeof args.preset_path === "string" && args.preset_path.length > 0 && !existsSync(args.preset_path)) {
+          return {
+            success: false,
+            error: `get_export_file_extension: preset_path does not exist: ${args.preset_path}`,
+          };
+        }
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
-          var ext = seq.getExportFileExtension("${escapeForExtendScript(args.preset_path)}");
-          return __result({ sequenceName: seq.name, presetPath: "${escapeForExtendScript(args.preset_path)}", extension: ext });
+          var presetPath = "${escapeForExtendScript(args.preset_path)}";
+          var ext = seq.getExportFileExtension(presetPath);
+          if (!ext) {
+            return __error({
+              reason: "get_export_file_extension: preset file exists but Premiere returned no extension. " +
+                      "The .epr may be malformed, incompatible with this Premiere build, or for a different host (AME-only).",
+              presetPath: presetPath
+            });
+          }
+          return __result({ sequenceName: seq.name, presetPath: presetPath, extension: ext });
         `);
         return sendCommand(script, bridgeOptions);
       },

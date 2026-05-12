@@ -1452,3 +1452,37 @@ Tất cả 5 bugs + 2 audit + 2 doc updates đã apply. Build sạch, **295/295 
 - ✅ Group C (v1.2.21): #93/#102/#103 — probe-based diagnostic surfacing
 - ⏸ Hoãn: #101 Opt B (cần tester probe live)
 - ⏸ Tổng: 13/13 bugs sweep #13 đã apply ở v1.2.19-v1.2.21. Tester sweep #17+ verify thật trên Premiere 25.4 → dev clean up signatures về single working form.
+
+---
+
+## ✅ v1.2.22 FIX STATUS — #101 Opt B + #97 + minor polish (2026-05-12, dev response)
+
+Sweep #13 minor cleanup. Build sạch, **295/295 tests PASS**.
+
+| # | Patch | File:Line | Notes |
+|---|-------|-----------|-------|
+| 🔥 #101 Opt B | `undo`: thêm 3 QE probe paths (`qe.project.undo`, `qe.executeCommand("Edit/Undo")`, `qe.ui.undo`) sau DOM paths. Mỗi path guard bằng `typeof` check; surface `attempts[]` với typeof + error per path khi all fail | `src/tools/project.ts:100-191` | Defensive — không break gì nếu Adobe cũng remove các path này |
+| 🔥 #101 Opt B | `multiple_undo`: cùng pattern | `src/tools/track-targeting.ts:1297-1389` | — |
+| 🟡 #97 | `stabilize_clip`: setValue chain `setValue(v,true)` → `setValue(v)` → `setValueAtKey` → `setValueAtTime`; Method prop thử string trước → fallback integer enum (0=Subspace Warp, 1=Position, 2=Position,Scale,Rotation). Failures surfaced trong `changes.failures` mà KHÔNG block effect-apply | `src/tools/effects.ts:1497-1577` | Mirror pattern từ #86 setValue chain |
+| 🟢 minor | `get_export_file_extension`: pre-flight `existsSync(preset_path)` + check `ext === null` → explicit `__error` thay vì silent `extension: null` | `src/tools/sequence.ts:715-737` | — |
+| 🟢 minor | `go_to_in_point`: surface `inPointMayBeUnset: true` + `_note` khi resolve về ticks "0" (heuristic for unset) | `src/tools/playback.ts:244-265` | — |
+| 🟢 minor | `go_to_out_point`: surface `outPointMayBeUnset: true` + `_note` khi resolve về sequence end | `src/tools/playback.ts:269-291` | — |
+
+**Build:** `npm run build` → PASS
+**Test:** `npm test` → **295 PASS / 0 FAIL**
+**Version:** v1.2.22
+
+### Notes cho tester sweep #18
+
+1. **#101 Opt B expected:** nếu Premiere 25.4 có 1 trong 3 QE paths work, response giờ `success: true` với `method: "qe.project.undo"` (or whichever). Nếu vẫn fail, `attempts[]` carry typeof + error cho mỗi path → dev có data thật để v1.2.23 tighten signature.
+
+2. **#97 expected:** sweep #13 báo "Illegal Parameter type" khi pass `smoothness=50` + `method="Subspace Warp"`. Sau v1.2.22:
+   - Smoothness: 1 trong 4 setValue paths sẽ succeed → `changes.smoothness: 50`
+   - Method: string trước, fallback int. `changes.methodSignature: "string"|"int(0)"`
+   - Nếu cả 4 fail, `changes.failures[].errors` có 4 Adobe errors
+
+3. **Minor polish** không phải bug fix — UX hardening. `get_export_file_extension` throw error rõ thay vì `extension: null`. `go_to_in/out_point` carry warning flag khi heuristic phát hiện unset.
+
+### Hoàn tất sweep #13
+
+All 13 bugs + 2 audit + 2 doc + 1 #101 Opt B + 1 #97 + 3 minor polish đã apply qua **v1.2.19 → v1.2.22**. Sẵn sàng sweep #18 end-to-end verify trên Premiere 25.4 thật.

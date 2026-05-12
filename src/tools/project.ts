@@ -100,37 +100,92 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
       handler: async (args: { count?: number }) => {
         const count = args.count || 1;
         const script = buildToolScript(`
-          // 25.4 (Bug #54): app.project.undo removed. Try executeCommand by menu ID.
-          // Premiere "Undo" menu command ID is 14 on macOS, 16 on Windows in some builds —
-          // use findMenuCommandId if available (also commonly removed). Fall back gracefully.
+          // Bug #101 Opt B (v1.2.22): expand the probe chain with three QE-level paths
+          // (qe.project.undo, qe.executeCommand, qe.ui.undo). Each is guarded by a
+          // typeof check so missing methods don't throw; any path that works wins.
+          // Falls back to __error with full triedPaths + probe map if all fail.
           var undone = 0;
-          var note = null;
+          var attempts = [];
+
+          // Path 1: app.project.undo() — legacy
           if (typeof app.project.undo === "function") {
+            attempts.push("app.project.undo: function");
             for (var i = 0; i < ${count}; i++) {
-              try { app.project.undo(); undone++; } catch(e) { break; }
+              try { app.project.undo(); undone++; } catch(e1) { break; }
             }
-            return __result({ undone: undone });
+            if (undone > 0) return __result({ undone: undone, method: "app.project.undo" });
+            attempts.push("app.project.undo: defined but all calls threw");
+          } else {
+            attempts.push("app.project.undo: " + (typeof app.project.undo));
           }
+
+          // Path 2: app.executeCommand(findMenuCommandId("Undo"))
           if (typeof app.executeCommand === "function" && typeof app.findMenuCommandId === "function") {
+            attempts.push("app.executeCommand+findMenuCommandId: function");
             try {
               var cmdId = app.findMenuCommandId("Undo");
               if (cmdId) {
                 for (var j = 0; j < ${count}; j++) {
-                  try { app.executeCommand(cmdId); undone++; } catch(e) { break; }
+                  try { app.executeCommand(cmdId); undone++; } catch(e2) { break; }
                 }
-                return __result({ undone: undone, method: "executeCommand" });
+                if (undone > 0) return __result({ undone: undone, method: "app.executeCommand" });
               }
-            } catch(e2) {}
+              attempts.push("app.executeCommand: cmdId=" + cmdId + " — no effect");
+            } catch(e2b) { attempts.push("app.executeCommand: " + e2b.toString()); }
+          } else {
+            attempts.push("app.executeCommand: " + (typeof app.executeCommand) +
+                         "; findMenuCommandId: " + (typeof app.findMenuCommandId));
           }
-          // Bug #101 fix (v1.2.20): the 'available: false' result was wrapped in
-          // success:true, which lets callers (LLMs especially) cascade past it
-          // as if undo had worked. Switch to __error so the MCP response is
-          // success:false — caller must handle it.
+
+          // Path 3: qe.project.undo()
+          try {
+            app.enableQE();
+            if (qe && qe.project && typeof qe.project.undo === "function") {
+              attempts.push("qe.project.undo: function");
+              for (var k = 0; k < ${count}; k++) {
+                try { qe.project.undo(); undone++; } catch(e3) { break; }
+              }
+              if (undone > 0) return __result({ undone: undone, method: "qe.project.undo" });
+              attempts.push("qe.project.undo: defined but all calls threw");
+            } else {
+              attempts.push("qe.project.undo: " + (qe && qe.project ? typeof qe.project.undo : "qe.project missing"));
+            }
+          } catch(eQE) { attempts.push("qe.project.undo (enableQE failed): " + eQE.toString()); }
+
+          // Path 4: qe.executeCommand("Edit/Undo") — undocumented menu invocation
+          try {
+            if (qe && typeof qe.executeCommand === "function") {
+              attempts.push("qe.executeCommand: function");
+              for (var m = 0; m < ${count}; m++) {
+                try { qe.executeCommand("Edit/Undo"); undone++; } catch(e4) { break; }
+              }
+              if (undone > 0) return __result({ undone: undone, method: "qe.executeCommand" });
+              attempts.push("qe.executeCommand('Edit/Undo'): all calls threw");
+            } else {
+              attempts.push("qe.executeCommand: " + (qe ? typeof qe.executeCommand : "qe missing"));
+            }
+          } catch(eQC) { attempts.push("qe.executeCommand: " + eQC.toString()); }
+
+          // Path 5: qe.ui.undo() — undocumented UI-level invocation
+          try {
+            if (qe && qe.ui && typeof qe.ui.undo === "function") {
+              attempts.push("qe.ui.undo: function");
+              for (var n = 0; n < ${count}; n++) {
+                try { qe.ui.undo(); undone++; } catch(e5) { break; }
+              }
+              if (undone > 0) return __result({ undone: undone, method: "qe.ui.undo" });
+              attempts.push("qe.ui.undo: defined but all calls threw");
+            } else {
+              attempts.push("qe.ui.undo: " + (qe && qe.ui ? typeof qe.ui.undo : "qe.ui missing"));
+            }
+          } catch(eUU) { attempts.push("qe.ui.undo: " + eUU.toString()); }
+
           return __error({
-            reason: "undo API removed in Premiere 25.4 — app.project.undo, app.executeCommand, and app.findMenuCommandId all undefined.",
-            undone: 0,
+            reason: "undo API removed in Premiere 25.4 — every probed path (DOM + QE) is unavailable or non-functional.",
+            undone: undone,
             available: false,
-            triedPaths: ["app.project.undo", "app.executeCommand(findMenuCommandId('Undo'))"],
+            triedPaths: ["app.project.undo", "app.executeCommand(findMenuCommandId('Undo'))", "qe.project.undo", "qe.executeCommand('Edit/Undo')", "qe.ui.undo"],
+            attempts: attempts,
             workaround: "Press Cmd/Ctrl+Z in the Premiere UI manually."
           });
         `);

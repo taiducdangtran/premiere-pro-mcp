@@ -242,42 +242,50 @@ export function getPlaybackTools(bridgeOptions: BridgeOptions) {
     },
 
     go_to_in_point: {
-      description: "Move the playhead to the sequence in-point",
+      description: "Move the playhead to the sequence in-point. Surfaces a warning when no in-point is set (resolved to sequence start).",
       parameters: {},
       handler: async () => {
         const script = buildToolScript(`
+          // Minor fix (v1.2.22): previously fell back silently to ticks "0" when
+          // no in-point was set. Now flag the heuristic so caller can detect.
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
-          try {
-            var inTime = seq.getInPointAsTime();
-            seq.setPlayerPosition(inTime.ticks);
-            return __result({ moved: true, positionSeconds: __ticksToSeconds(inTime.ticks) });
-          } catch (ex) {
-            var inTicks = seq.getInPoint();
-            seq.setPlayerPosition(inTicks);
-            return __result({ moved: true, positionSeconds: __ticksToSeconds(inTicks) });
+          var inTicks;
+          try { inTicks = seq.getInPointAsTime().ticks; }
+          catch (ex) { inTicks = seq.getInPoint(); }
+          seq.setPlayerPosition(inTicks);
+          var moved = { moved: true, positionSeconds: __ticksToSeconds(inTicks), inPointTicks: String(inTicks) };
+          if (String(inTicks) === "0") {
+            moved.inPointMayBeUnset = true;
+            moved._note = "In-point resolved to ticks 0 (sequence start). Sequence may have no explicit in-point set; verify with get_sequence_in_out_points before relying on this.";
           }
+          return __result(moved);
         `);
         return sendCommand(script, bridgeOptions);
       },
     },
 
     go_to_out_point: {
-      description: "Move the playhead to the sequence out-point",
+      description: "Move the playhead to the sequence out-point. Surfaces a warning when no out-point is set (resolved to sequence end).",
       parameters: {},
       handler: async () => {
         const script = buildToolScript(`
+          // Minor fix (v1.2.22): previously fell back silently to sequence end
+          // when no out-point was set. Now flag the heuristic.
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
-          try {
-            var outTime = seq.getOutPointAsTime();
-            seq.setPlayerPosition(outTime.ticks);
-            return __result({ moved: true, positionSeconds: __ticksToSeconds(outTime.ticks) });
-          } catch (ex) {
-            var outTicks = seq.getOutPoint();
-            seq.setPlayerPosition(outTicks);
-            return __result({ moved: true, positionSeconds: __ticksToSeconds(outTicks) });
+          var outTicks;
+          try { outTicks = seq.getOutPointAsTime().ticks; }
+          catch (ex) { outTicks = seq.getOutPoint(); }
+          seq.setPlayerPosition(outTicks);
+          var moved = { moved: true, positionSeconds: __ticksToSeconds(outTicks), outPointTicks: String(outTicks) };
+          // If out-point equals sequence end, it's likely unset.
+          var seqEndTicks = seq.end && seq.end.ticks ? String(seq.end.ticks) : null;
+          if (seqEndTicks && String(outTicks) === seqEndTicks) {
+            moved.outPointMayBeUnset = true;
+            moved._note = "Out-point resolved to sequence end. Sequence may have no explicit out-point set; verify with get_sequence_in_out_points before relying on this.";
           }
+          return __result(moved);
         `);
         return sendCommand(script, bridgeOptions);
       },

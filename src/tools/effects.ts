@@ -1520,6 +1520,24 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
           var clip = result.clip;
           var changes = { stabilized: true };
           ${args.smoothness !== undefined || args.method !== undefined ? `
+          // Bug #97 fix (v1.2.22): "Illegal Parameter type" when Adobe Warp Stabilizer
+          // property setters reject the value. Smoothness is numeric; Method may
+          // be an enum-index rather than a string. Try multiple setter shapes —
+          // setValue(v,true) → setValue(v) → setValueAtKey(time,v,true) → integer
+          // fallback for Method — and capture per-prop errors in changes.failures.
+          var METHOD_INDEX = { "Subspace Warp": 0, "Position": 1, "Position, Scale, Rotation": 2 };
+          var clipStartTicks = clip.start && clip.start.ticks ? clip.start.ticks : "0";
+          var failures = [];
+
+          function tryProp(prop, value, label) {
+            var errs = [];
+            try { prop.setValue(value, true); return null; } catch(e1) { errs.push("setValue(v,true): " + e1.toString()); }
+            try { prop.setValue(value); return null; } catch(e2) { errs.push("setValue(v): " + e2.toString()); }
+            try { prop.setValueAtKey(clipStartTicks, value, true); return null; } catch(e3) { errs.push("setValueAtKey: " + e3.toString()); }
+            try { prop.setValueAtTime(clipStartTicks, value); return null; } catch(e4) { errs.push("setValueAtTime: " + e4.toString()); }
+            return { label: label, errors: errs };
+          }
+
           for (var i = 0; i < clip.components.numItems; i++) {
             var comp = clip.components[i];
             if (comp.displayName === "Warp Stabilizer") {
@@ -1527,20 +1545,34 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
                 var prop = comp.properties[p];
                 ${args.smoothness !== undefined ? `
                 if (prop.displayName === "Smoothness") {
-                  prop.setValue(${args.smoothness}, true);
-                  changes.smoothness = ${args.smoothness};
+                  var fSmooth = tryProp(prop, ${args.smoothness}, "Smoothness");
+                  if (fSmooth) failures.push(fSmooth);
+                  else changes.smoothness = ${args.smoothness};
                 }` : ""}
                 ${args.method !== undefined ? `
                 if (prop.displayName === "Method") {
-                  prop.setValue("${escapeForExtendScript(args.method)}", true);
-                  changes.method = "${escapeForExtendScript(args.method)}";
+                  var methodStr = "${escapeForExtendScript(args.method)}";
+                  var methodIdx = METHOD_INDEX[methodStr];
+                  // Try string first, then integer enum index
+                  var fMethod = tryProp(prop, methodStr, "Method(string)");
+                  if (fMethod && methodIdx !== undefined) {
+                    var fMethodInt = tryProp(prop, methodIdx, "Method(int)");
+                    if (!fMethodInt) { changes.method = methodStr; changes.methodSignature = "int(" + methodIdx + ")"; }
+                    else failures.push({ label: "Method", errors: fMethod.errors.concat(fMethodInt.errors) });
+                  } else if (!fMethod) {
+                    changes.method = methodStr;
+                    changes.methodSignature = "string";
+                  } else {
+                    failures.push(fMethod);
+                  }
                 }` : ""}
               }
               break;
             }
           }
+          if (failures.length > 0) changes.failures = failures;
           ` : ""}
-          
+
           return __result({ clipName: clip.name, info: "Warp Stabilizer applied. Analysis will begin automatically.", changes: changes });
         `);
         return sendCommand(script, bridgeOptions);
