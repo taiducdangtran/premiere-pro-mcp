@@ -45,7 +45,7 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
     // (test reproduction caused real data loss). These tools are DISABLED until verified.
     // Workaround: use the Premiere UI keyboard shortcuts Y (slip), U (slide), N (rolling edit).
     roll_edit: {
-      description: "⚠️ DISABLED in 25.4 due to data-corruption bug (clip displaced ~69k seconds). Use UI rolling-edit tool (N) instead. See notebug.md Bug #39.",
+      description: "⚠️ DISABLED in 25.4 due to data-corruption bug (clip displaced ~69k seconds). Use UI rolling-edit tool (N) instead. See docs/bugs/notebug.md Bug #39.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -58,13 +58,13 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
         return {
           success: false,
           error:
-            "roll_edit is temporarily disabled in Premiere 25.4 due to a data-corruption bug — the QE.roll API has a unit-conversion regression that displaces clips by tens of thousands of seconds. Use the Premiere UI rolling-edit tool (keyboard 'N') until the correct ticks/seconds signature is verified. Tracked in notebug.md Bug #39.",
+            "roll_edit is temporarily disabled in Premiere 25.4 due to a data-corruption bug — the QE.roll API has a unit-conversion regression that displaces clips by tens of thousands of seconds. Use the Premiere UI rolling-edit tool (keyboard 'N') until the correct ticks/seconds signature is verified. Tracked in docs/bugs/notebug.md Bug #39.",
         };
       },
     },
 
     slide_edit: {
-      description: "⚠️ DISABLED in 25.4 due to data-corruption bug. Use UI slide tool (U) instead. See notebug.md Bug #39.",
+      description: "⚠️ DISABLED in 25.4 due to data-corruption bug. Use UI slide tool (U) instead. See docs/bugs/notebug.md Bug #39.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -77,13 +77,13 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
         return {
           success: false,
           error:
-            "slide_edit is temporarily disabled in Premiere 25.4 due to a data-corruption bug — QE.slide API has a unit-conversion regression. Use the Premiere UI slide tool (keyboard 'U'). Tracked in notebug.md Bug #39.",
+            "slide_edit is temporarily disabled in Premiere 25.4 due to a data-corruption bug — QE.slide API has a unit-conversion regression. Use the Premiere UI slide tool (keyboard 'U'). Tracked in docs/bugs/notebug.md Bug #39.",
         };
       },
     },
 
     slip_edit: {
-      description: "⚠️ DISABLED in 25.4 due to data-corruption bug. Use UI slip tool (Y) instead. See notebug.md Bug #39.",
+      description: "⚠️ DISABLED in 25.4 due to data-corruption bug. Use UI slip tool (Y) instead. See docs/bugs/notebug.md Bug #39.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -96,7 +96,7 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
         return {
           success: false,
           error:
-            "slip_edit is temporarily disabled in Premiere 25.4 due to a data-corruption bug — QE.slip API has a unit-conversion regression. Use the Premiere UI slip tool (keyboard 'Y'). Tracked in notebug.md Bug #39.",
+            "slip_edit is temporarily disabled in Premiere 25.4 due to a data-corruption bug — QE.slip API has a unit-conversion regression. Use the Premiere UI slip tool (keyboard 'Y'). Tracked in docs/bugs/notebug.md Bug #39.",
         };
       },
     },

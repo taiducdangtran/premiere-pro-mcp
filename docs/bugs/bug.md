@@ -4,6 +4,65 @@ Tester chạy retest cuối cùng sau commit `d86a5df` (v1.2.12) trên project "
 
 ---
 
+## 📑 INDEX — Tổng tiến trình (cập nhật 2026-05-12)
+
+| Version | Commit | Sweep | Scope | Bugs | Status |
+|---------|--------|:-----:|-------|:----:|:------:|
+| v1.2.13 | (sweep #7 fixes) | #7 | #86 #87 #88 + BOM polish | 3+1 | ✅ |
+| v1.2.14 | (sweep #8 fb) | #8 | #86 setValue chain + envelope + BOM v2 | 3 | ✅ |
+| v1.2.15 | `3945814` | #9 | BOM printable-char filter | 1 | ✅ |
+| v1.2.16 | `73704dc` | #10 regression | BOM denylist + control-char strip | 1 | ✅ |
+| v1.2.17 | `b9c2010` | #11 internal | #89 #90 + 5 test outdated | 7 | ✅ |
+| v1.2.18 | `f6a8356` | #12 | generators test gap + CLI help + list_clip_effects defensive | 3 | ✅ |
+| **v1.2.19** | `6a1bb9d` | **#13 group A** | #91 #92 #94 #99 — false-positive/silent-failure | **4** | ✅ |
+| **v1.2.20** | `1ca2250` | **#15 group B** | #95 #96 #98 #100 #101 (Opt A) + 2 audit + 2 doc | **9** | ✅ |
+| **v1.2.21** | `e32d3f0` | **#15 group C** | #93 #102 #103 — probe-based diagnostic | **3** | ✅ |
+| **v1.2.22** | `d898fd2` | **#15 polish** | #101 Opt B + #97 + 3 minor | **5** | ✅ |
+
+**Cumulative (sweep #13 + #15):** 13/13 bugs apply + 2 audit + 2 doc + 1 #101 Opt B + 1 #97 + 3 minor polish = **22 changes qua 4 versions**.
+
+### Build & test status hiện tại
+
+- **Version:** v1.2.22 (`d898fd2`)
+- **Build:** `npm run build` → PASS (TypeScript clean)
+- **Test:** `npm test` → **295/295 PASS**
+- **Branch:** `main` (đã push, đồng bộ với origin)
+
+### Bugs theo tool (sweep #13 + #15 — chờ tester verify Premiere 25.4)
+
+| Bug | Tool | Version fix | Surface field tester paste |
+|-----|------|:-----------:|----------------------------|
+| #91 | `export_sequence` | v1.2.19 | `queued`, `_note` |
+| #92 | `export_omf` | v1.2.19 | `_probe` nếu file không landed |
+| #93 | `import_sequences` | v1.2.21 | `signature`, `fnLength`, `rootItemsAdded` |
+| #94 | `import_sequences_from_project` | v1.2.19 | `_probe`, `rootItemsAdded` |
+| #95 | `create_bars_and_tone` | v1.2.20 | `signature` (4-arg / 8-arg / 7-arg) |
+| #96 | `add_universal_counting_leader` | v1.2.20 | `signature` (7-arg / 4-arg / 2-arg) |
+| #97 | `stabilize_clip` (optional params) | v1.2.22 | `changes.methodSignature`, `changes.failures` |
+| #98 | `move_clip_to_track` | v1.2.20 | `signature` (1-arg / 2-arg / 5-arg) |
+| #99 | `batch_enable_disable` | v1.2.19 | `attempted`, `firstErrors` |
+| #100 | `freeze_frame` | v1.2.20 | `method` (PNG / JPEG) |
+| #101 | `undo` + `multiple_undo` | v1.2.20 (Opt A) + v1.2.22 (Opt B) | `method`, `attempts` per QE path |
+| #102 | `lift_selection` | v1.2.21 | `signature`, `probe` map of typeof |
+| #103 | `get/set_project_scratch_disks` | v1.2.21 | `signature` per disk, `failed` errors |
+| BONUS | `add_black_video` (preemptive) | v1.2.20 | `signature` |
+| BONUS | `capture_frame` (broken siblings #100) | v1.2.20 | `method` |
+| MINOR | `get_export_file_extension` | v1.2.22 | explicit error khi preset missing |
+| MINOR | `go_to_in_point` / `go_to_out_point` | v1.2.22 | `inPointMayBeUnset` / `outPointMayBeUnset` |
+| DOC | `extendscript-reference.ts:33` | v1.2.20 | `undo()` REMOVED note |
+| DOC | `extendscript-reference.ts:219` | v1.2.20 | `moveToTrack` arity uncertain note |
+
+### Pattern signature surfacing
+
+Tools nhóm probe-chain (#93/#95/#96/#98/#102/#103/add_black_video) đều surface field `signature` trong response success → tester sweep #18+ paste lại cho dev pin **single working signature** cho v1.2.23+ cleanup. Nếu tất cả paths fail, response carry `attempts[]` với typeof + Adobe error message per path.
+
+### Hoãn / chờ sweep tiếp
+
+- **#101 Opt B verify** — tester paste `attempts[]` từ undo response để xác định path nào work (nếu có)
+- **Sweep #14 / #16 / #18** — end-to-end retest 17 tools trên Premiere 25.4 thật
+
+---
+
 ## ✅ v1.2.13 FIX STATUS (2026-05-11, dev response)
 
 Tất cả 3 bugs + bonus polish đã apply. Build sạch, commit + push.

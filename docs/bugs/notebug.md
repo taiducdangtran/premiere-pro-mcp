@@ -140,7 +140,7 @@ nodeId, sourceTimebase, timeDisplayFormat, treePath, type
 
 ## Bug 3 (CRITICAL): QE DOM API regression trong Premiere 25.4
 
-**Phát hiện:** 2026-05-10 trong Phase 0 spike của plan nâng cấp VFX (xem [plan.md](plan.md#L341)).
+**Phát hiện:** 2026-05-10 trong Phase 0 spike của plan nâng cấp VFX (xem [plan.md](../plans/plan.md#L341)).
 
 ### 3a. `getVideoEffectList` / `getAudioEffectList` / `getXxxTransitionList` đổi return type
 
@@ -298,7 +298,7 @@ Test toàn diện: không có method `addMask`, `addEllipseMask`, `addRectangleM
 
 ### Phụ lục: kết quả spike Lumetri/Ultra Key/Warp Stabilizer
 
-Đã dump full property maps. Lumetri có 130 props, Ultra Key 27 props (matchName `AE.ADBE Ultra Key`), Warp Stabilizer 32 props (matchName `AE.ADBE SubspaceStabilizer`, có `AnalysisStatusCounter` để monitor analysis progress). Chi tiết trong [plan.md](plan.md#L341).
+Đã dump full property maps. Lumetri có 130 props, Ultra Key 27 props (matchName `AE.ADBE Ultra Key`), Warp Stabilizer 32 props (matchName `AE.ADBE SubspaceStabilizer`, có `AnalysisStatusCounter` để monitor analysis progress). Chi tiết trong [plan.md](../plans/plan.md#L341).
 
 ---
 

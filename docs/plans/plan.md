@@ -1387,7 +1387,7 @@ if (effObj) qeClip.addVideoEffect(effObj);
 
 ## 6. Test plan
 
-Theo pattern đã có trong [notebug.md](notebug.md):
+Theo pattern đã có trong [notebug.md](../bugs/notebug.md):
 
 1. **Build test:** `npm run build` không lỗi TypeScript
 2. **Unit test:** `npm test` (Vitest) — thêm test cho parser/script-builder nếu có logic mới

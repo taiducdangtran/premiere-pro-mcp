@@ -199,6 +199,8 @@ Add to `.cursor/mcp.json` in your project or global config:
 
 The file-based IPC bridge is simple, reliable, and works across macOS and Windows without network sockets.
 
+→ Đọc [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) cho chi tiết về file-bridge protocol, ExtendScript helpers, cách thêm tool mới, và DOM/QE API trade-offs.
+
 ---
 
 ## Tools (443)
@@ -482,7 +484,11 @@ premiere-pro-mcp/
 │   └── install-cep.sh           # CEP plugin installer (symlink + debug mode)
 ├── Dockerfile                   # Multi-stage Docker build for Fly.io
 ├── fly.toml                     # Fly.io deployment config
-├── RESEARCH.md                  # API research and implementation status
+├── docs/                        # Working documents
+│   ├── ARCHITECTURE.md          # System architecture, IPC protocol, add-tool guide
+│   ├── plans/                   # Planning docs (plan.md, sweep plans)
+│   ├── bugs/                    # Bug logs (bug.md, notebug.md, debug notes)
+│   └── research/                # RESEARCH.md — API research and implementation status
 ├── CONTRIBUTING.md              # Contribution guidelines
 ├── CHANGELOG.md                 # Version history
 └── LICENSE                      # MIT License

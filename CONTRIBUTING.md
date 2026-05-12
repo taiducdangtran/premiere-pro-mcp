@@ -144,7 +144,7 @@ When filing an issue, please include:
 The QE DOM is undocumented. If you discover new QE methods or behaviors:
 
 1. Test thoroughly — QE operations can be destructive
-2. Document what you find in `RESEARCH.md`
+2. Document what you find in `docs/research/RESEARCH.md`
 3. Mark QE-based tools with "Uses QE DOM" in their descriptions
 4. Always call `app.enableQE()` before using QE objects
 

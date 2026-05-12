@@ -32,4 +32,4 @@ Closes #
 - [ ] New module is exported from `getXTools()` and registered in `server.ts`
 - [ ] No duplicate tool names introduced
 - [ ] Tested with Premiere Pro (if possible)
-- [ ] `RESEARCH.md` updated (if adding new tools)
+- [ ] `docs/research/RESEARCH.md` updated (if adding new tools)
