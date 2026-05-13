@@ -2331,3 +2331,307 @@ Used `vi.mock("@modelcontextprotocol/sdk/server/mcp.js")` to replace `McpServer`
 - Không còn bug sweep #21 nào. Live retest checklist của sweep #21 (7 fixes v1.2.24 + 5 fixes v1.2.25 + 2 new fixes v1.2.26) waits cho tester reconnect Premiere CEP panel.
 
 ---
+
+## 🔍 Sweep #22 SELF-REVIEW v1.2.26 (2026-05-13, dev acting as tester)
+
+**Scope:** static read of [src/tools/project.ts](../../src/tools/project.ts), [src/tools/project-manager.ts](../../src/tools/project-manager.ts), [src/tools/export.ts](../../src/tools/export.ts), [src/tools/track-targeting.ts](../../src/tools/track-targeting.ts), [src/tools/advanced.ts](../../src/tools/advanced.ts) hunting for new bugs against the recurring patterns from sweeps #18–#21: missing API availability checks, false-positive `success: true`, defensive consistency gaps, sentinel/null-check leaks, hardcoded paths, side-effect leaks.
+
+**Methodology:** spawned an Explore agent to surface 5 candidates, then verified each by reading the actual code (agent #3 was misattributed — `export_direct` is fine, the real issue is in `export_sequence`). Then a supplementary grep pass on `qe.project.*` callsites and render tools surfaced 2 more findings.
+
+**Verdict:** 6 NEW findings ranging Trivial → Medium. No blockers — v1.2.26 ship-ready as-is, but #118 (encoder pre-check) and #122 (render in/out leak) deserve attention before next user-facing release.
+
+### 🟡 NEW BUG #118 — `start_batch_encode` missing encoder availability pre-check
+
+**Severity:** Medium — asymmetric defensive coverage; will throw raw on future Premiere builds.
+
+**Evidence:** [src/tools/project.ts:373-379](../../src/tools/project.ts#L373-L379):
+```js
+handler: async () => {
+  const script = buildToolScript(`
+    app.encoder.startBatch();
+    return __result({ started: true });
+  `);
+  return sendCommand(script, bridgeOptions);
+}
+```
+
+Other `app.encoder.*` callsites do pre-check — [export.ts:241-242](../../src/tools/export.ts#L241-L242):
+```js
+var encoder = app.encoder;
+if (!encoder) return __error("Adobe Media Encoder not available");
+```
+
+`start_batch_encode` doesn't. If AME is uninstalled or `app.encoder` becomes undefined in a future Premiere build, the call throws raw → user sees "Cannot read property 'startBatch' of undefined" instead of a structured workaround message. Also returns `started: true` unconditionally — even if `startBatch()` is a no-op (empty queue), caller thinks something happened.
+
+**Fix:** add the same `if (!encoder)` pre-check; consider also probing queue length:
+```diff
++ var encoder = app.encoder;
++ if (!encoder) return __error({reason:"Adobe Media Encoder not available", probe:{appEncoder: typeof app.encoder}});
+- app.encoder.startBatch();
++ encoder.startBatch();
+  return __result({ started: true });
+```
+
+### 🟡 NEW BUG #119 — `consolidate_and_transfer` no try/catch around `pm.process`, no signal validation
+
+**Severity:** Medium-Low — false-positive success risk if Adobe API changes.
+
+**Evidence:** [src/tools/project-manager.ts:82-87](../../src/tools/project-manager.ts#L82-L87):
+```js
+pm.process(app.project);
+
+return __result({
+  started: true,
+  destination: "${escapeForExtendScript(args.destination_path)}"
+});
+```
+
+- No `try/catch` around `pm.process(app.project)` — if it throws (e.g. destinationPath invalid, disk full, permission denied), the bridge surfaces a generic ExtendScript exception and `destination` context is lost.
+- Returns `started: true` unconditionally. `pm.process` is synchronous-ish in ExtendScript (5-min timeout in `sendCommand`) — by the time control returns, the process is either done or failed, not "started". Semantically misleading.
+- No verification of return value (Adobe API returns void per docs but undocumented edge cases possible).
+
+**Fix:** wrap in try/catch + rename signal field:
+```diff
+- pm.process(app.project);
+- return __result({ started: true, destination: "..." });
++ try {
++   pm.process(app.project);
++   return __result({ completed: true, destination: "...", _note: "pm.process is synchronous; check destination dir on disk to confirm." });
++ } catch(e) {
++   return __result({ failed: true, tool: "consolidate_and_transfer", error: e.toString(), destination: "..." });
++ }
+```
+
+### 🟢 NEW BUG #120 — `export_sequence` hardcoded macOS-only preset fallback path with year "2025"
+
+**Severity:** Low — silent broken-default on Windows + AME 2026+ users.
+
+**Evidence:** [src/tools/export.ts:53-57](../../src/tools/export.ts#L53-L57):
+```js
+// Use default H.264 preset
+var presetPath = "";
+// Try common preset locations
+var presetFile = new File("/Applications/Adobe Media Encoder 2025/MediaIO/systempresets/4028/HDTV 1080p 29.97 High Quality.epr");
+if (presetFile.exists) presetPath = presetFile.fsName;
+```
+
+Issues:
+1. macOS-only path — Windows users hit `presetFile.exists === false` → `presetPath = ""` → `seq.exportAsMediaDirect("", "", ...)` likely throws "Illegal Parameter type".
+2. Hardcoded "Adobe Media Encoder 2025" — AME 2026 users hit the same empty-presetPath path.
+3. Specific preset name "HDTV 1080p 29.97 High Quality.epr" — won't help users wanting other resolutions/framerates.
+4. Comment "Try common preset locations" suggests multiple paths intended but only one exists.
+
+Since sweep #18 already pinned `export_sequence` to require explicit `preset_path` (Bug #62 comment at export.ts:244-246), this fallback is effectively dead code that only works for a narrow user slice.
+
+**Fix:** drop the fallback; reject early if no `preset_path`:
+```diff
+- ${args.preset_path
+-   ? `var presetPath = "${escapeForExtendScript(args.preset_path)}";`
+-   : `// Use default H.264 preset ...`
+- }
++ var presetPath = "${escapeForExtendScript(args.preset_path)}";
+```
+And make `preset_path` required in the schema (currently optional via no `required` array including it). Schema already has `required: ["output_path", "preset_path"]`? — verify; if so, the fallback branch is unreachable and dead code; remove.
+
+### 🟢 NEW BUG #121 — `redo` defensive pattern inconsistent with `undo` / `multiple_undo`
+
+**Severity:** Trivial — consistency gap, not a runtime bug.
+
+**Evidence:** [src/tools/track-targeting.ts:1278-1289](../../src/tools/track-targeting.ts#L1278-L1289):
+```js
+handler: async () => {
+  const script = buildToolScript(`
+    app.enableQE();
+    try {
+      qe.project.redo();
+      return __result({ redone: true });
+    } catch(e) {
+      return __error("Redo failed: " + e.message);
+    }
+  `);
+  return sendCommand(script, bridgeOptions);
+}
+```
+
+vs `undo` ([project.ts:111-120](../../src/tools/project.ts#L111-L120)):
+```js
+app.enableQE();
+if (!qe || !qe.project || typeof qe.project.undo !== "function") {
+  return __result({
+    failed: true,
+    tool: "undo",
+    error: "undo API unavailable: qe.project.undo is missing...",
+    available: false,
+    workaround: "Press Cmd/Ctrl+Z in the Premiere UI manually.",
+    probe: { qeProjectUndo: qe && qe.project ? typeof qe.project.undo : "qe.project missing" }
+  });
+}
+```
+
+`redo` lacks: (a) typeof guard, (b) structured `__result({failed:true,...})` failure shape, (c) probe data, (d) workaround text. The bare `__error("Redo failed: " + e.message)` works after the v1.2.24 #110 central fix (extras would be surfaced if present), but there ARE no extras — pure string error → caller can't programmatically branch on `qe.project.redo` missing vs. "nothing to redo".
+
+**Fix:** mirror the `undo` pattern:
+```diff
+  app.enableQE();
++ if (!qe || !qe.project || typeof qe.project.redo !== "function") {
++   return __result({
++     failed: true,
++     tool: "redo",
++     error: "redo API unavailable: qe.project.redo is missing in this Premiere build.",
++     available: false,
++     workaround: "Press Cmd/Ctrl+Shift+Z in the Premiere UI manually.",
++     probe: { qeProjectRedo: qe && qe.project ? typeof qe.project.redo : "qe.project missing" }
++   });
++ }
+  try {
+    qe.project.redo();
+    return __result({ redone: true });
+  } catch(e) {
+-   return __error("Redo failed: " + e.message);
++   return __result({ failed: true, tool: "redo", error: e.toString(), workaround: "..." });
+  }
+```
+
+### 🟡 NEW BUG #122 — `render_sequence_preview` permanently mutates sequence in/out points
+
+**Severity:** Medium — silent state mutation; not idempotent.
+
+**Evidence:** [src/tools/export.ts:838-845](../../src/tools/export.ts#L838-L845):
+```js
+${
+  setRange
+    ? `seq.setInPoint(${args.start_seconds});\n          seq.setOutPoint(${args.end_seconds});`
+    : ""
+}
+try {
+  seq.renderPreview ? seq.renderPreview() : seq.renderSelection(true);
+  return __result({ rendered: true });
+}
+```
+
+When user calls `render_sequence_preview(start_seconds: 5, end_seconds: 10)`:
+1. Tool sets `seq.setInPoint(5)` + `seq.setOutPoint(10)` permanently.
+2. Renders.
+3. Returns success — but in/out points stay at 5/10 on the sequence.
+4. Next call to `render_sequence_preview()` (no args) renders ONLY the 5-10 range (because in/out are still set).
+5. User playback also gets clamped to 5-10 range until they manually clear in/out.
+
+This is a side-effect leak — the render operation should not permanently change in/out state. Render is read-only conceptually.
+
+**Fix:** save → mutate → render → restore (in finally):
+```diff
++ var prevIn = seq.getInPoint();
++ var prevOut = seq.getOutPoint();
++ try {
+    ${setRange ? `seq.setInPoint(...); seq.setOutPoint(...);` : ""}
+-   try {
+      seq.renderPreview ? seq.renderPreview() : seq.renderSelection(true);
+      return __result({ rendered: true });
+-   } catch(ex) { ... }
++ } finally {
++   try { seq.setInPoint(prevIn); seq.setOutPoint(prevOut); } catch(e) {}
++ }
+```
+
+Or document the side effect prominently in the tool description and add a `restore_inout_points` boolean parameter (default true).
+
+### 🟢 NEW BUG #123 — `delete_preview_files` no guard + invalid `media_type` silent fallback
+
+**Severity:** Low — twofold defensive gap.
+
+**Evidence:** [src/tools/advanced.ts:902-916](../../src/tools/advanced.ts#L902-L916):
+```js
+handler: async (args: { media_type?: string }) => {
+  const typeMap: Record<string, string> = {
+    video: '"228CDA18-3625-4d2d-951E-348879E4ED93"',
+    audio: '"80B8E3D5-6DCA-4195-AEFB-CB5F407AB009"',
+    all: '"FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"',
+  };
+  const mediaType = typeMap[args.media_type || "all"] || typeMap.all;
+
+  const script = buildToolScript(`
+    app.enableQE();
+    qe.project.deletePreviewFiles(${mediaType});
+    return __result({ deleted: true, mediaType: "${args.media_type || "all"}" });
+  `);
+  return sendCommand(script, bridgeOptions);
+}
+```
+
+Two issues:
+1. **No typeof guard** on `qe.project.deletePreviewFiles` — same `redo` pattern (#121). If Adobe removes this in a future build, raw throw.
+2. **Silent fallback for invalid `media_type`**: `typeMap[args.media_type || "all"]` — if user passes `"foo"`, lookup returns undefined, then `|| typeMap.all` falls through to "all". User asked for "foo", got "all" — different operation. Should reject up-front like #108 (sweep #19's `set_project_scratch_disk` no-args fix).
+
+**Fix:**
+```diff
++ if (args.media_type && !(args.media_type in typeMap)) {
++   return { success: false, error: `media_type must be 'video', 'audio', or 'all'; got '${args.media_type}'` };
++ }
+  const mediaType = typeMap[args.media_type || "all"];
+  // ...
+- qe.project.deletePreviewFiles(${mediaType});
++ if (!qe || !qe.project || typeof qe.project.deletePreviewFiles !== "function") {
++   return __result({ failed: true, tool: "delete_preview_files", error: "qe.project.deletePreviewFiles missing", probe: {...} });
++ }
++ qe.project.deletePreviewFiles(${mediaType});
+```
+
+### Priority cho v1.2.27
+
+1. 🟡 **#122** — `render_sequence_preview` in/out point restore (state mutation = bug, not polish)
+2. 🟡 **#118** — `start_batch_encode` encoder pre-check (~5 LOC, consistent with neighbors)
+3. 🟡 **#119** — `consolidate_and_transfer` try/catch + signal rename (~10 LOC)
+4. 🟢 **#120** — `export_sequence` dead fallback removal (~5 LOC, dead code)
+5. 🟢 **#123** — `delete_preview_files` defensive (~8 LOC)
+6. 🔵 **#121** — `redo` parity with undo (~10 LOC, polish)
+
+### Skipped from agent's list
+
+- Agent's "missing test coverage for 3 handlers" finding dropped — `tests/tools/tool-modules.test.ts` already has structural coverage (description + parameters + handler shape + IIFE + `__result`/`__error` presence) for all 443 tools including these. Behavior-specific tests would be valuable but it's polish, not a bug.
+
+### Session metadata sweep #22
+
+- Date: 2026-05-13 16:15+ local
+- Methodology: Explore agent (broad scan, returned 5 candidates) + manual verification (1 misattributed, agent confused `export_direct`/`export_sequence`) + supplementary grep pass for QE-call gaps and render side-effects (2 more findings)
+- Findings: 6 NEW (4 Medium-or-below, 2 Trivial), 1 agent finding dropped, 0 blockers
+- Live retest blocked: same as sweep #21 — CEP panel disconnected. Sweep #22 is static-only.
+- v1.2.26 overall: ship-ready. v1.2.27 backlog accumulating.
+
+---
+
+## ✅ v1.2.27 FIX STATUS — Sweep #22 response (2026-05-13, dev response)
+
+Applied **all 6** sweep #22 findings (#118–#123). Build sạch, **308/308 tests PASS** (#115 guard caught the missing CHANGELOG entry on first run → added → rerun PASS). Single commit covers all 6.
+
+| # | Patch | File:Line | Notes |
+|---|-------|-----------|-------|
+| 🟡 #122 | `render_sequence_preview`: snapshot `prevIn`/`prevOut` before mutation; restore in `finally` block; each restore wrapped in own try (sentinel value `-101606400000000000` per #104 may reject restore → non-fatal). Render result built inside try, returned after finally → cleanup runs even on render failure. | `src/tools/export.ts:836-876` | State mutation now idempotent. Next `render_sequence_preview()` with no args renders full sequence (not the previous range). |
+| 🟡 #118 | `start_batch_encode`: add `var encoder = app.encoder; if (!encoder) return __error({reason, probe:{appEncoder: typeof app.encoder}})` parity with `export.ts:241`. Use `encoder.startBatch()` instead of `app.encoder.startBatch()`. | `src/tools/project.ts:370-388` | Probe field survives v1.2.24 #110 transport. |
+| 🟡 #119 | `consolidate_and_transfer`: wrap `pm.process(app.project)` in try/catch returning `__result({failed:true, tool, error, destination})`. Success branch: `started:true` → `completed:true` + `_note` directing caller to verify on disk. | `src/tools/project-manager.ts:90-104` | Semantic accuracy — pm.process is synchronous. |
+| 🟢 #120 | `export_sequence`: drop `/Applications/Adobe Media Encoder 2025/.../HDTV 1080p 29.97 High Quality.epr` hardcoded fallback (macOS-only + AME-2025-only + 1 preset). `preset_path` now required in schema. Handler rejects up-front with cross-platform usage hint. | `src/tools/export.ts:11-58` | Description updated; schema `required: ["output_path", "preset_path"]`. |
+| 🔵 #121 | `redo`: mirror `undo`/`multiple_undo` v1.2.23 pin pattern. typeof guard returning `__result({failed:true, available:false, workaround, probe:{qeProjectRedo: typeof}})`; throw branch returns `__result({failed:true, error, workaround})`. | `src/tools/track-targeting.ts:1275-1304` | Consistency with neighbors. |
+| 🟢 #123 | `delete_preview_files`: (1) typeof guard on `qe.project.deletePreviewFiles` with `__result({failed:true, probe})`. (2) Reject invalid `media_type` up-front (mirrors #108 pattern); fixes silent fallback to "all" for typos. | `src/tools/advanced.ts:902-941` | 2 issues fixed in 1 handler. |
+
+**Build:** `npm run build` → PASS (TypeScript clean)
+**Test:** `npm test` → **308 PASS / 0 FAIL** (same total as v1.2.26)
+**Version:** v1.2.27
+
+### Notes cho tester sweep #23
+
+1. **#122 retest (most important):** call `render_sequence_preview({start_seconds: 5, end_seconds: 10})` then `get_sequence_in_out_points` → expect in/out points are whatever they were BEFORE the call, NOT 5/10. Specifically: `clear_sequence_in_out → render_sequence_preview({start_seconds:5, end_seconds:10}) → get_sequence_in_out_points` → expect `inPoint: null/sentinel, outPoint: null/sentinel` (i.e. still cleared). Behavior pre-fix: in/out would be 5/10.
+
+2. **#118 retest:** if AME is installed (normal case) → `start_batch_encode()` returns `{started:true}` as before. To force the failure branch, would need a build with `app.encoder === undefined` (rare). Verify just `{started:true}` returned and CLI/log shows no raw throw.
+
+3. **#119 retest:** call `consolidate_and_transfer({destination_path: "/tmp/test-consolidate"})` with valid dir → expect `{completed:true, destination, _note:"...synchronous; check..."}`. Then with invalid path (vd. `/nonexistent/deep/path/forbid`) → expect `{success:true, data.failed:true, data.error:"pm.process threw: ...", data.destination}` thay vì raw throw.
+
+4. **#120 retest:** call `export_sequence({output_path: "/tmp/out.mp4"})` (no preset) → expect `{success:false, error:"export_sequence: preset_path is required..."}`. Pre-fix: silently failed exporting with empty preset on Windows/AME-2026. With explicit preset still works as before.
+
+5. **#121 retest:** call `redo()` after a successful `undo` → expect `{redone:true, method:"qe.project.redo"}`. If nothing to redo, throw branch fires → expect `{success:true, data.failed:true, data.error:"redo: qe.project.redo threw: ...", data.workaround}`.
+
+6. **#123 retest:** call `delete_preview_files({media_type: "foo"})` → expect `{success:false, error:"delete_preview_files: media_type must be 'video', 'audio', or 'all'; got 'foo'."}`. Pre-fix: silently deleted all preview files. With valid media_type still works as before.
+
+### Hoãn cho v1.2.28+
+
+- Không còn bug sweep #22 nào. Same pending block as sweep #21: live verify on Premiere 25.4 cho v1.2.24 (7 fixes) + v1.2.25 (5 fixes) + v1.2.26 (2 fixes) + v1.2.27 (6 fixes) — total **20 fixes** chờ end-to-end retest khi user reconnect CEP panel.
+
+---

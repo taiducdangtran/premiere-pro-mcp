@@ -17,14 +17,14 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
           },
           preset_path: {
             type: "string",
-            description: "Path to an AME preset file (.epr). Uses default H.264 if omitted.",
+            description: "Absolute path to an AME preset file (.epr). REQUIRED — v1.2.27 dropped the hardcoded macOS-only default fallback (#120). On macOS: /Applications/Adobe Media Encoder <year>/MediaIO/systempresets/<id>/<preset>.epr. On Windows: %PROGRAMFILES%\\Adobe\\Adobe Media Encoder <year>\\MediaIO\\systempresets\\<id>\\<preset>.epr.",
           },
           work_area_only: {
             type: "boolean",
             description: "Export only the work area (default: false, exports entire sequence)",
           },
         },
-        required: ["output_path"],
+        required: ["output_path", "preset_path"],
       },
       handler: async (args: { output_path: string; preset_path?: string; work_area_only?: boolean }) => {
         if (typeof args.output_path === "string" && args.output_path.length > 0) {
@@ -36,7 +36,17 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
             };
           }
         }
-        if (args.preset_path && !existsSync(args.preset_path)) {
+        // Bug #120 fix (v1.2.27): require preset_path. The previous fallback
+        // hardcoded /Applications/Adobe Media Encoder 2025/.../HDTV 1080p 29.97
+        // High Quality.epr — macOS-only + AME-2025-only, broken silently on
+        // Windows + AME 2026+. Drop the dead fallback; force explicit preset.
+        if (!args.preset_path) {
+          return {
+            success: false,
+            error: "export_sequence: preset_path is required. Pass an absolute path to an .epr file (e.g., /Applications/Adobe Media Encoder <year>/MediaIO/systempresets/<id>/<preset>.epr on macOS, or %PROGRAMFILES%\\Adobe\\Adobe Media Encoder <year>\\MediaIO\\systempresets\\<id>\\<preset>.epr on Windows). The previous hardcoded macOS-only default was removed in v1.2.27.",
+          };
+        }
+        if (!existsSync(args.preset_path)) {
           return {
             success: false,
             error: `export_sequence: preset_path does not exist: ${args.preset_path}`,
@@ -47,15 +57,7 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
           if (!seq) return __error("No active sequence");
 
           var outputPath = "${escapeForExtendScript(args.output_path)}";
-
-          ${args.preset_path
-            ? `var presetPath = "${escapeForExtendScript(args.preset_path)}";`
-            : `// Use default H.264 preset
-               var presetPath = "";
-               // Try common preset locations
-               var presetFile = new File("/Applications/Adobe Media Encoder 2025/MediaIO/systempresets/4028/HDTV 1080p 29.97 High Quality.epr");
-               if (presetFile.exists) presetPath = presetFile.fsName;`
-          }
+          var presetPath = "${escapeForExtendScript(args.preset_path)}";
 
           var exportResult = seq.exportAsMediaDirect(
             outputPath,
@@ -833,24 +835,58 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
         const setRange =
           args.start_seconds !== undefined && args.end_seconds !== undefined;
         const script = buildToolScript(`
+          // Bug #122 fix (v1.2.27): when start_seconds/end_seconds are passed,
+          // the previous handler called seq.setInPoint/setOutPoint and never
+          // restored them. The render finished but the sequence's in/out
+          // points stayed at the requested range permanently — subsequent
+          // render_sequence_preview() calls with no args would only render
+          // that range, and user playback got clamped until they manually
+          // cleared in/out. Render should be read-only conceptually. Save +
+          // restore in a finally block so the operation is idempotent.
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
           ${
             setRange
-              ? `seq.setInPoint(${args.start_seconds});\n          seq.setOutPoint(${args.end_seconds});`
+              ? `// Snapshot prior in/out points BEFORE the try block so they are
+          // captured even if setInPoint/setOutPoint below throws.
+          var prevIn = null, prevOut = null;
+          try { prevIn = seq.getInPoint(); } catch(eGetIn) {}
+          try { prevOut = seq.getOutPoint(); } catch(eGetOut) {}`
               : ""
           }
+          var renderResult;
           try {
-            seq.renderPreview ? seq.renderPreview() : seq.renderSelection(true);
-            return __result({ rendered: true });
-          } catch (ex) {
+            ${
+              setRange
+                ? `seq.setInPoint(${args.start_seconds});
+            seq.setOutPoint(${args.end_seconds});`
+                : ""
+            }
             try {
-              seq.renderSelection(true);
-              return __result({ rendered: true, fallback: "renderSelection" });
-            } catch (ex2) {
-              return __error("Render preview failed: " + ex.toString());
+              seq.renderPreview ? seq.renderPreview() : seq.renderSelection(true);
+              renderResult = __result({ rendered: true });
+            } catch (ex) {
+              try {
+                seq.renderSelection(true);
+                renderResult = __result({ rendered: true, fallback: "renderSelection" });
+              } catch (ex2) {
+                renderResult = __error("Render preview failed: " + ex.toString());
+              }
+            }
+          } finally {
+            ${
+              setRange
+                ? `// Restore prior in/out. Each setInPoint wrapped in its own
+            // try because either can throw independently (e.g. if the prior
+            // value was a sentinel like "-101606400000000000" per #104 —
+            // Premiere 25.4 may reject setting it back). Failures here are
+            // non-fatal; we already have renderResult.
+            try { if (prevIn !== null) seq.setInPoint(parseFloat(prevIn)); } catch(eRestoreIn) {}
+            try { if (prevOut !== null) seq.setOutPoint(parseFloat(prevOut)); } catch(eRestoreOut) {}`
+                : ""
             }
           }
+          return renderResult;
         `);
         return sendCommand(script, bridgeOptions);
       },

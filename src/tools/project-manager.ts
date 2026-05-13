@@ -79,11 +79,28 @@ export function getProjectManagerTools(bridgeOptions: BridgeOptions) {
           pm.convertAEComps = ${args.convert_ae_comps ? 1 : 0};
           pm.convertSyntheticMedia = ${args.convert_synthetic ? 1 : 0};
           
-          pm.process(app.project);
-          
+          // Bug #119 fix (v1.2.27): wrap pm.process in try/catch — Adobe API
+          // throws on invalid destinationPath, permission denied, disk full,
+          // etc. Without this the bridge surfaces a generic ExtendScript
+          // exception and the destination context is lost. Also rename the
+          // signal from "started:true" (which implies async) to "completed:true"
+          // because pm.process runs synchronously within the 5-min bridge
+          // timeout — by the time control returns, the consolidate either
+          // succeeded or failed.
+          try {
+            pm.process(app.project);
+          } catch (eProc) {
+            return __result({
+              failed: true,
+              tool: "consolidate_and_transfer",
+              error: "pm.process threw: " + eProc.toString(),
+              destination: "${escapeForExtendScript(args.destination_path)}"
+            });
+          }
           return __result({
-            started: true,
-            destination: "${escapeForExtendScript(args.destination_path)}"
+            completed: true,
+            destination: "${escapeForExtendScript(args.destination_path)}",
+            _note: "pm.process is synchronous; check destination directory on disk to confirm files landed."
           });
         `);
         return sendCommand(script, { ...bridgeOptions, timeoutMs: 300000 }); // 5 min timeout

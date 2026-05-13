@@ -372,7 +372,17 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
       parameters: {},
       handler: async () => {
         const script = buildToolScript(`
-          app.encoder.startBatch();
+          // Bug #118 fix (v1.2.27): add encoder availability pre-check for
+          // parity with export.ts:241-242. Without this, AME uninstalled =
+          // raw "Cannot read property 'startBatch' of undefined" throw.
+          var encoder = app.encoder;
+          if (!encoder) {
+            return __error({
+              reason: "Adobe Media Encoder not available",
+              probe: { appEncoder: typeof app.encoder }
+            });
+          }
+          encoder.startBatch();
           return __result({ started: true });
         `);
         return sendCommand(script, bridgeOptions);

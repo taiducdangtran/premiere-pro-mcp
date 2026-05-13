@@ -905,12 +905,35 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           audio: '"80B8E3D5-6DCA-4195-AEFB-CB5F407AB009"',
           all: '"FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"',
         };
-        const mediaType = typeMap[args.media_type || "all"] || typeMap.all;
+        // Bug #123 fix (v1.2.27): previously an invalid media_type silently
+        // fell through to "all" (`typeMap[bad] || typeMap.all`) — user asked
+        // for "foo", got "all", different operation. Reject up-front to
+        // match #108 (sweep #19's no-args validation pattern).
+        if (args.media_type !== undefined && !(args.media_type in typeMap)) {
+          return {
+            success: false,
+            error: `delete_preview_files: media_type must be 'video', 'audio', or 'all'; got '${args.media_type}'.`,
+          };
+        }
+        const resolvedType = args.media_type || "all";
+        const mediaType = typeMap[resolvedType];
 
         const script = buildToolScript(`
+          // Bug #123 fix (v1.2.27): typeof guard so a future Adobe build that
+          // removes qe.project.deletePreviewFiles surfaces structured failure
+          // data instead of a raw throw — same defensive pattern as #121
+          // (redo) and the v1.2.23 undo/multiple_undo pins.
           app.enableQE();
+          if (!qe || !qe.project || typeof qe.project.deletePreviewFiles !== "function") {
+            return __result({
+              failed: true,
+              tool: "delete_preview_files",
+              error: "qe.project.deletePreviewFiles is missing in this Premiere build.",
+              probe: { qeProjectDeletePreviewFiles: qe && qe.project ? typeof qe.project.deletePreviewFiles : "qe.project missing" }
+            });
+          }
           qe.project.deletePreviewFiles(${mediaType});
-          return __result({ deleted: true, mediaType: "${args.media_type || "all"}" });
+          return __result({ deleted: true, mediaType: "${resolvedType}" });
         `);
         return sendCommand(script, bridgeOptions);
       },

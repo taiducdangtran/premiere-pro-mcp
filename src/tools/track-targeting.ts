@@ -1277,12 +1277,32 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
       parameters: {},
       handler: async () => {
         const script = buildToolScript(`
+          // Bug #121 fix (v1.2.27): mirror the v1.2.23 pin pattern from undo/
+          // multiple_undo — typeof guard so a future Adobe build that removes
+          // qe.project.redo surfaces structured failure data instead of a raw
+          // throw; failure branches return __result({failed:true,...}) so
+          // probe data survives the MCP transport (matches undo/multi_undo).
           app.enableQE();
+          if (!qe || !qe.project || typeof qe.project.redo !== "function") {
+            return __result({
+              failed: true,
+              tool: "redo",
+              error: "redo API unavailable: qe.project.redo is missing in this Premiere build.",
+              available: false,
+              workaround: "Press Cmd/Ctrl+Shift+Z in the Premiere UI manually.",
+              probe: { qeProjectRedo: qe && qe.project ? typeof qe.project.redo : "qe.project missing" }
+            });
+          }
           try {
             qe.project.redo();
-            return __result({ redone: true });
+            return __result({ redone: true, method: "qe.project.redo" });
           } catch(e) {
-            return __error("Redo failed: " + e.message);
+            return __result({
+              failed: true,
+              tool: "redo",
+              error: "redo: qe.project.redo threw: " + e.toString(),
+              workaround: "Press Cmd/Ctrl+Shift+Z in the Premiere UI manually."
+            });
           }
         `);
         return sendCommand(script, bridgeOptions);
