@@ -1306,10 +1306,16 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
           // Bug #101 (v1.2.23 pin): mirror the pinned single-path version from
           // src/tools/project.ts — sweep #18 confirmed qe.project.undo is the
           // only working path on Premiere 25.4.
+          // Bug #105/#106 fix (v1.2.24): refactor failure branches to
+          // __result({failed:true,...}) and surface lastError + partial:true
+          // on partial success (undone > 0 but < requested) so callers can see
+          // why the loop stopped early.
           app.enableQE();
           if (!qe || !qe.project || typeof qe.project.undo !== "function") {
-            return __error({
-              reason: "multiple_undo API unavailable: qe.project.undo is missing in this Premiere build.",
+            return __result({
+              failed: true,
+              tool: "multiple_undo",
+              error: "multiple_undo API unavailable: qe.project.undo is missing in this Premiere build.",
               available: false,
               workaround: "Hold Cmd/Ctrl+Z in the Premiere UI manually.",
               probe: { qeProjectUndo: qe && qe.project ? typeof qe.project.undo : "qe.project missing" }
@@ -1322,14 +1328,23 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
             catch(e) { lastError = e.toString(); break; }
           }
           if (undone === 0) {
-            return __error({
-              reason: "multiple_undo: qe.project.undo threw on the first call.",
+            return __result({
+              failed: true,
+              tool: "multiple_undo",
+              error: "multiple_undo: qe.project.undo threw on the first call.",
               undone: 0,
               lastError: lastError,
               workaround: "Hold Cmd/Ctrl+Z in the Premiere UI manually."
             });
           }
-          return __result({ undone: undone, method: "qe.project.undo", requestedCount: ${count} });
+          var partial = undone < ${count};
+          return __result({
+            undone: undone,
+            method: "qe.project.undo",
+            requestedCount: ${count},
+            partial: partial,
+            lastError: partial ? lastError : null
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },

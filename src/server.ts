@@ -231,11 +231,28 @@ export function createServer(bridgeOptions: BridgeOptions): McpServer {
               ],
             };
           } else {
+            // Bug #110 fix (v1.2.24): ExtendScript handlers using
+            // `__error({reason, _probe, tip, ...})` previously had every field
+            // except `error` swallowed here (server only surfaced `result.error`
+            // text). Now we collect any additional fields (e.g. _probe, tip,
+            // attempts) and append them as JSON so probe data survives the
+            // MCP transport for all `__error({obj})` callsites at once,
+            // rather than refactoring each tool to `__result({failed:true})`.
+            const extras: Record<string, unknown> = {};
+            const r = result as Record<string, unknown>;
+            for (const k of Object.keys(r)) {
+              if (k !== "success" && k !== "error" && k !== "data") {
+                extras[k] = r[k];
+              }
+            }
+            const text = Object.keys(extras).length > 0
+              ? `Error: ${result.error}\n${JSON.stringify(extras, null, 2)}`
+              : `Error: ${result.error}`;
             return {
               content: [
                 {
                   type: "text" as const,
-                  text: `Error: ${result.error}`,
+                  text,
                 },
               ],
               isError: true,

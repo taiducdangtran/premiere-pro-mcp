@@ -1215,6 +1215,16 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
         },
       },
       handler: async (args: { captured_video?: string; captured_audio?: string; video_previews?: string; audio_previews?: string }) => {
+        // Bug #108 fix (v1.2.24): all 4 disk args are optional in the schema,
+        // so an empty call like set_project_scratch_disk() would hit every
+        // conditional empty, return success with set={} and no warning — easy
+        // UX trap. Reject up-front when no path is provided.
+        if (!args.captured_video && !args.captured_audio && !args.video_previews && !args.audio_previews) {
+          return {
+            success: false,
+            error: "set_project_scratch_disk: at least one disk path is required (captured_video, captured_audio, video_previews, or audio_previews).",
+          };
+        }
         const script = buildToolScript(`
           // Bug #103 fix (v1.2.21): previously every setScratchDiskPath error was
           // silently swallowed, so the response was empty {} regardless of outcome.

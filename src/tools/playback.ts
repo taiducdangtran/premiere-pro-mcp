@@ -246,27 +246,26 @@ export function getPlaybackTools(bridgeOptions: BridgeOptions) {
       parameters: {},
       handler: async () => {
         const script = buildToolScript(`
-          // Sweep #18 fix (v1.2.23): v1.2.22 checked ticks === "0" as the
-          // "unset" sentinel, but Premiere 25.4 returns ticks "-101606400000000000"
-          // (~ -400000 seconds, 4.6 days negative) when no in-point is set —
-          // the heuristic never triggered and -400000 leaked to callers. New
-          // heuristic: any negative tick is nonsense for a real position so
-          // treat it as "unset". The handler refuses to move the playhead
-          // there and returns failed:true with the sentinel info.
+          // Bug #104 fix (v1.2.24): v1.2.23 only checked the negative-tick
+          // sentinel (-101606400000000000) but dropped v1.2.22's ticks === "0"
+          // branch. Premiere 25.4 returns EITHER sentinel for "no in-point set"
+          // depending on whether clear_sequence_in_out was ever called or the
+          // sequence was freshly opened. Re-add the "0" case so the handler
+          // refuses to silently move to sequence start in both situations.
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
           var inTicks;
           try { inTicks = seq.getInPointAsTime().ticks; }
           catch (ex) { inTicks = seq.getInPoint(); }
           var inTicksStr = String(inTicks);
-          if (inTicksStr.charAt(0) === "-") {
+          if (inTicksStr.charAt(0) === "-" || inTicksStr === "0") {
             return __result({
               failed: true,
               moved: false,
               inPointMayBeUnset: true,
               inPointTicks: inTicksStr,
               positionSeconds: __ticksToSeconds(inTicks),
-              _note: "Sequence has no in-point set (Premiere returned a negative-tick sentinel). Set an in-point first, or use go_to_start to move the playhead to ticks 0."
+              _note: "Sequence has no in-point set (Premiere returned a sentinel value). Set an in-point first, or use go_to_start to move the playhead to ticks 0."
             });
           }
           seq.setPlayerPosition(inTicks);
@@ -281,33 +280,33 @@ export function getPlaybackTools(bridgeOptions: BridgeOptions) {
       parameters: {},
       handler: async () => {
         const script = buildToolScript(`
-          // Sweep #18 fix (v1.2.23): same negative-tick sentinel logic as
-          // go_to_in_point. Also keeps the "out-point equals sequence end"
-          // heuristic for builds that return a positive sentinel.
+          // Bug #104 fix (v1.2.24): mirror go_to_in_point — accept BOTH the
+          // negative-tick sentinel AND ticks === "0" as "out-point unset"
+          // markers. The "0" branch was dropped in v1.2.23 but Premiere 25.4
+          // still emits it on freshly-opened sequences.
+          // Bug #109 fix (v1.2.24): drop the seq.end heuristic — sweep #18
+          // verified Premiere 25.4 returns the negative-tick sentinel (not
+          // seq.end) for "no out-point set", so the equals-end check was
+          // 100% false-positive for users who explicitly setOutPoint(seq.end)
+          // (a common render-to-end-of-sequence workflow).
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
           var outTicks;
           try { outTicks = seq.getOutPointAsTime().ticks; }
           catch (ex) { outTicks = seq.getOutPoint(); }
           var outTicksStr = String(outTicks);
-          if (outTicksStr.charAt(0) === "-") {
+          if (outTicksStr.charAt(0) === "-" || outTicksStr === "0") {
             return __result({
               failed: true,
               moved: false,
               outPointMayBeUnset: true,
               outPointTicks: outTicksStr,
               positionSeconds: __ticksToSeconds(outTicks),
-              _note: "Sequence has no out-point set (Premiere returned a negative-tick sentinel). Set an out-point first, or use go_to_end to move the playhead to the sequence end."
+              _note: "Sequence has no out-point set (Premiere returned a sentinel value). Set an out-point first, or use go_to_end to move the playhead to the sequence end."
             });
           }
           seq.setPlayerPosition(outTicks);
-          var moved = { moved: true, positionSeconds: __ticksToSeconds(outTicks), outPointTicks: outTicksStr };
-          var seqEndTicks = seq.end && seq.end.ticks ? String(seq.end.ticks) : null;
-          if (seqEndTicks && outTicksStr === seqEndTicks) {
-            moved.outPointMayBeUnset = true;
-            moved._note = "Out-point resolved to sequence end. Sequence may have no explicit out-point set; verify with get_sequence_in_out_points before relying on this.";
-          }
-          return __result(moved);
+          return __result({ moved: true, positionSeconds: __ticksToSeconds(outTicks), outPointTicks: outTicksStr });
         `);
         return sendCommand(script, bridgeOptions);
       },

@@ -18,13 +18,15 @@ Tester chạy retest cuối cùng sau commit `d86a5df` (v1.2.12) trên project "
 | **v1.2.20** | `1ca2250` | **#15 group B** | #95 #96 #98 #100 #101 (Opt A) + 2 audit + 2 doc | **9** | ✅ |
 | **v1.2.21** | `e32d3f0` | **#15 group C** | #93 #102 #103 — probe-based diagnostic | **3** | ✅ |
 | **v1.2.22** | `d898fd2` | **#15 polish** | #101 Opt B + #97 + 3 minor | **5** | ✅ |
-| — | (live retest) | **#18 tester** | v1.2.22 verify trên Premiere 25.4.1 | **6 PASS / 3 PARTIAL / 6 FAIL + 2 NEW bugs** | 🧪 |
+| **v1.2.23** | `3ae774c` | **#18 response** | failure-response refactor + 3 signature pins + deprecation flags | **15+** | ✅ |
+| **v1.2.24** | (sweep #19 fixes) | **#19 response** | #104 #105 #106 #107 #108 #109 #110 | **7** | ✅ |
+| — | (live retest) | **#20 tester** | v1.2.24 verify trên Premiere 25.4.1 | TBD | 🧪 |
 
 **Cumulative (sweep #13 + #15):** 13/13 bugs apply + 2 audit + 2 doc + 1 #101 Opt B + 1 #97 + 3 minor polish = **22 changes qua 4 versions**. **Sweep #18 live retest:** xem section cuối file — 2 NEW bugs cần fix v1.2.23 + 7 handler refactor để surface `attempts[]`.
 
 ### Build & test status hiện tại
 
-- **Version:** v1.2.22 (`d898fd2`)
+- **Version:** v1.2.24 (sweep #19 response applied)
 - **Build:** `npm run build` → PASS (TypeScript clean)
 - **Test:** `npm test` → **295/295 PASS**
 - **Branch:** `main` (đã push, đồng bộ với origin)
@@ -1745,3 +1747,234 @@ else if (r.data.failed) {
 - ✅ P3: 3 post-API-call refactor
 - ✅ P4: 3 deprecated tools
 - ✅ BONUS: 3 signature pins (stabilize_clip / undo / import_sequences)
+
+---
+
+## 🔍 Sweep #19 STATIC REVIEW v1.2.23 (2026-05-12, tester response)
+
+**Scope:** Read tất cả 7 file changed trong commit `3ae774c` + smoke test 2 tool live → confirm dev fixes correct + detect new bugs/regressions cho v1.2.24.
+
+### ✅ Verified PASS — all 4 priorities + BONUS pins implemented correctly
+
+| Priority | File | Verdict |
+|----------|------|---------|
+| P1 sentinel | [playback.ts:244-313](src/tools/playback.ts#L244-L313) | ✅ `inTicksStr.charAt(0) === "-"` check, returns `failed:true, moved:false` — đúng spec |
+| P2 generators | [generators.ts:43-52](src/tools/generators.ts#L43-L52) + [generators.ts:180-186](src/tools/generators.ts#L180-L186) | ✅ `__result({failed,tool,error,fnLength,attempts})` |
+| P2 advanced | [advanced.ts:164-173](src/tools/advanced.ts#L164-L173) | ✅ move_clip_to_track + extra fields clipName/targetTrackIndex |
+| P2 utility | [utility.ts:644-712](src/tools/utility.ts#L644-L712), [utility.ts:1194-1276](src/tools/utility.ts#L1194-L1276), [utility.ts:1279-1340](src/tools/utility.ts#L1279-L1340) | ✅ lift + set/get scratch — đủ branches |
+| P2 project | [project.ts:472-551](src/tools/project.ts#L472-L551) | ✅ create_bars_and_tone |
+| P3 export_omf | [export.ts:472-561](src/tools/export.ts#L472-L561) | ✅ file-not-landed branch refactored |
+| P3 import_sequences | [project.ts:395-470](src/tools/project.ts#L395-L470) | ✅ 3 branches all `__result({failed:true})` |
+| P3 import_from_project | [project.ts:749-803](src/tools/project.ts#L749-L803) | ✅ silent no-op refactored |
+| P4 freeze/capture | [utility.ts:328-343](src/tools/utility.ts#L328-L343) + [export.ts:419-433](src/tools/export.ts#L419-L433) | ✅ `deprecated:true` flag |
+| P4 encoder_presets | [track-targeting.ts:1163-1175](src/tools/track-targeting.ts#L1163-L1175) | ✅ `deprecated:true` flag |
+| BONUS undo pin | [project.ts:100-133](src/tools/project.ts#L100-L133) | ✅ qe.project.undo only, -160 LOC |
+| BONUS multi_undo pin | [track-targeting.ts:1292-1336](src/tools/track-targeting.ts#L1292-L1336) | ✅ mirror undo |
+| BONUS import_sequences pin | [project.ts:436-465](src/tools/project.ts#L436-L465) | ✅ 2-arg(path, ids) only |
+| BONUS stabilize_clip pin | [effects.ts:1497-1567](src/tools/effects.ts#L1497-L1567) | ✅ string-only Method, no int-enum |
+
+### ⚠️ Smoke test: MCP server STALE — running v1.2.22 dist
+
+- `ping` → connected, project = "Lò nướng.prproj", version "25.4.1"
+- `go_to_in_point` returned v1.2.22 shape: `{moved:true, positionSeconds:0, inPointTicks:"0", inPointMayBeUnset:true, _note:"In-point resolved to ticks 0 (sequence start)..."}`. v1.2.23 wording phải là `"...Premiere returned a negative-tick sentinel..."` và `moved:false, failed:true`.
+- `create_bars_and_tone` vẫn throw `Error: every known newBarsAndTone signature was rejected by Premiere 25.4.` — v1.2.23 phải `__result({failed:true, attempts:[...]})`.
+- `dist/tools/playback.js` đã có `"negative-tick sentinel"` string (build 23:44 matches commit time). Source build OK; chỉ MCP server process spawn lúc Claude Code khởi động chưa reload.
+
+→ **Action:** restart Claude Code (hoặc whatever spawn MCP server) trước khi sweep #19 live verify.
+
+### 🔴 NEW BUG #104 — `go_to_in_point` heuristic REGRESSION (dropped ticks="0" case)
+
+**Severity:** Medium — silent move-to-zero without warning.
+
+**Root cause:** v1.2.22 check `ticks === "0"` triggered warning when Premiere returned `"0"` as the "no in-point" sentinel. v1.2.23 dropped this check entirely, keeping only `ticks.charAt(0) === "-"` for negative sentinels.
+
+**Evidence (from stale v1.2.22 smoke test just now, ironically still showing the v1.2.22 path):**
+```
+go_to_in_point() →
+  { moved: true, positionSeconds: 0, inPointTicks: "0", inPointMayBeUnset: true, _note: "..." }
+```
+
+Premiere 25.4 sometimes returns `ticks = "0"` (different from `"-101606400000000000"`) when no in-point is set — depends on whether `clear_sequence_in_out` was ever called or sequence was freshly opened. After v1.2.23, this case silently moves playhead to 0 with **no warning surface**.
+
+**Repro (after MCP restart, on fresh sequence with no in-point ever set):**
+```
+ping → confirm version
+go_to_in_point() → likely returns { moved: true, positionSeconds: 0, inPointTicks: "0" } WITHOUT inPointMayBeUnset
+```
+
+**Fix (1 line):** `playback.ts:262`:
+```diff
+- if (inTicksStr.charAt(0) === "-") {
++ if (inTicksStr.charAt(0) === "-" || inTicksStr === "0") {
+```
+Apply mirror change to `go_to_out_point` for symmetry (currently it has a secondary `seqEndTicks` check that catches positive sentinels; "0" check would catch the in-point analog).
+
+### 🟡 NEW BUG #105 — `multiple_undo` partial-success silently drops `lastError`
+
+**Severity:** Low — diagnostic gap.
+
+**Location:** [track-targeting.ts:1318-1332](src/tools/track-targeting.ts#L1318-L1332):
+```js
+for (var i = 0; i < ${count}; i++) {
+  try { qe.project.undo(); undone++; }
+  catch(e) { lastError = e.toString(); break; }
+}
+if (undone === 0) {
+  return __error({ reason: "...", undone: 0, lastError: lastError, ... });
+}
+return __result({ undone: undone, method: "qe.project.undo", requestedCount: ${count} });
+```
+
+Nếu loop break mid-way (undone > 0 but < requestedCount), `lastError` captured nhưng KHÔNG surface ở success branch. Caller see `{undone:3, requestedCount:5}` mà không biết tại sao stop sớm.
+
+**Fix:** add `lastError` to success-branch return:
+```diff
+return __result({
+  undone: undone,
+  method: "qe.project.undo",
+  requestedCount: ${count},
++ lastError: undone < ${count} ? lastError : undefined,
++ partial: undone < ${count}
+});
+```
+
+`undo` ([project.ts:118-130](src/tools/project.ts#L118-L130)) cùng pattern — same gap, same fix.
+
+### 🟡 NEW BUG #106 — `undo` / `multiple_undo` failure branches NOT refactored (transport-flatten still risk)
+
+**Severity:** Low — only triggers if Adobe removes `qe.project.undo` in future build.
+
+**Location:** [project.ts:109-114](src/tools/project.ts#L109-L114), [project.ts:123-128](src/tools/project.ts#L123-L128), [track-targeting.ts:1311-1316](src/tools/track-targeting.ts#L1311-L1316), [track-targeting.ts:1325-1330](src/tools/track-targeting.ts#L1325-L1330).
+
+V1.2.23 commit message claim "Ten `__error({reason, attempts:[...]})` call sites refactored to `__result({failed:true})`" — nhưng 4 sites trong `undo`/`multiple_undo` vẫn dùng `__error({reason, probe, workaround, ...})`. Nếu transport flattening affects ALL `__error({obj})` (not just `attempts:[...]`), structured `probe` data sẽ lost ở 4 sites này.
+
+**Currently safe** vì qe.project.undo path works trên 25.4 — failure branches không fire. **Future-risk** nếu Adobe đổi API.
+
+**Fix:** apply same pattern. Để consistency với 10 sites đã refactored:
+```diff
+- return __error({ reason: "...", available: false, workaround: "...", probe: {...} });
++ return __result({ failed: true, tool: "undo", error: "...", available: false, workaround: "...", probe: {...} });
+```
+
+### 🟡 NEW BUG #107 — `import_sequences_from_project` LESS defensive than `import_sequences`
+
+**Severity:** Low — inconsistency, theoretical edge case.
+
+**Compare two import handlers in [project.ts](src/tools/project.ts):**
+
+| Check | `import_sequences` (line 395) | `import_sequences_from_project` (line 749) |
+|-------|:----------------------------:|:------------------------------------------:|
+| `typeof === "function"` pre-check | ✅ line 427 | ❌ (uses truthy ternary line 780) |
+| try/catch around API call | ✅ line 436-446 | ❌ no try wrap |
+| Silent no-op `failed:true` | ✅ line 448-457 | ✅ line 788-802 |
+
+Nếu `app.project.importSequences` ever throws synchronously trong `import_sequences_from_project`, exception bubble lên MCP layer như unstructured error → same root-cause flattening. P3 fix incomplete cho tool này.
+
+**Fix:** mirror `import_sequences` pattern (pre-check + try/catch).
+
+### 🟡 NEW BUG #108 — `set_project_scratch_disk` silent no-op khi gọi không args
+
+**Severity:** Low — UX trap; schema cho phép.
+
+**Location:** [utility.ts:1217-1273](src/tools/utility.ts#L1217-L1273). Schema: all 4 args optional. Nếu user gọi `set_project_scratch_disk()` (không args), code flow:
+- 4 conditionals on `args.captured_video`/`captured_audio`/etc. — none fire
+- `set = {}`, `failed = {}`
+- `nSet === 0 && nFailed > 0` không trigger (nFailed cũng 0)
+- Return `__result({ set: {}, failedDetail: undefined })` với `success:true`
+
+Caller được "success" mà thực tế không có gì xảy ra. Easy mistake.
+
+**Fix:** validation đầu handler:
+```diff
++ if (!args.captured_video && !args.captured_audio && !args.video_previews && !args.audio_previews) {
++   return { success: false, error: "set_project_scratch_disk: at least one disk path required" };
++ }
+```
+
+### 🟢 NEW BUG #109 — `go_to_out_point` false-positive warning khi out-point = seq.end
+
+**Severity:** Low — UX cosmetic.
+
+**Location:** [playback.ts:303-310](src/tools/playback.ts#L303-L310). Heuristic check `outTicksStr === seqEndTicks` không phân biệt được:
+- Case A: user explicitly setOutPoint(seq.end) — INTENTIONAL → false warning
+- Case B: no out-point set, Premiere falls back to seq.end as sentinel — should warn
+
+Cả 2 case đều trigger `outPointMayBeUnset:true + _note`. Caller có thể bị mislead.
+
+**Fix khó:** không có cách clean để phân biệt 2 cases mà không gọi extra `getOutPointAsTime` (đã có). Tốt nhất change wording từ "may be unset" → "equals sequence end (could be explicit or fallback)".
+
+### 🔵 NEW BUG #110 — 26 sites `__error({obj})` còn lại tiềm ẩn cùng transport flattening
+
+**Severity:** Unknown — needs sweep #19 live verification once MCP restarted.
+
+**Locations** (counts per file, total 30 minus 4 trong undo/multi_undo refactored skip = 26):
+- `playback.ts`: 6 sites (lines 93, 112, 131, 162, 181, 200) — `set_playhead_position` etc. `_probe` data
+- `sequence.ts`: 3 sites (lines 468, 501, 731) — auto_reframe + 2 more
+- `text.ts`: 4 sites (lines 216, 220, 247, 259) — `add_text_overlay` `_probe`
+- `track-targeting.ts`: 11 sites (lines 729, 750, 780, 820, 830, 850, 869, 885, 887, 1057, + 4 undo skipped) — `set_clip_volume`, `set_clip_pan` `_probe` chain
+- `utility.ts`: 2 sites (lines 274, 475, 483) — misc
+
+V1.2.23 commit refactored 10 sites (the ones with concrete tester evidence of flattening). Còn 26 chưa refactored. Hoặc:
+- (a) Transport flattening affects ALL `__error({obj})` → all 26 vulnerable → need bulk refactor
+- (b) Flattening only affects certain shapes (e.g., `attempts:[...]` arrays specifically) → 26 sites with simpler `_probe` objects safe
+
+**Verify in sweep #19:** force-fail một tool có `__error({obj})` (vd. `set_clip_volume` với non-audio clip → line 729 fires). Check response — nếu thấy structured `_probe` field trong data, (b) đúng. Nếu chỉ thấy flat string, (a) đúng → bulk refactor required.
+
+### Priority cho v1.2.24
+
+1. 🔴 **#104** — `go_to_in_point` heuristic regression (1 line fix, high-impact)
+2. 🟡 **#107** — `import_sequences_from_project` defensive parity (~10 LOC)
+3. 🟡 **#108** — `set_project_scratch_disk` no-args validation (~3 LOC)
+4. 🟡 **#105** — `undo`/`multi_undo` surface lastError + partial flag
+5. 🟢 **#106** — `undo`/`multi_undo` failure branches: refactor for consistency (low urgency)
+6. 🔵 **#110** — bulk audit decision after sweep #19 verify
+
+### Session metadata sweep #19
+
+- Date: 2026-05-12 23:45+ local
+- Code-review scope: 11 files changed, 460 ins / 283 del
+- Verification method: static read of 7 source files + dist mtime check + 2 live smoke tests (ping + go_to_in_point + create_bars_and_tone) against stale MCP server
+- Findings: 7 new bugs / concerns (#104–#110)
+- Blocker for live retest: MCP server stale — caller (Claude Code) needs restart before fresh runtime data available
+
+---
+
+## ✅ v1.2.24 FIX STATUS — Sweep #19 response (2026-05-13, dev response)
+
+Applied **all 7** sweep #19 bugs (#104–#110). Build sạch, **295/295 tests PASS**. #110 fixed centrally tại `server.ts` thay vì bulk-refactor 36 handler sites — cleaner + future-proof.
+
+| # | Patch | File:Line | Notes |
+|---|-------|-----------|-------|
+| 🔴 #104 | `go_to_in_point` / `go_to_out_point`: re-add `inTicksStr === "0"` branch alongside negative-sentinel check. v1.2.23 chỉ giữ negative case → silent move-to-zero quay lại trên freshly-opened sequence. Heuristic giờ trigger cho cả hai sentinel form. | `src/tools/playback.ts:244-313` | Mirror logic ở out-point; wording về "sentinel value" thay vì "negative-tick" |
+| 🟡 #107 | `import_sequences_from_project`: mirror `import_sequences` pattern. Explicit `typeof === "function"` pre-check; try/catch quanh API call returns structured `__result({failed:true,signature,_probe})` thay vì `__error(string)` (mất _probe qua transport). Drop the openDocument fallback branch (defunct since v1.2.23 typeof check). | `src/tools/project.ts:767-836` | Defensive parity với `import_sequences` |
+| 🟡 #108 | `set_project_scratch_disk`: pre-flight check — nếu zero disk path passed, return `success:false` ngay với explicit error thay vì silent `set: {}` success. | `src/tools/utility.ts:1217-1227` | UX trap fix |
+| 🟡 #105 | `undo` / `multiple_undo`: success branch giờ surface `partial: boolean` + `lastError` khi loop break mid-way (undone > 0 nhưng < requestedCount). Caller biết tại sao stop sớm. | `src/tools/project.ts:130-137` + `src/tools/track-targeting.ts:1328-1335` | Diagnostic gap fix |
+| 🟢 #106 | `undo` / `multiple_undo` failure branches: refactor `__error({obj})` → `__result({failed:true,tool,error,probe,workaround,...})`. Consistency với 10 sites đã refactored ở v1.2.23. Defensive: nếu Adobe break qe.project.undo trong future build, probe data sống sót MCP transport. | cùng files | Apply 4 sites: undo no-fn + undone===0; multi_undo no-fn + undone===0 |
+| 🟢 #109 | `go_to_out_point`: drop `outTicksStr === seqEndTicks` heuristic entirely. Sweep #18 verified Premiere 25.4 emits negative-tick sentinel (not seq.end) cho unset case, nên equals-end check là 100% false-positive cho user explicit `setOutPoint(seq.end)` (common render-to-end workflow). Negative + `"0"` sentinel checks ở trên đã cover real unset cases. | `src/tools/playback.ts:282-308` | Trade-off: nếu future build emit seq.end as sentinel, sẽ regress — chấp nhận (probability thấp, easy to repro) |
+| 🔵 #110 | **Central fix in `server.ts`** thay vì bulk-refactor 36 handler sites. Khi `result.success === false`, server giờ collect TẤT CẢ extra fields (`_probe`, `tip`, `attempts`, `signature`, ...) ngoài `success/error/data` và append vào response text dưới dạng JSON. Bảo toàn `isError: true` MCP semantic. Fixes all 38 `__error({obj})` callsites cùng lúc + future-proof: bất kỳ new handler nào dùng `__error({obj})` cũng tự động surface probe data. | `src/server.ts:233-260` | Hypothesis (a) confirmed: server line 238 cũ chỉ surface `result.error` text → mọi `_probe`/`tip`/`attempts` bị nuốt. Trade-off: response text giờ verbose hơn (JSON-formatted extras) — acceptable cho diagnostic purposes |
+
+**Build:** `npm run build` → PASS (TypeScript clean)
+**Test:** `npm test` → **295 PASS / 0 FAIL**
+**Version:** v1.2.24
+
+### Notes cho tester sweep #20
+
+1. **#104 retest:** trên fresh-opened sequence không clear in/out → `go_to_in_point()` expect `{failed:true, moved:false, inPointMayBeUnset:true, inPointTicks: "0"|"-101606400000000000"}`. Cả 2 sentinel forms (`"0"` và negative) đều trigger warning. Mirror cho `go_to_out_point`.
+
+2. **#107 retest:** call `import_sequences_from_project({project_path: <valid>, sequence_ids: ["nonexistent_uuid"]})` → expect `success:true` với `data.failed:true, _probe.rootItemsAdded:0`. Nếu Adobe API ever throws sync exception, sẽ thấy `failed:true, error:"...threw: ..."` với `signature:"2-arg(path, ids)"` thay vì raw `__error` string.
+
+3. **#108 retest:** call `set_project_scratch_disk()` (không args) → expect immediate `success:false` với explicit error message. Hành vi cũ: silent success với `set: {}`.
+
+4. **#105 retest:** call `multiple_undo({count: 100})` trên project mới chỉ có 5 undo levels → expect `{undone: 5, partial: true, lastError: "..."}`. Trước đây partial case không surface `lastError`.
+
+5. **#106 retest:** force-fail (vd. test trên build có qe.project.undo bị remove) → response giờ `success:true, data.failed:true, data.probe.qeProjectUndo:"undefined"` thay vì raw error. Caller pattern thống nhất với 10 sites đã refactored ở v1.2.23.
+
+6. **#109 retest:** call `set_sequence_in_out_points` với `out_seconds = sequenceDuration` → call `go_to_out_point()` → expect `success:true, data.moved:true, data.outPointTicks: <seq.end ticks>` KHÔNG còn `outPointMayBeUnset` warning. Trước v1.2.24 mọi user explicit-set-end workflow đều bị false-positive warn.
+
+7. **#110 retest:** force-fail bất kỳ tool nào dùng `__error({obj, _probe, tip})` (vd. `set_clip_volume` trên video clip → `track-targeting.ts:729`). MCP error response text giờ chứa `Error: <reason>\n{\n  "_probe": {...},\n  "tip": "..."\n}` thay vì chỉ `Error: <reason>`. Cả 38 callsites benefit cùng lúc.
+
+### Hoãn cho v1.2.25+
+
+- Không còn bug sweep #19 nào. Chờ sweep #20 live verify trên Premiere 25.4 thật để confirm 7 fixes work end-to-end.
+
+---

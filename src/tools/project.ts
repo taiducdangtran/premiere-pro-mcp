@@ -102,12 +102,18 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
         const script = buildToolScript(`
           // Bug #101 (v1.2.23 pin): sweep #18 confirmed qe.project.undo is the
           // only working path on Premiere 25.4. v1.2.22 probed five paths;
-          // pinned to the single working one. Falls back to __error if QE
-          // isn't available or every call throws.
+          // pinned to the single working one.
+          // Bug #105/#106 fix (v1.2.24): both failure branches return
+          // __result({failed:true,...}) so the probe + lastError survive the
+          // MCP transport (the prior __error({obj}) shape risked flattening).
+          // Partial-success branch (undone > 0 but < requested) now surfaces
+          // lastError + partial:true so callers see why the loop stopped early.
           app.enableQE();
           if (!qe || !qe.project || typeof qe.project.undo !== "function") {
-            return __error({
-              reason: "undo API unavailable: qe.project.undo is missing in this Premiere build (verified missing in pre-25.4 builds; required for sweep #18 path).",
+            return __result({
+              failed: true,
+              tool: "undo",
+              error: "undo API unavailable: qe.project.undo is missing in this Premiere build (verified missing in pre-25.4 builds; required for sweep #18 path).",
               available: false,
               workaround: "Press Cmd/Ctrl+Z in the Premiere UI manually.",
               probe: { qeProjectUndo: qe && qe.project ? typeof qe.project.undo : "qe.project missing" }
@@ -120,14 +126,23 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
             catch(e) { lastError = e.toString(); break; }
           }
           if (undone === 0) {
-            return __error({
-              reason: "undo: qe.project.undo threw on the first call.",
+            return __result({
+              failed: true,
+              tool: "undo",
+              error: "undo: qe.project.undo threw on the first call.",
               undone: 0,
               lastError: lastError,
               workaround: "Press Cmd/Ctrl+Z in the Premiere UI manually."
             });
           }
-          return __result({ undone: undone, method: "qe.project.undo", requestedCount: ${count} });
+          var partial = undone < ${count};
+          return __result({
+            undone: undone,
+            method: "qe.project.undo",
+            requestedCount: ${count},
+            partial: partial,
+            lastError: partial ? lastError : null
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -773,44 +788,63 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
         }
         const ids = JSON.stringify(args.sequence_ids ?? []);
         const script = buildToolScript(`
+          // Bug #107 fix (v1.2.24): mirror import_sequences defensive pattern —
+          // explicit typeof === "function" pre-check + try/catch around the API
+          // call (previously used a truthy ternary that fell through to
+          // openDocument when the API was absent, and rethrew sync errors as
+          // __error which loses _probe over the transport). Now every failure
+          // branch returns __result({failed:true}) so callers see the same
+          // structured shape as import_sequences.
           var path = "${escapeForExtendScript(args.project_path)}";
           var ids = ${ids};
+          if (typeof app.project.importSequences !== "function") {
+            return __result({
+              failed: true,
+              tool: "import_sequences_from_project",
+              error: "app.project.importSequences is not a function in this Premiere build.",
+              probe: { typeOfFn: typeof app.project.importSequences }
+            });
+          }
           var rootBefore = app.project.rootItem.children.numItems;
           try {
-            var ok = app.project.importSequences
-              ? app.project.importSequences(path, ids)
-              : null;
-            if (ok === null) {
-              app.openDocument(path);
-              return __result({ imported: false, note: "importSequences API not available; opened source project instead." });
-            }
-            var rootAfter = app.project.rootItem.children.numItems;
-            if (rootAfter === rootBefore) {
-              // Sweep #18 fix (v1.2.23): __error → __result({failed:true}) so
-              // _probe data survives MCP transport.
-              return __result({
-                failed: true,
-                tool: "import_sequences_from_project",
-                error: "API returned without error but no new project items were added. Likely sequence_ids did not match any sequence in the source project, or the source file is empty/invalid. Pass an empty sequence_ids array to import all sequences.",
-                _probe: {
-                  projectPath: path,
-                  sequenceIds: ids,
-                  rootItemsBefore: rootBefore,
-                  rootItemsAfter: rootAfter,
-                  rootItemsAdded: 0
-                }
-              });
-            }
-            return __result({
-              imported: true,
-              count: ids.length || "all",
-              rootItemsBefore: rootBefore,
-              rootItemsAfter: rootAfter,
-              rootItemsAdded: rootAfter - rootBefore
-            });
+            app.project.importSequences(path, ids);
           } catch (ex) {
-            return __error("Failed to import sequences: " + ex.toString());
+            return __result({
+              failed: true,
+              tool: "import_sequences_from_project",
+              error: "importSequences(path, ids) threw: " + ex.toString(),
+              signature: "2-arg(path, ids)",
+              _probe: {
+                projectPath: path,
+                sequenceIds: ids,
+                rootItemsBefore: rootBefore
+              }
+            });
           }
+          var rootAfter = app.project.rootItem.children.numItems;
+          if (rootAfter === rootBefore) {
+            // Sweep #18 fix (v1.2.23): __error → __result({failed:true}) so
+            // _probe data survives MCP transport.
+            return __result({
+              failed: true,
+              tool: "import_sequences_from_project",
+              error: "API returned without error but no new project items were added. Likely sequence_ids did not match any sequence in the source project, or the source file is empty/invalid. Pass an empty sequence_ids array to import all sequences.",
+              _probe: {
+                projectPath: path,
+                sequenceIds: ids,
+                rootItemsBefore: rootBefore,
+                rootItemsAfter: rootAfter,
+                rootItemsAdded: 0
+              }
+            });
+          }
+          return __result({
+            imported: true,
+            count: ids.length || "all",
+            rootItemsBefore: rootBefore,
+            rootItemsAfter: rootAfter,
+            rootItemsAdded: rootAfter - rootBefore
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },
