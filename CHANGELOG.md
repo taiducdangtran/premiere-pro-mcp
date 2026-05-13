@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.26] - 2026-05-13 — Sweep #21 response: non-Error throw parity + central error-extras test coverage
+
+Sweep #21 audited the v1.2.25 build statically, confirmed all five sweep #20 fixes (#111–#115) were correctly applied, and explicitly endorsed the dev's decision to widen `CommandResult` upstream at the bridge layer rather than inline at `ToolDef.handler` (single source of truth, no type drift). The audit then surfaced two low-priority findings — both addressed here. First, the v1.2.25 outer-catch fix (#113) only surfaced extras on `Error` instances, dropping context for `throw "string"` or `throw { ... }` from 3rd-party libraries or deeply nested `Promise.reject`. Second, the central error-extras logic (#110 inner branch + #113 outer catch) had zero unit-level coverage — verification was dependent on live Premiere retest, so a future refactor breaking the key exclusion list (`success/error/data`) would ship silently.
+
+### Fixed
+
+- **Outer catch handles non-Error throws (sweep #21 #116)** — the v1.2.25 #113 outer catch only iterated `.cause` and own-properties when `err instanceof Error`. Plain-object throws (common from 3rd-party libs / Promise.reject chains) bypassed the extras path and only got `String(err)` as the response text — diagnostic payload lost. Added an `else if (err && typeof err === "object")` branch that copies object own-properties into the JSON appendix, matching the Error branch behavior. `null` and primitive throws still fall through to `String(err)` only.
+
+### Added
+
+- **Unit tests for central error-extras logic (sweep #21 #117)** — new `tests/server-error-handling.test.ts` covers 12 cases across three branches of the server callback wrapper:
+  - **Bug #110 inner branch** (`result.success === false`): error-only response, JSON appendix with `_probe`/`tip`/`attempts`, key-exclusion regression guard (`success/error/data` must not leak into extras), `failed: true` flag pass-through.
+  - **Bug #113 outer catch** (sync `throw new Error(...)`): plain Error → message only, Error with `cause` → cause in appendix, Error with custom own-props → own-props in appendix, exclusion of `message/stack/name`.
+  - **Bug #116 non-Error throws**: `throw "string"` → `String(err)` only, `throw {obj}` → own-props in appendix, `throw null` → graceful fallback.
+  - **Success path**: `data` serialized as JSON, no `isError` flag.
+
+  Approach: mock `@modelcontextprotocol/sdk/server/mcp.js` so the test captures the `(name, desc, shape, callback)` registration and invokes the callback directly with controlled handler return values / thrown values. Future refactors that break the key exclusion list or skip the extras iteration will fail at CI time instead of slipping to live retest.
+
 ## [1.2.25] - 2026-05-13 — Sweep #20 response: release-hygiene + handler type widening + outer-catch parity
 
 Sweep #20 audited the v1.2.24 build statically and confirmed all seven sweep #19 fixes (#104–#110) were applied correctly. The audit then surfaced five new findings, all addressed here. The blocker was a release-hygiene gap: the v1.2.24 commit shipped six source files but never bumped `package.json` (it remained `1.2.23`), so `--version` / `npm publish` would have reported the wrong version. The remaining four findings are smaller — a TypeScript widening to remove the `as Record<string, unknown>` cast that the #110 central fix required, parity for the server's outer `catch` so it surfaces error extras the same way the inner `success: false` branch does, a cosmetic alignment of the undo/multiple_undo "Press" vs "Hold" workaround strings, and a new test that pins `package.json` to the latest `CHANGELOG.md` heading so a stale version slips through CI next time.

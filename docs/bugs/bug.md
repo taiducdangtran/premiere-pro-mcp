@@ -2191,3 +2191,143 @@ The sweep #20 recommendation was to widen `ToolDef.handler`'s return type inline
 - Không còn bug sweep #20 nào. Chờ sweep #21 live verify trên Premiere 25.4 thật để confirm 5 fixes work end-to-end + retest 7 fixes của v1.2.24 (sweep #19 still pending live verification — commit was static-reviewed only in sweep #20).
 
 ---
+
+## 🔍 Sweep #21 STATIC REVIEW v1.2.25 (2026-05-13, tester response)
+
+**Scope:** đọc 5 file changed trong commit `1f8041d` + dist mtime + CLI smoke + CHANGELOG format → confirm 5 fixes correctly applied + detect new bugs cho v1.2.26.
+
+### ✅ All 5 fixes VERIFIED — implementation đúng spec
+
+| # | Fix | File:Line | Verdict |
+|---|-----|-----------|---------|
+| 🟠 #111 | `package.json` 1.2.23 → 1.2.25 (skip 1.2.24 vì unpublished) | [package.json:3](package.json#L3) | ✅ + smoke: `node dist/index.js --version` → `1.2.25` |
+| 🟢 #112 | Widen `CommandResult` upstream (& `Record<string, unknown>`) | [file-bridge.ts:14-25](src/bridge/file-bridge.ts#L14-L25) + [server.ts:100-106](src/server.ts#L100-L106) | ✅ **Architecturally cleaner than my proposal** — single source of truth tại bridge layer, ToolDef.handler reference CommandResult trực tiếp, drop `as` cast |
+| 🟢 #113 | Outer catch mirror #110 pattern, extract `.cause` + Error own-props | [server.ts:268-297](src/server.ts#L268-L297) | ✅ Defensive parity với inner branch |
+| 🔵 #114 | "Hold Cmd/Ctrl+Z..." → "Press... (repeat for multiple undos)" | [track-targeting.ts:1320, 1337](src/tools/track-targeting.ts#L1320) | ✅ Cosmetic alignment |
+| 🔵 #115 | New `tests/release.test.ts` — parse `## [x.y.z]` từ CHANGELOG, assert match pkg.version | [tests/release.test.ts](tests/release.test.ts) | ✅ Regex robust to `## [Unreleased]` (no digits → skip → match next) |
+
+### Dev's #112 approach > my original spec
+
+Tôi đã đề xuất widen inline tại `ToolDef.handler`, nhưng dev widen tại upstream `CommandResult` ở bridge layer. **Approach của dev tốt hơn:**
+
+- `CommandResult` là nơi extras THỰC SỰ sinh ra (bridge JSON parse). Widening đúng tại source.
+- `ToolDef.handler: Promise<CommandResult>` — không cần repeat type expression.
+- Future handlers (vd. custom MCP-only handler không qua bridge) cũng inherit cùng type.
+- Tránh drift: 2 chỗ đồng bộ tự động.
+
+→ Đề xuất pattern này cho future widening cases.
+
+### Build verification
+
+- **dist mtime:** `dist/server.js`, `dist/bridge/file-bridge.js` đều 12:03 hôm nay
+- **dist grep:** `Bug #112` + `Bug #113` markers present trong `dist/server.js` (count=2)
+- **CLI smoke:** `node dist/index.js --version` → `1.2.25` ✅
+- **CHANGELOG format:** line 7 `## [1.2.25] - 2026-05-13 — Sweep #20 response...` — regex matches cleanly
+- **Test count:** `release.test.ts` chứa 1 `it()` block → 295 + 1 = 296 PASS ✅
+
+### Live retest BLOCKED — CEP disconnected
+
+`ping` timeout 5s. Có thể Premiere đóng hoặc CEP panel mất connection. Sweep #21 live verify (7 retest scripts của v1.2.24 + 5 của v1.2.25) đợi user mở lại panel.
+
+### 🔵 NEW BUG #116 — Outer catch (#113) chỉ surface extras cho `Error` instances
+
+**Severity:** Trivial — defensive gap, không có current trigger.
+
+**Location:** [server.ts:276-284](src/server.ts#L276-L284):
+```ts
+if (err instanceof Error) {
+  const e = err as Error & { cause?: unknown };
+  if (e.cause !== undefined) extras.cause = e.cause;
+  for (const k of Object.keys(err)) {
+    if (k !== "message" && k !== "stack" && k !== "name" && k !== "cause") {
+      extras[k] = (err as unknown as Record<string, unknown>)[k];
+    }
+  }
+}
+```
+
+Nếu handler ever throws non-Error (vd. `throw "string"`, `throw { custom: "data" }`), branch `instanceof Error` false → `extras` stays `{}` → custom payload lost. Currently không có handler nào throw plain object, nhưng:
+- 3rd-party libraries có thể throw non-Error (vd. `Promise.reject("string")` từ deeply nested async)
+- JSON schema validation libraries thường throw plain objects với details
+
+**Fix gợi ý:** handle plain-object throws:
+```diff
+  if (err instanceof Error) {
+    ...
++ } else if (err && typeof err === "object") {
++   for (const k of Object.keys(err)) {
++     extras[k] = (err as Record<string, unknown>)[k];
++   }
+  }
+```
+
+### 🔵 NEW BUG #117 — No unit tests for #110/#113 central error-extras fix
+
+**Severity:** Low — quality/coverage gap.
+
+**Evidence:** `tests/server.test.ts` không grep ra "_probe", "extras", "isError.*true" hay tương tự (verified via grep). Critical transport fixes (#110, #113) chỉ dependent vào live Premiere retest để verify behavior. Nếu future refactor break central logic (vd. typo trong key exclusion list `success/error/data`), regression sẽ ship đến khi tester thấy.
+
+**Đề xuất:** unit test mock 1 ToolDef returning `{ success: false, error: "X", _probe: {...}, attempts: [1,2,3] }` → verify response text contains both error message AND JSON appendix với extras. Tương tự outer catch — throw Error với `.cause` → verify response.
+
+```ts
+// tests/server.test.ts new block
+it("surfaces __error({obj}) extras as JSON appendix per #110", async () => {
+  const mockHandler = vi.fn().mockResolvedValue({
+    success: false,
+    error: "test failure",
+    _probe: { typeOfFn: "undefined" },
+    attempts: ["sig1", "sig2"]
+  });
+  // ... register tool, invoke, assert response.content[0].text contains JSON
+});
+```
+
+### Priority cho v1.2.26
+
+1. 🔵 **#117** — unit tests cho #110/#113 central fix (~30 LOC, prevents future regression)
+2. 🔵 **#116** — outer catch handle non-Error throws (~5 LOC defensive)
+3. (Block để priority 0:) Live sweep #21 verify on Premiere 25.4 — không có bug mới critical, ưu tiên end-to-end check trước khi micro-polish
+
+### Session metadata sweep #21
+
+- Date: 2026-05-13 12:15+ local
+- Code-review scope: 5 file changed trong 1f8041d (pkg.json + bridge/file-bridge.ts + server.ts + track-targeting.ts + tests/release.test.ts) + CHANGELOG.md format
+- Verification method: static read + CLI `--version` smoke + dist mtime/grep + test count via `it()` count
+- Live retest blocked: CEP plugin disconnected (ping timeout)
+- Findings: 5 confirmed fixes + 2 new low-priority findings (#116 defensive, #117 coverage)
+- Overall verdict: **v1.2.25 ship-ready**. Recommend live sweep #21 next (verify 7 fixes of v1.2.24 + 5 of v1.2.25 end-to-end on real Premiere 25.4).
+
+---
+
+## 🛠️ v1.2.26 — Sweep #21 response: 2 fixes (#116–#117) (2026-05-13)
+
+**Strategy:** both findings low-priority, neither blocks shipping, but landing them together because the test suite addition (#117) provides regression-safety for the central error-extras logic that #110/#113/#116 all depend on — the cost of not having those tests grows with each future refactor that touches `server.ts`.
+
+### Summary table
+
+| # | Severity | Fix | Location |
+|---|----------|-----|----------|
+| 🔵 #116 | Trivial | Outer catch now also handles non-Error throws — `throw "string"` / `throw {obj}` / `throw null`. Added `else if (err && typeof err === "object")` branch that copies own-properties into the JSON appendix, matching the Error branch | [server.ts:285-289](../../src/server.ts#L285-L289) |
+| 🔵 #117 | Low | New `tests/server-error-handling.test.ts` — 12 unit tests covering #110 inner branch (4) + #113 outer catch with Error (4) + #116 non-Error throws (3) + success path (1). Mocks `McpServer` to capture and directly invoke the registered handler callback | [server-error-handling.test.ts](../../tests/server-error-handling.test.ts) |
+
+**Build:** `npm run build` → PASS (TypeScript clean)
+**Test:** `npm test` → **308 PASS / 0 FAIL** (was 296 + 12 new for #117)
+**Version:** v1.2.26 (CLI `--version` verified: `1.2.26`)
+
+### Implementation note on #117
+
+Used `vi.mock("@modelcontextprotocol/sdk/server/mcp.js")` to replace `McpServer` with a class that captures the 4th argument of `server.tool(name, desc, shape, callback)` — that callback is exactly the wrapper logic from `src/server.ts:204-298` (the `try { result = await handler(args); if (result.success) ... else ... } catch ...`). Tests then invoke the captured callback directly with `mockHandler.mockResolvedValueOnce({ ... })` or `mockHandler.mockRejectedValueOnce(...)` and inspect the MCP response shape. This isolates the wrapper logic from the MCP SDK internals and from any real handler implementation, so future refactors that break the key exclusion list (`success/error/data`) or skip the extras iteration will fail at CI time.
+
+### Notes cho tester sweep #22
+
+1. **#116 retest (no live Premiere needed):** static — `src/server.ts:285-289` should have an `else if (err && typeof err === "object")` branch that copies object keys into `extras`. Plus the test `Outer catch — non-Error throws (Bug #116) > appends object own-properties when a plain object is thrown` in `tests/server-error-handling.test.ts` should PASS.
+
+2. **#117 retest:** `npm test` → expect 308 tests pass, with new test file `tests/server-error-handling.test.ts > Server error-handling (Bug #110 / #113 / #116 central fix) > ...` containing 12 `it()` blocks. Deliberately edit `src/server.ts` to remove the `k !== "data"` exclusion → re-run → expect `excludes \`success/error/data\` from extras` test to FAIL with `data` leaking into the appendix. Revert after.
+
+3. **Sweep #21 live verify còn pending** — both #116 + #117 are static/unit-test only. Live verification of v1.2.24 (7 fixes #104–#110) + v1.2.25 (5 fixes #111–#115) on Premiere 25.4 still blocked on tester reconnecting CEP. Sweep #22 should run that retest checklist before adding new findings.
+
+### Hoãn cho v1.2.27+
+
+- Không còn bug sweep #21 nào. Live retest checklist của sweep #21 (7 fixes v1.2.24 + 5 fixes v1.2.25 + 2 new fixes v1.2.26) waits cho tester reconnect Premiere CEP panel.
+
+---

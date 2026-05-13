@@ -271,6 +271,10 @@ export function createServer(bridgeOptions: BridgeOptions): McpServer {
           // a result — but a future param-processing throw would land here),
           // mirror the #110 pattern: surface `.cause` and any custom own
           // properties on the Error so diagnostic context isn't dropped.
+          // Bug #116 fix (v1.2.26): also handle non-Error throws (e.g.
+          // `throw "string"` or `throw { ... }` from 3rd-party libs / nested
+          // Promise.reject) by copying object own-properties so a plain-object
+          // payload doesn't lose context.
           const message = err instanceof Error ? err.message : String(err);
           const extras: Record<string, unknown> = {};
           if (err instanceof Error) {
@@ -280,6 +284,10 @@ export function createServer(bridgeOptions: BridgeOptions): McpServer {
               if (k !== "message" && k !== "stack" && k !== "name" && k !== "cause") {
                 extras[k] = (err as unknown as Record<string, unknown>)[k];
               }
+            }
+          } else if (err && typeof err === "object") {
+            for (const k of Object.keys(err)) {
+              extras[k] = (err as Record<string, unknown>)[k];
             }
           }
           const text = Object.keys(extras).length > 0
