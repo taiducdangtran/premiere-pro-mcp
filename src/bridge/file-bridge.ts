@@ -11,11 +11,18 @@ export interface BridgeOptions {
   timeoutMs?: number;
 }
 
-export interface CommandResult {
+// Bug #112 fix (v1.2.25): bridge JSON shape preserves arbitrary top-level
+// extras (`_probe`, `tip`, `attempts`, `signature`, `failed`, `tool`, ...)
+// from the ExtendScript `__error({obj})` and `__result({obj})` helpers, but
+// the prior interface form only typed `success/data/error` — so the server's
+// #110 central fix needed an `as Record<string, unknown>` cast to iterate
+// them. Switching to a type alias with `& Record<string, unknown>` makes the
+// extras visible at compile time without losing the explicit-key typing.
+export type CommandResult = {
   success: boolean;
   data?: unknown;
   error?: string;
-}
+} & Record<string, unknown>;
 
 let commandCounter = 0;
 

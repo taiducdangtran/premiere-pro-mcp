@@ -1,5 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { BridgeOptions } from "./bridge/file-bridge.js";
+import { BridgeOptions, CommandResult } from "./bridge/file-bridge.js";
 import { getDiscoveryTools } from "./tools/discovery.js";
 import { getProjectTools } from "./tools/project.js";
 import { getMediaTools } from "./tools/media.js";
@@ -97,7 +97,12 @@ CUSTOM SCRIPTING:
 interface ToolDef {
   description: string;
   parameters: Record<string, unknown>;
-  handler: (args: any) => Promise<{ success: boolean; data?: unknown; error?: string }>;
+  // Bug #112 fix (v1.2.25): reference `CommandResult` directly so the
+  // ExtendScript `__error({obj})` / `__result({obj})` extras (_probe, tip,
+  // attempts, signature, failed, tool, ...) that survive the bridge transport
+  // are visible to TypeScript at the server-side. Single source of truth in
+  // src/bridge/file-bridge.ts.
+  handler: (args: any) => Promise<CommandResult>;
 }
 
 /**
@@ -238,11 +243,13 @@ export function createServer(bridgeOptions: BridgeOptions): McpServer {
             // attempts) and append them as JSON so probe data survives the
             // MCP transport for all `__error({obj})` callsites at once,
             // rather than refactoring each tool to `__result({failed:true})`.
+            // Bug #112 fix (v1.2.25): handler return type is now
+            // `& Record<string, unknown>`, so the `as Record<string, unknown>`
+            // cast is no longer needed.
             const extras: Record<string, unknown> = {};
-            const r = result as Record<string, unknown>;
-            for (const k of Object.keys(r)) {
+            for (const k of Object.keys(result)) {
               if (k !== "success" && k !== "error" && k !== "data") {
-                extras[k] = r[k];
+                extras[k] = result[k];
               }
             }
             const text = Object.keys(extras).length > 0
@@ -259,11 +266,30 @@ export function createServer(bridgeOptions: BridgeOptions): McpServer {
             };
           }
         } catch (err) {
+          // Bug #113 fix (v1.2.25): if a handler ever throws synchronously
+          // (currently none do — sendCommand catches bridge errors and returns
+          // a result — but a future param-processing throw would land here),
+          // mirror the #110 pattern: surface `.cause` and any custom own
+          // properties on the Error so diagnostic context isn't dropped.
+          const message = err instanceof Error ? err.message : String(err);
+          const extras: Record<string, unknown> = {};
+          if (err instanceof Error) {
+            const e = err as Error & { cause?: unknown };
+            if (e.cause !== undefined) extras.cause = e.cause;
+            for (const k of Object.keys(err)) {
+              if (k !== "message" && k !== "stack" && k !== "name" && k !== "cause") {
+                extras[k] = (err as unknown as Record<string, unknown>)[k];
+              }
+            }
+          }
+          const text = Object.keys(extras).length > 0
+            ? `Error: ${message}\n${JSON.stringify(extras, null, 2)}`
+            : `Error: ${message}`;
           return {
             content: [
               {
                 type: "text" as const,
-                text: `Error: ${err instanceof Error ? err.message : String(err)}`,
+                text,
               },
             ],
             isError: true,

@@ -1317,7 +1317,7 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
               tool: "multiple_undo",
               error: "multiple_undo API unavailable: qe.project.undo is missing in this Premiere build.",
               available: false,
-              workaround: "Hold Cmd/Ctrl+Z in the Premiere UI manually.",
+              workaround: "Press Cmd/Ctrl+Z in the Premiere UI manually (repeat for multiple undos).",
               probe: { qeProjectUndo: qe && qe.project ? typeof qe.project.undo : "qe.project missing" }
             });
           }
@@ -1334,7 +1334,7 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
               error: "multiple_undo: qe.project.undo threw on the first call.",
               undone: 0,
               lastError: lastError,
-              workaround: "Hold Cmd/Ctrl+Z in the Premiere UI manually."
+              workaround: "Press Cmd/Ctrl+Z in the Premiere UI manually (repeat for multiple undos)."
             });
           }
           var partial = undone < ${count};

@@ -1978,3 +1978,216 @@ Applied **all 7** sweep #19 bugs (#104–#110). Build sạch, **295/295 tests PA
 - Không còn bug sweep #19 nào. Chờ sweep #20 live verify trên Premiere 25.4 thật để confirm 7 fixes work end-to-end.
 
 ---
+
+## 🔍 Sweep #20 STATIC REVIEW v1.2.24 (2026-05-13, tester response)
+
+**Scope:** đọc 6 file changed trong commit `d55a200` + bridge layer + check dist build → confirm 7 fixes correctly applied + detect new bugs cho v1.2.25.
+
+### ✅ All 7 fixes VERIFIED — implementation đúng spec
+
+| # | Tool | Verdict |
+|---|------|---------|
+| 🔴 #104 | `go_to_in_point` / `go_to_out_point` | ✅ [playback.ts:261, 298](src/tools/playback.ts#L261) — `inTicksStr.charAt(0) === "-" \|\| inTicksStr === "0"` covers cả 2 sentinel forms |
+| 🟡 #105 | `undo` / `multiple_undo` partial | ✅ [project.ts:138-145](src/tools/project.ts#L138-L145) + [track-targeting.ts:1340-1347](src/tools/track-targeting.ts#L1340-L1347) — `partial: boolean`, `lastError: partial ? lastError : null` |
+| 🟢 #106 | `undo` / `multiple_undo` failures | ✅ [project.ts:113-120, 129-136](src/tools/project.ts#L113-L136) + [track-targeting.ts:1315-1338](src/tools/track-targeting.ts#L1315-L1338) — 4 sites `__error({obj})` → `__result({failed:true,...})` |
+| 🟡 #107 | `import_sequences_from_project` | ✅ [project.ts:800-823](src/tools/project.ts#L800-L823) — typeof pre-check + try/catch + 3 structured failure branches, parity với `import_sequences` |
+| 🟡 #108 | `set_project_scratch_disk` | ✅ [utility.ts:1218-1227](src/tools/utility.ts#L1218-L1227) — no-args reject ở handler entry |
+| 🟢 #109 | `go_to_out_point` | ✅ [playback.ts:278-313](src/tools/playback.ts#L278-L313) — seqEndTicks heuristic đã drop |
+| 🔵 #110 | central fix server.ts | ✅ [server.ts:233-260](src/server.ts#L233-L260) — collect tất cả extra keys (≠ success/error/data), append JSON cuối error text |
+
+### #110 architecturally validated
+
+Đối chiếu với `__error()` ExtendScript helper tại [script-builder.ts:305-322](src/bridge/script-builder.ts#L305-L322):
+
+```js
+function __error(arg) {
+  var payload = { success: false };
+  if (arg && typeof arg === "object") {
+    payload.error = String(arg.reason || arg.error || arg.message || "unknown error");
+    for (var k in arg) {
+      if (arg.hasOwnProperty(k) && k !== "reason" && k !== "error" && k !== "message") {
+        payload[k] = arg[k];  // ← extras đặt ở TOP LEVEL
+      }
+    }
+  }
+  ...
+}
+```
+
+→ Bridge JSON shape `{success:false, error:"...", _probe:{...}, attempts:[...], tip:"..."}` với extras ở top level. `pollForResponse` tại [file-bridge.ts:127](src/bridge/file-bridge.ts#L127) làm `JSON.parse(raw) as CommandResult` — bảo toàn nguyên extras qua transport. Server.ts iter `Object.keys(r)` collect đúng. **Hypothesis (a) sweep #19 confirmed.** Single change covers all 38 callsites — đúng theo claim của commit.
+
+### dist build status
+
+- `dist/server.js`, `dist/tools/playback.js`, `dist/tools/project.js` mtime: **2026-05-13 09:59** (12 phút trước commit 10:11)
+- `grep -c "Bug #104"` trong dist/playback.js → 2, `grep -c "Bug #110"` trong dist/server.js → 1, `grep -c "1.2.24"` trong dist/playback.js → 3
+- ✅ dist đồng bộ với v1.2.24 source
+
+### 🟠 NEW BUG #111 — `package.json` version chưa bump (vẫn "1.2.23")
+
+**Severity:** Medium — release hygiene blocker trước khi push origin.
+
+**Evidence:**
+```
+$ grep version package.json
+  "version": "1.2.23",
+```
+
+Commit `d55a200` self-claim là v1.2.24 và CHANGELOG/bug.md đều ghi v1.2.24, nhưng `package.json` không bump. Hệ quả:
+- `get_version_info` tool sẽ report "1.2.23" trên runtime
+- npm publish (nếu có) sẽ conflict version
+- CI release tag automation có thể fail
+
+**Fix:** 1-line bump:
+```diff
+-  "version": "1.2.23",
++  "version": "1.2.24",
+```
+
+**Tại sao test 295/295 PASS mà miss?** Có khả năng test không assert `pkg.version === expectedVersion` → coverage gap (xem #115).
+
+### 🟢 NEW BUG #112 — Handler return type TS quá hẹp, mất type safety cho extras
+
+**Severity:** Low — code smell, không break runtime.
+
+**Location:** [server.ts:100](src/server.ts#L100):
+```ts
+interface ToolDef {
+  handler: (args: any) => Promise<{ success: boolean; data?: unknown; error?: string }>;
+}
+```
+
+Real shape returned by handlers (via `sendCommand` → bridge JSON) chứa arbitrary extras ở top level (`_probe`, `attempts`, `tip`, `failed`, `tool`, `signature`...). Server.ts:242 phải cast `result as Record<string, unknown>` để access. Compile-time check không thấy extras → dễ typo bug ẩn (vd. `result._probe` typo thành `result._prob` không error).
+
+**Fix:** widen return type:
+```diff
+- handler: (args: any) => Promise<{ success: boolean; data?: unknown; error?: string }>;
++ handler: (args: any) => Promise<{ success: boolean; data?: unknown; error?: string } & Record<string, unknown>>;
+```
+
+Hoặc define alias `BridgeResponse` riêng.
+
+### 🟢 NEW BUG #113 — Outer catch tại server.ts:261-270 bypass #110 central fix
+
+**Severity:** Low — defensive concern, no current trigger.
+
+**Location:** [server.ts:261-270](src/server.ts#L261-L270):
+```ts
+} catch (err) {
+  return {
+    content: [{ type: "text" as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }],
+    isError: true,
+  };
+}
+```
+
+Nếu `tool.handler` ever throws synchronously (vd. JS error trong param processing, hoặc bridge throws lifecycle error), outer catch tạo response không có extras. #110 central fix CHỈ chạy ở `else` branch (success === false), bypass với throw.
+
+**Currently safe** vì tất cả handlers route qua `sendCommand` → always returns result (no throws). **Future-risk** nếu thêm handler có sync validation throws.
+
+**Fix:** apply cùng pattern ở outer catch:
+```diff
+  } catch (err) {
++   const extras: Record<string, unknown> = err instanceof Error && (err as any).cause
++     ? { cause: (err as any).cause }
++     : {};
+    return {
+-     content: [{ type: "text", text: `Error: ${err.message}` }],
++     content: [{ type: "text", text: Object.keys(extras).length > 0
++       ? `Error: ${err.message}\n${JSON.stringify(extras, null, 2)}`
++       : `Error: ${err.message}` }],
+      isError: true,
+    };
+  }
+```
+
+Hoặc đơn giản hơn: enforce handlers KHÔNG throw — wrap in try/return-error inside.
+
+### 🟢 NEW BUG #114 — `undo` vs `multiple_undo` workaround text inconsistency
+
+**Severity:** Trivial — cosmetic.
+
+- [project.ts:118](src/tools/project.ts#L118) (undo no-fn): `"Press Cmd/Ctrl+Z in the Premiere UI manually."`
+- [project.ts:135](src/tools/project.ts#L135) (undo throw): `"Press Cmd/Ctrl+Z in the Premiere UI manually."`
+- [track-targeting.ts:1320](src/tools/track-targeting.ts#L1320) (multi no-fn): `"Hold Cmd/Ctrl+Z in the Premiere UI manually."`
+- [track-targeting.ts:1337](src/tools/track-targeting.ts#L1337) (multi throw): `"Hold Cmd/Ctrl+Z in the Premiere UI manually."`
+
+"Press" cho 1 undo, "Hold" cho multiple — defensible nhưng inconsistent với UX. UI shortcut là `Cmd+Z` (press once) regardless of count. Có thể đổi cả 2 thành `"Press Cmd/Ctrl+Z N times for N undos."`.
+
+### 🔵 NEW BUG #115 — Test suite coverage gap: version assertion miss
+
+**Severity:** Low — quality.
+
+**Evidence:** `npm test → 295/295 PASS` nhưng `package.json` version chưa bump (#111). Implies không có test:
+```ts
+expect(JSON.parse(readFileSync('package.json')).version).toBe(CURRENT_VERSION);
+```
+
+hoặc tương tự. Một version-mismatch sẽ slip qua test suite + CI. Đề xuất thêm 1 test guard cho release hygiene.
+
+**Fix gợi ý:** trong `tests/release.test.ts` (mới):
+```ts
+import pkg from "../package.json";
+import { CHANGELOG_LATEST_VERSION } from "../CHANGELOG.md"; // hoặc parse
+test("package.json version matches CHANGELOG latest", () => {
+  expect(pkg.version).toBe(CHANGELOG_LATEST_VERSION);
+});
+```
+
+### Priority cho v1.2.25
+
+1. 🟠 **#111** — `package.json` version bump (1 line, BLOCKER trước khi push)
+2. 🟢 **#115** — test guard cho version (~5 LOC) — prevents #111 recurrence
+3. 🟢 **#112** — widen handler return type (~1 line)
+4. 🟢 **#113** — outer catch defensive (~5 LOC)
+5. 🔵 **#114** — workaround text consistency (~2 line edit)
+
+### Session metadata sweep #20
+
+- Date: 2026-05-13 10:30+ local
+- Code-review scope: 6 file changed trong d55a200 + bridge layer (script-builder.ts, file-bridge.ts) + server.ts entry
+- Verification method: static read + dist mtime check + grep count for fix markers
+- Live retest blocked: MCP server vẫn cần restart (commit chưa push, dev local-build only)
+- Findings: 7 confirmed fixes + 5 new findings (#111–#115)
+- Recommend: fix #111 + #115 trước khi push origin → push → tester restart Claude Code → run live sweep #20 retest per dev's checklist (#104–#110 retest scripts trong section trên)
+
+---
+
+## 🛠️ v1.2.25 — Sweep #20 response: 5 fixes (#111–#115) (2026-05-13)
+
+**Strategy:** bump `1.2.23 → 1.2.25` (skip 1.2.24) — v1.2.24 commit `d55a200` shipped source without `package.json` bump, so v1.2.24 was never a real published version. Single bump bundles the v1.2.24 sweep #19 work + v1.2.25 sweep #20 response. CHANGELOG now has both a v1.2.24 entry (backfilled, marked as released-as-1.2.25) and a v1.2.25 entry for the 5 new fixes.
+
+### Summary table
+
+| # | Severity | Fix | Location |
+|---|----------|-----|----------|
+| 🟠 #111 | Med — BLOCKER | `package.json` version `1.2.23` → `1.2.25` | [package.json:3](../../package.json#L3) |
+| 🟢 #112 | Low | Widen `CommandResult` type with `& Record<string, unknown>` at the bridge layer; `ToolDef.handler` now returns `CommandResult` directly (single source of truth) — drop the `as Record<string, unknown>` cast in server.ts central fix | [file-bridge.ts:14-25](../../src/bridge/file-bridge.ts#L14-L25) + [server.ts:97-106](../../src/server.ts#L97-L106) |
+| 🟢 #113 | Low | Outer `catch` in server.ts now mirrors the #110 inner-branch pattern: surface `.cause` and own properties of thrown `Error` as JSON appendix | [server.ts:271-300](../../src/server.ts#L271-L300) |
+| 🔵 #114 | Trivial | Aligned `multiple_undo` workaround strings (no-fn + threw branches) from `"Hold Cmd/Ctrl+Z..."` to `"Press Cmd/Ctrl+Z in the Premiere UI manually (repeat for multiple undos)."` — matches single-`undo` text and the actual UI shortcut behavior | [track-targeting.ts:1320, 1337](../../src/tools/track-targeting.ts#L1320) |
+| 🔵 #115 | Low | New `tests/release.test.ts`: parses first `## [x.y.z]` heading from CHANGELOG and asserts it matches `package.json`'s version | [release.test.ts](../../tests/release.test.ts) |
+
+**Build:** `npm run build` → PASS (TypeScript clean)
+**Test:** `npm test` → **296 PASS / 0 FAIL** (was 295; added 1 for #115 guard)
+**Version:** v1.2.25 (CLI `--version` verified: `1.2.25`)
+
+### Implementation note on #112
+
+The sweep #20 recommendation was to widen `ToolDef.handler`'s return type inline. The cleaner fix was to widen the upstream `CommandResult` interface in `src/bridge/file-bridge.ts` itself — that's where the runtime extras actually originate (the bridge's `JSON.parse(raw) as CommandResult` at file-bridge.ts:127 preserves arbitrary top-level keys from the ExtendScript `__error({obj})` / `__result({obj})` helpers). Switching `CommandResult` from `interface` to `type` with `& Record<string, unknown>` makes the extras visible at every consumption site (server.ts, future bridge consumers) without per-callsite casts. `ToolDef.handler` then references `CommandResult` directly — single source of truth.
+
+### Notes cho tester sweep #21
+
+1. **#111 retest:** `node dist/index.js --version` → expect `1.2.25`. `grep version package.json` → expect `"version": "1.2.25"`.
+
+2. **#112 retest:** static — open `src/server.ts:101-106`, confirm `handler: (args: any) => Promise<CommandResult>` (no inline shape). Open `src/bridge/file-bridge.ts:14-25`, confirm `CommandResult` is a `type` alias with `& Record<string, unknown>`. Open `src/server.ts:251-258`, confirm `Object.keys(result)` iterates without a cast.
+
+3. **#113 retest:** static — `src/server.ts:271-300` should have a `try/catch` block where the catch branch collects `.cause` and own properties off the `Error`, appending them as JSON. Today no handler throws so live retest impossible — defense-only.
+
+4. **#114 retest:** `grep -n "Cmd/Ctrl+Z" src/tools/project.ts src/tools/track-targeting.ts` → expect all 4 sites read `"Press Cmd/Ctrl+Z..."` (no `"Hold"` remaining).
+
+5. **#115 retest:** run `npm test` → expect `tests/release.test.ts > Release hygiene > package.json version matches CHANGELOG.md latest entry` PASS. Then deliberately bump `package.json` to `1.2.26` (without CHANGELOG entry) and rerun → expect that test to FAIL with diff `expected "1.2.26", received "1.2.25"`. Revert after.
+
+### Hoãn cho v1.2.26+
+
+- Không còn bug sweep #20 nào. Chờ sweep #21 live verify trên Premiere 25.4 thật để confirm 5 fixes work end-to-end + retest 7 fixes của v1.2.24 (sweep #19 still pending live verification — commit was static-reviewed only in sweep #20).
+
+---
