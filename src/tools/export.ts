@@ -835,25 +835,40 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
         const setRange =
           args.start_seconds !== undefined && args.end_seconds !== undefined;
         const script = buildToolScript(`
-          // Bug #122 fix (v1.2.27): when start_seconds/end_seconds are passed,
-          // the previous handler called seq.setInPoint/setOutPoint and never
-          // restored them. The render finished but the sequence's in/out
-          // points stayed at the requested range permanently — subsequent
-          // render_sequence_preview() calls with no args would only render
-          // that range, and user playback got clamped until they manually
-          // cleared in/out. Render should be read-only conceptually. Save +
-          // restore in a finally block so the operation is idempotent.
+          // Bug #124 fix (v1.2.28): on Premiere 25.4.1 \`seq.renderPreview\` is
+          // falsy AND \`seq.renderSelection\` is not a function, so the old
+          // ternary fell through to a ReferenceError on the modern build.
+          // Probe-chain pattern (#93 / #102 / #103 style) tries the known
+          // render entry points in order and surfaces \`signature\` +
+          // \`attempts[]\` so a future Adobe rename surfaces immediately
+          // instead of a generic transport error.
+          //
+          // Bug #122 (v1.2.27) finally-restore preserved: render mutates
+          // in/out points when start_seconds/end_seconds given; restore in
+          // finally so failure of every probe still leaves in/out at the
+          // caller's prior values. Each restore wrapped in own try because
+          // sentinel "-101606400000000000" (#104) may reject reassignment.
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
           ${
             setRange
-              ? `// Snapshot prior in/out points BEFORE the try block so they are
-          // captured even if setInPoint/setOutPoint below throws.
-          var prevIn = null, prevOut = null;
+              ? `var prevIn = null, prevOut = null;
           try { prevIn = seq.getInPoint(); } catch(eGetIn) {}
           try { prevOut = seq.getOutPoint(); } catch(eGetOut) {}`
               : ""
           }
+          app.enableQE();
+          var qeSeq = (qe && qe.project && typeof qe.project.getActiveSequence === "function")
+            ? qe.project.getActiveSequence()
+            : null;
+          var qeSequence = (qe && qe.sequence) || null;
+
+          var attempts = [];
+          function trySig(label, fn) {
+            try { fn(); attempts.push(label + ": OK"); return label; }
+            catch(e) { attempts.push(label + ": " + e.toString()); return null; }
+          }
+
           var renderResult;
           try {
             ${
@@ -862,26 +877,58 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
             seq.setOutPoint(${args.end_seconds});`
                 : ""
             }
-            try {
-              seq.renderPreview ? seq.renderPreview() : seq.renderSelection(true);
-              renderResult = __result({ rendered: true });
-            } catch (ex) {
-              try {
-                seq.renderSelection(true);
-                renderResult = __result({ rendered: true, fallback: "renderSelection" });
-              } catch (ex2) {
-                renderResult = __error("Render preview failed: " + ex.toString());
+
+            var sig = null;
+            if (!sig) {
+              if (typeof seq.renderSelection === "function") {
+                sig = trySig("seq.renderSelection(true)", function() { seq.renderSelection(true); });
+              } else {
+                attempts.push("seq.renderSelection: " + (typeof seq.renderSelection));
               }
+            }
+            if (!sig) {
+              if (typeof seq.renderPreview === "function") {
+                sig = trySig("seq.renderPreview()", function() { seq.renderPreview(); });
+              } else {
+                attempts.push("seq.renderPreview: " + (typeof seq.renderPreview));
+              }
+            }
+            if (!sig) {
+              if (qeSequence && typeof qeSequence.renderPreview === "function") {
+                sig = trySig("qe.sequence.renderPreview()", function() { qeSequence.renderPreview(); });
+              } else {
+                attempts.push("qe.sequence.renderPreview: " + (qeSequence ? typeof qeSequence.renderPreview : "qe.sequence missing"));
+              }
+            }
+            if (!sig) {
+              if (qeSeq && typeof qeSeq.renderPreview === "function") {
+                sig = trySig("qe.project.getActiveSequence().renderPreview()", function() { qeSeq.renderPreview(); });
+              } else {
+                attempts.push("qeSeq.renderPreview: " + (qeSeq ? typeof qeSeq.renderPreview : "qeSeq missing"));
+              }
+            }
+
+            if (sig) {
+              renderResult = __result({ rendered: true, signature: sig, attempts: attempts });
+            } else {
+              renderResult = __result({
+                failed: true,
+                tool: "render_sequence_preview",
+                error: "no working render preview API on this Premiere build (all probes rejected).",
+                attempts: attempts,
+                probe: {
+                  seqRenderSelection: typeof seq.renderSelection,
+                  seqRenderPreview: typeof seq.renderPreview,
+                  qeSequenceRenderPreview: qeSequence ? typeof qeSequence.renderPreview : "qe.sequence missing",
+                  qeSeqRenderPreview: qeSeq ? typeof qeSeq.renderPreview : "qeSeq missing"
+                },
+                workaround: "Press Enter in the Premiere timeline to render previews manually."
+              });
             }
           } finally {
             ${
               setRange
-                ? `// Restore prior in/out. Each setInPoint wrapped in its own
-            // try because either can throw independently (e.g. if the prior
-            // value was a sentinel like "-101606400000000000" per #104 —
-            // Premiere 25.4 may reject setting it back). Failures here are
-            // non-fatal; we already have renderResult.
-            try { if (prevIn !== null) seq.setInPoint(parseFloat(prevIn)); } catch(eRestoreIn) {}
+                ? `try { if (prevIn !== null) seq.setInPoint(parseFloat(prevIn)); } catch(eRestoreIn) {}
             try { if (prevOut !== null) seq.setOutPoint(parseFloat(prevOut)); } catch(eRestoreOut) {}`
                 : ""
             }

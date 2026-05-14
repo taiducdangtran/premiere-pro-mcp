@@ -21,6 +21,10 @@ Tester chạy retest cuối cùng sau commit `d86a5df` (v1.2.12) trên project "
 | **v1.2.23** | `3ae774c` | **#18 response** | failure-response refactor + 3 signature pins + deprecation flags | **15+** | ✅ |
 | **v1.2.24** | (sweep #19 fixes) | **#19 response** | #104 #105 #106 #107 #108 #109 #110 | **7** | ✅ |
 | — | (live retest) | **#20 tester** | v1.2.24 verify trên Premiere 25.4.1 | TBD | 🧪 |
+| **v1.2.25** | `1f8041d` | **#20 response** | #111 #112 #113 #114 #115 | **5** | ✅ |
+| **v1.2.26** | `1d895a0` | **#21 response** | #116 #117 | **2** | ✅ |
+| **v1.2.27** | `9eb8b00` | **#22 response** | #118 #119 #120 #121 #122 #123 | **6** | ✅ |
+| — | (live retest 2026-05-14) | **#23 tester** | v1.2.27 retest 6/6 PASS + NEW #124 | 1 | 🧪 |
 
 **Cumulative (sweep #13 + #15):** 13/13 bugs apply + 2 audit + 2 doc + 1 #101 Opt B + 1 #97 + 3 minor polish = **22 changes qua 4 versions**. **Sweep #18 live retest:** xem section cuối file — 2 NEW bugs cần fix v1.2.23 + 7 handler refactor để surface `attempts[]`.
 
@@ -2633,5 +2637,82 @@ Applied **all 6** sweep #22 findings (#118–#123). Build sạch, **308/308 test
 ### Hoãn cho v1.2.28+
 
 - Không còn bug sweep #22 nào. Same pending block as sweep #21: live verify on Premiere 25.4 cho v1.2.24 (7 fixes) + v1.2.25 (5 fixes) + v1.2.26 (2 fixes) + v1.2.27 (6 fixes) — total **20 fixes** chờ end-to-end retest khi user reconnect CEP panel.
+
+---
+
+## 🧪 Live retest sweep #23 — v1.2.27 verify (2026-05-14, tester)
+
+Tester reconnected Premiere 25.4.1 CEP panel sau sweep #21/#22 blocked. Chạy 6-item retest checklist của sweep #22 response (#118–#123). Project "Lò nướng.prproj", active sequence "Dựng theo kịch bản".
+
+| Bug | Tool | Verdict | Evidence |
+|-----|------|:-------:|----------|
+| #122 | `render_sequence_preview` | ✅ PASS | `set_sequence_in_out_points(20,40)` → `render_sequence_preview({start:5,end:10})` threw → `get_sequence_in_out_points` returned 20/40 (NOT 5/10). Finally restore hoạt động cả khi render throw. |
+| #118 | `start_batch_encode` | ✅ PASS | `{started:true}` clean, no raw throw. AME installed → failure branch defense-only. |
+| #119 | `consolidate_and_transfer` | ✅ PASS (partial) | Rename `started→completed` + `_note` field visible. Adobe `pm.process` silent-fail trên invalid path thay vì throw → try/catch branch defense-only (Adobe quirk, not fix bug). |
+| #120 | `export_sequence` | ✅ PASS | Empty `preset_path` → explicit error có cross-platform hint + mention v1.2.27. |
+| #121 | `redo` | ✅ PASS | `{redone:true, method:"qe.project.redo"}` consistent across multiple calls. `method` pin visible. Premiere silent-idempotent với empty redo stack → throw branch defense-only. |
+| #123 | `delete_preview_files` | ✅ PASS | `media_type:"foo"` rejected với message khớp spec exactly. |
+
+**6/6 PASS.** v1.2.27 ship-confirmed end-to-end. Defense-only branches (#118 / #119 throw / #121 throw) không thể trigger trong môi trường thật vì điều kiện trigger là môi trường lỗi (AME absent, Adobe API throw) — code-review verified, hành vi happy-path còn intact.
+
+### 🟠 NEW BUG #124 — `render_sequence_preview` range path broken on Premiere 25.4.1
+
+**Repro:**
+
+```
+mcp__premiere-pro__render_sequence_preview({start_seconds: 5, end_seconds: 10})
+→ Error: Render preview failed: ReferenceError: seq.renderSelection is not a function
+```
+
+Reproducible với mọi `start_seconds`/`end_seconds` combination. Full-sequence path (no args) chưa test trong session này nhưng nhiều khả năng cũng broken vì cùng API surface.
+
+**Impact:** medium — range render là feature chính của tool. User không thể render specific in/out range preview qua MCP. Workaround duy nhất: manual Enter trong Premiere timeline.
+
+**Root cause (hypothesis):** Adobe đã remove/rename `seq.renderSelection()` trong Premiere 25.4 (hoặc bản nào trước đó). Cần probe `typeof seq.renderSelection` + `typeof seq.renderPreview` + `typeof seq.render*` để tìm replacement API.
+
+**Note tích cực:** #122 fix làm việc đúng — render throw KHÔNG leak in/out state (finally restore verified với baseline 20/40 sau range render fail).
+
+**Fix direction cho v1.2.28:**
+1. Probe-chain pattern (sweep #15 #93/#102/#103 style): try `seq.renderSelection` → `seq.renderPreview` → `qe.sequence.renderPreview()` → surface `signature` + `attempts[]` trong response.
+2. Failing tất cả paths: `__result({failed:true, error:"no working render API on this Premiere build", probe:{seqMethods:[...typeof checks]}})`.
+3. Inspect ExtendScript DOM via `inspect_dom_object` để discover correct method name trên 25.4.
+
+**Priority:** 🟠 medium-high — user-facing feature broken on current Premiere release. Recommend đưa vào v1.2.28 bundle nếu có thêm finding khác, hoặc ship lẻ nếu user cần range render gấp.
+
+### Session metadata sweep #23
+
+- Date: 2026-05-14 local
+- Methodology: live retest theo checklist sweep #22 response notes (6 items, ~10 min)
+- Premiere: 25.4.1, project "Lò nướng.prproj", sequence "Dựng theo kịch bản"
+- Findings: 6/6 PASS verified, 1 NEW bug (#124) discovered bonus during #122 test
+- v1.2.27 verdict: **ship-confirmed**, 6 fixes work end-to-end
+- Pending: sweep #19/#20/#21 live verify (still — 14 fixes earlier than v1.2.27 chưa được retest live; recommend bundling vào sweep #24 batch run)
+
+---
+
+## ✅ v1.2.28 FIX STATUS — Sweep #23 response: #124 (2026-05-14, dev response)
+
+Sweep #23 surfaced 1 new bug (#124) bonus trong lúc retest #122. Fix shipped lẻ vì user-facing feature broken trên Premiere 25.4.1 hiện tại (range render = chức năng chính của tool).
+
+| # | Patch | File | Verify |
+|---|-------|------|--------|
+| 🟠 #124 | `render_sequence_preview`: thay ternary `renderPreview ? : renderSelection` + single fallback bằng probe-chain 4 paths (`seq.renderSelection(true)` → `seq.renderPreview()` → `qe.sequence.renderPreview()` → `qe.project.getActiveSequence().renderPreview()`). Mỗi path `typeof === "function"` pre-check; first success thắng và trả `{rendered:true, signature, attempts}`. Tất cả paths fail → `__result({failed:true, attempts, probe:{4 typeofs}, workaround})`. Bug #122 finally-restore giữ nguyên không đổi — snapshot in/out trước try, restore trong finally bất kể outcome. | [src/tools/export.ts:834-942](../../src/tools/export.ts#L834-L942) | Probe chain wraps mọi call trong typeof guard → không còn raw ReferenceError. |
+
+**Build:** `npm run build` → PASS
+**Tests:** 308/308 PASS (structural coverage cho `render_sequence_preview` qua `tool-modules.test.ts`; `__result`/`__error` guard pass)
+**Version:** v1.2.28
+
+### Notes cho tester sweep #24
+
+**#124 retest:** call `render_sequence_preview({start_seconds: 5, end_seconds: 10})` trên Premiere 25.4.1 →
+- Happy path: expect `{rendered: true, signature: "<path>", attempts: [...]}` với `signature` cho biết Adobe đã rename API thành path nào. **Paste `signature` về cho dev pin v1.2.29** (drop fallback chains theo pattern sweep #18).
+- All-fail: expect `{success: true, data: {failed: true, attempts: [...], probe: {seqRenderSelection, seqRenderPreview, qeSequenceRenderPreview, qeSeqRenderPreview}, workaround}}`. `probe` cho biết Adobe đã remove method ở đâu — paste typeof map về dev để probe thêm path mới (eg `qe.project.render()`, `app.encoder.encodeSequence`).
+- #122 regression check: vẫn cần re-test `get_sequence_in_out_points` sau call để confirm finally-restore hoạt động qua probe chain mới.
+- Full-sequence path (no args): expect same `{rendered: true, signature, attempts}` shape. In/out không bị mutate vì `setRange = false` → snapshot/restore blocks skip.
+
+### Hoãn cho v1.2.29+
+
+- Sweep #24 cần paste `signature` của #124 happy-path để pin single API, drop probe chain (~30 LOC cleanup).
+- Sweep #19/#20/#21 live verify (14 fixes total) vẫn pending. v1.2.28 ship lẻ vì #124 user-facing, nhưng sweep #24 nên bundle batch retest cho 14 fixes cũ.
 
 ---
