@@ -2716,3 +2716,114 @@ Sweep #23 surfaced 1 new bug (#124) bonus trong lúc retest #122. Fix shipped l�
 - Sweep #19/#20/#21 live verify (14 fixes total) vẫn pending. v1.2.28 ship lẻ vì #124 user-facing, nhưng sweep #24 nên bundle batch retest cho 14 fixes cũ.
 
 ---
+
+## 🧪 #124 signature probe — live result (2026-05-14, tester)
+
+Tester chạy probe-chain logic v1.2.28 inline qua `execute_extendscript` (MCP server trong session vẫn cache v1.2.27 nên không reload được handler — inline gọi cùng chain để có data cho dev pin v1.2.29).
+
+**Premiere 25.4.1, project "Lò nướng.prproj", sequence "Dựng theo kịch bản":**
+
+```json
+{
+  "signature": "qe.project.getActiveSequence().renderPreview()",
+  "attempts": [
+    "seq.renderSelection: undefined",
+    "seq.renderPreview: undefined",
+    "qe.sequence.renderPreview: qe.sequence missing"
+  ],
+  "probe": {
+    "seqRenderSelection": "undefined",
+    "seqRenderPreview": "undefined",
+    "qeSequence": "null",
+    "qeSequenceRenderPreview": "qe.sequence missing",
+    "qeSeq": "object",
+    "qeSeqRenderPreview": "function"
+  }
+}
+```
+
+**Direct call verification** (bypass probe chain):
+- `qe.project.getActiveSequence().renderPreview()` → returns `true` (boolean), no-args, no throw
+- `qe.project.getActiveSequence().renderAll()` → returns `true` (boolean), no-args, no throw (bonus — explicit full-sequence path nếu cần)
+- `seq.exportAsMediaDirect` exists as `function` (regular DOM) — không phải render preview path nhưng confirms regular `seq` object alive
+
+### Pin recommendation cho v1.2.29
+
+**Winner:** `qe.project.getActiveSequence().renderPreview()` (path #4, last trong v1.2.28 chain).
+
+Paths 1-3 đều fail trên 25.4.1:
+- `seq.renderSelection` removed (was the old #122 default → root cause of #124)
+- `seq.renderPreview` chưa từng tồn tại trên 25.4.1
+- `qe.sequence` namespace bản thân nó đã `null` (Adobe đã consolidate vào `qe.project.getActiveSequence()`)
+
+**Suggested v1.2.29 cleanup** (drop ~30 LOC probe chain, keep #122 finally-restore):
+
+```diff
+- // probe chain với 4 paths + attempts[]
++ app.enableQE();
++ var qeSeq = (qe && qe.project && typeof qe.project.getActiveSequence === "function")
++   ? qe.project.getActiveSequence() : null;
++ if (!qeSeq || typeof qeSeq.renderPreview !== "function") {
++   return __result({
++     failed: true,
++     tool: "render_sequence_preview",
++     error: "qe.project.getActiveSequence().renderPreview not available on this build",
++     probe: {
++       qeProjectGetActiveSequence: qe && qe.project ? typeof qe.project.getActiveSequence : "qe.project missing",
++       qeSeqRenderPreview: qeSeq ? typeof qeSeq.renderPreview : "qeSeq missing"
++     },
++     workaround: "Press Enter in the Premiere timeline to render previews manually."
++   });
++ }
++ qeSeq.renderPreview();
++ renderResult = __result({ rendered: true, method: "qe.project.getActiveSequence().renderPreview" });
+```
+
+Pattern thống nhất với #121 (`redo` v1.2.27 pin) + #105/#106 (sweep #19 typeof guard + `method` field). #122 finally-restore block giữ nguyên không đổi.
+
+### Bonus: cân nhắc `renderAll` vs `renderPreview`
+
+`qeSeq.renderAll()` cũng available. Khác biệt cần verify sweep tiếp:
+- `renderPreview()` — render in/out range nếu set, full sequence nếu không (current behavior assumption — chưa verify rigorously, nhưng pre-fix code đã set in/out trước khi gọi nên implicit assumption)
+- `renderAll()` — render full sequence bất kể in/out (theo tên gọi)
+
+Nếu range render trong v1.2.29 vẫn fail nhẹ vì `renderPreview` ignore in/out, dev có thể swap sang explicit branch: range path = setIn+setOut+renderPreview; full path = renderAll. Hoãn quyết định đến khi v1.2.29 retest live.
+
+### Session metadata (signature probe)
+
+- Date: 2026-05-14 local
+- Methodology: inline ExtendScript probe (vì MCP host cache v1.2.27, không reload handler để gọi v1.2.28 trực tiếp)
+- Premiere: 25.4.1 build 3
+- Signature confirmed: `qe.project.getActiveSequence().renderPreview()`
+- Defense paths 1-3 = dead code trên Premiere 25.4.1 → safe to drop trong v1.2.29
+
+---
+
+## ✅ v1.2.29 FIX STATUS — Sweep #24 pin: #124 (2026-05-14, dev response)
+
+Sweep #24 probe data (above) confirmed single working signature. Dropped probe chain, pinned to the winning path. Pattern matches sweep #18 cleanup pass (`undo`/`multiple_undo`/`stabilize_clip` Method) — when retest gives a clean single signature, the fallback chain becomes dead-branch ExtendScript on every call.
+
+| # | Patch | File | Verify |
+|---|-------|------|--------|
+| 🟢 #124 pin | `render_sequence_preview`: dropped 4-path probe chain → pinned to `qe.project.getActiveSequence().renderPreview()`. Shape mirrors #121 `redo` pin: typeof guard up front returns `__result({failed:true, available:false, workaround, probe:{qeProjectGetActiveSequence, qeSeqRenderPreview}})`; success returns `{rendered:true, method:"qe.project.getActiveSequence().renderPreview"}`; throw branch returns `__result({failed:true, tool, error, workaround})`. Bug #122 finally-restore preserved nguyên vẹn — snapshot in/out trước try, restore trong finally. | [src/tools/export.ts:834-905](../../src/tools/export.ts#L834-L905) | Handler shrunk từ ~110 LOC → ~70 LOC. Single API, không còn dead branches. |
+
+**Build:** `npm run build` → PASS
+**Tests:** 308/308 PASS
+**Version:** v1.2.29
+**LOC delta:** −38 (dropped probe chain + attempts[] machinery)
+
+### Notes cho tester sweep #25
+
+**#124 pin retest (single signature):** call `render_sequence_preview({start_seconds: 5, end_seconds: 10})` trên Premiere 25.4.1 →
+- Happy: expect `{rendered: true, method: "qe.project.getActiveSequence().renderPreview"}`. Không còn `signature` / `attempts` fields (dropped với probe chain).
+- #122 regression check: after call, `get_sequence_in_out_points` returns prior in/out (not 5/10).
+- Range-honor verification (NEW — chưa verified rigorously trong sweep #23): expect `renderPreview()` actually renders the 5-10 range (not full sequence). Nếu pre-rendered green-bar chỉ xuất hiện trên 5-10 → range honored. Nếu green-bar trên cả sequence → `renderPreview()` ignores in/out → sweep #25 cần switch range path sang explicit `renderAll()` vs `renderPreview()` branch (xem bonus discussion sweep #23).
+- Future-build defense: nếu Adobe rename `qe.project.getActiveSequence` hoặc `qeSeq.renderPreview` → typeof guard fires → expect `{success:true, data:{failed:true, available:false, probe:{qeProjectGetActiveSequence, qeSeqRenderPreview}, workaround}}`. Paste probe map về dev cho next pin.
+
+### Hoãn cho v1.2.30+
+
+- Range-honor question chưa verify rigorously. Nếu sweep #25 cho thấy `renderPreview()` ignore in/out → swap sang `renderAll()` cho full-sequence, giữ `renderPreview()` cho range (hoặc ngược lại tùy semantics). Hiện implementation assume `renderPreview()` honors in/out (matching pre-v1.2.28 behavior).
+- Sweep #19/#20/#21 live verify (14 fixes total) vẫn pending. Sweep #25 nên bundle batch retest cho 14 fixes cũ + #124 pin verify + range-honor check.
+
+---
+

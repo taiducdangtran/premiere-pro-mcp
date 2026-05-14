@@ -835,21 +835,39 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
         const setRange =
           args.start_seconds !== undefined && args.end_seconds !== undefined;
         const script = buildToolScript(`
-          // Bug #124 fix (v1.2.28): on Premiere 25.4.1 \`seq.renderPreview\` is
-          // falsy AND \`seq.renderSelection\` is not a function, so the old
-          // ternary fell through to a ReferenceError on the modern build.
-          // Probe-chain pattern (#93 / #102 / #103 style) tries the known
-          // render entry points in order and surfaces \`signature\` +
-          // \`attempts[]\` so a future Adobe rename surfaces immediately
-          // instead of a generic transport error.
+          // Sweep #24 pin (v1.2.29): live retest on Premiere 25.4.1 confirmed
+          // \`qe.project.getActiveSequence().renderPreview()\` is the only
+          // working render entry point. \`seq.renderSelection\`,
+          // \`seq.renderPreview\`, and the entire \`qe.sequence\` namespace
+          // are all undefined/null. Probe chain from v1.2.28 #124 dropped;
+          // pinned to the single signature with typeof guard + \`method\`
+          // field per #121 (redo) / #105+#106 (undo) pattern. Failure
+          // surfaces \`probe\` so a future Adobe rename is diagnosable.
           //
           // Bug #122 (v1.2.27) finally-restore preserved: render mutates
           // in/out points when start_seconds/end_seconds given; restore in
-          // finally so failure of every probe still leaves in/out at the
-          // caller's prior values. Each restore wrapped in own try because
-          // sentinel "-101606400000000000" (#104) may reject reassignment.
+          // finally so any failure still leaves in/out at the caller's
+          // prior values. Each restore wrapped in own try because sentinel
+          // "-101606400000000000" (#104) may reject reassignment.
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
+          app.enableQE();
+          var qeSeq = (qe && qe.project && typeof qe.project.getActiveSequence === "function")
+            ? qe.project.getActiveSequence()
+            : null;
+          if (!qeSeq || typeof qeSeq.renderPreview !== "function") {
+            return __result({
+              failed: true,
+              tool: "render_sequence_preview",
+              error: "qe.project.getActiveSequence().renderPreview is missing on this Premiere build.",
+              available: false,
+              workaround: "Press Enter in the Premiere timeline to render previews manually.",
+              probe: {
+                qeProjectGetActiveSequence: qe && qe.project ? typeof qe.project.getActiveSequence : "qe.project missing",
+                qeSeqRenderPreview: qeSeq ? typeof qeSeq.renderPreview : "qeSeq missing"
+              }
+            });
+          }
           ${
             setRange
               ? `var prevIn = null, prevOut = null;
@@ -857,18 +875,6 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
           try { prevOut = seq.getOutPoint(); } catch(eGetOut) {}`
               : ""
           }
-          app.enableQE();
-          var qeSeq = (qe && qe.project && typeof qe.project.getActiveSequence === "function")
-            ? qe.project.getActiveSequence()
-            : null;
-          var qeSequence = (qe && qe.sequence) || null;
-
-          var attempts = [];
-          function trySig(label, fn) {
-            try { fn(); attempts.push(label + ": OK"); return label; }
-            catch(e) { attempts.push(label + ": " + e.toString()); return null; }
-          }
-
           var renderResult;
           try {
             ${
@@ -877,51 +883,14 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
             seq.setOutPoint(${args.end_seconds});`
                 : ""
             }
-
-            var sig = null;
-            if (!sig) {
-              if (typeof seq.renderSelection === "function") {
-                sig = trySig("seq.renderSelection(true)", function() { seq.renderSelection(true); });
-              } else {
-                attempts.push("seq.renderSelection: " + (typeof seq.renderSelection));
-              }
-            }
-            if (!sig) {
-              if (typeof seq.renderPreview === "function") {
-                sig = trySig("seq.renderPreview()", function() { seq.renderPreview(); });
-              } else {
-                attempts.push("seq.renderPreview: " + (typeof seq.renderPreview));
-              }
-            }
-            if (!sig) {
-              if (qeSequence && typeof qeSequence.renderPreview === "function") {
-                sig = trySig("qe.sequence.renderPreview()", function() { qeSequence.renderPreview(); });
-              } else {
-                attempts.push("qe.sequence.renderPreview: " + (qeSequence ? typeof qeSequence.renderPreview : "qe.sequence missing"));
-              }
-            }
-            if (!sig) {
-              if (qeSeq && typeof qeSeq.renderPreview === "function") {
-                sig = trySig("qe.project.getActiveSequence().renderPreview()", function() { qeSeq.renderPreview(); });
-              } else {
-                attempts.push("qeSeq.renderPreview: " + (qeSeq ? typeof qeSeq.renderPreview : "qeSeq missing"));
-              }
-            }
-
-            if (sig) {
-              renderResult = __result({ rendered: true, signature: sig, attempts: attempts });
-            } else {
+            try {
+              qeSeq.renderPreview();
+              renderResult = __result({ rendered: true, method: "qe.project.getActiveSequence().renderPreview" });
+            } catch(eRender) {
               renderResult = __result({
                 failed: true,
                 tool: "render_sequence_preview",
-                error: "no working render preview API on this Premiere build (all probes rejected).",
-                attempts: attempts,
-                probe: {
-                  seqRenderSelection: typeof seq.renderSelection,
-                  seqRenderPreview: typeof seq.renderPreview,
-                  qeSequenceRenderPreview: qeSequence ? typeof qeSequence.renderPreview : "qe.sequence missing",
-                  qeSeqRenderPreview: qeSeq ? typeof qeSeq.renderPreview : "qeSeq missing"
-                },
+                error: "qe.project.getActiveSequence().renderPreview threw: " + eRender.toString(),
                 workaround: "Press Enter in the Premiere timeline to render previews manually."
               });
             }
