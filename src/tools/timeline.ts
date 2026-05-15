@@ -83,7 +83,9 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
     },
 
     move_clip: {
-      description: "Move a clip to a new position on the timeline",
+      description:
+        "Move a clip to a new position on the timeline. " +
+        "Bug #125 fix: previously assigned `clip.start = ticksString` which silently no-ops in Premiere 25.4 (TrackItem.start is a read-only Time object — same class as the #38 `clip.inPoint` bug) yet the tool still returned `moved:true`. Now probes several start-set APIs, reads back `clip.start.ticks` to verify the clip actually moved, and reports `moved:false`+`failed:true`+`attempts[]` when none worked.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -104,27 +106,119 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { node_id: string; new_start_seconds: number; new_track_index?: number }) => {
         const script = buildToolScript(`
+          // Bug #125 fix (v1.2.31): the old handler did \`clip.start = ticksStr\`
+          // then returned moved:true unconditionally. TrackItem.start is a Time
+          // object — assigning a raw string silently no-ops on Premiere 25.4
+          // (same read-only-property class as Bug #38 clip.inPoint), so the
+          // clip never moved but callers saw success. Probe-chain pattern
+          // (#93/#102/#103 style): try each known start-set API, read back
+          // clip.start.ticks after each, first one that actually moves the
+          // clip wins. Every path fails → moved:false + failed:true + attempts[].
           var result = __findClip("${escapeForExtendScript(args.node_id)}");
           if (!result) return __error("Clip not found: ${escapeForExtendScript(args.node_id)}");
-          
+
           var clip = result.clip;
-          var newStartTicks = __secondsToTicks(${args.new_start_seconds}).toString();
-          clip.start = newStartTicks;
-          
-          ${args.new_track_index !== undefined ? `
-          // Move to different track if specified
-          var seq = app.project.activeSequence;
-          var targetTracks = result.trackType === "video" ? seq.videoTracks : seq.audioTracks;
-          if (${args.new_track_index} < targetTracks.numTracks) {
-            clip.moveToTrack(targetTracks[${args.new_track_index}]);
+          var origStartTicks = parseFloat(clip.start.ticks);
+          var targetTicks = __secondsToTicks(${args.new_start_seconds});
+          var targetTicksStr = String(targetTicks);
+          var TOLERANCE = 100; // ticks — sub-frame rounding slack
+
+          function curStart() {
+            try { return parseFloat(clip.start.ticks); } catch (eCur) { return origStartTicks; }
           }
-          ` : ""}
-          
-          return __result({
-            moved: true,
+          function atTarget() { return Math.abs(curStart() - targetTicks) <= TOLERANCE; }
+
+          var attempts = [];
+          var signature = null;
+
+          if (atTarget()) {
+            signature = "no-op (clip already at target start)";
+          }
+          if (!signature) {
+            try {
+              var tA = new Time();
+              tA.ticks = targetTicksStr;
+              clip.start = tA;
+              if (atTarget()) signature = "clip.start = Time(ticks)";
+              else attempts.push("clip.start = Time(ticks): no change (start=" + clip.start.ticks + ")");
+            } catch (eA) { attempts.push("clip.start = Time(ticks): " + eA.toString()); }
+          }
+          if (!signature) {
+            try {
+              clip.start.ticks = targetTicksStr;
+              if (atTarget()) signature = "clip.start.ticks = string";
+              else attempts.push("clip.start.ticks = string: no change (start=" + clip.start.ticks + ")");
+            } catch (eB) { attempts.push("clip.start.ticks = string: " + eB.toString()); }
+          }
+          if (!signature) {
+            try {
+              if (typeof clip.move === "function") {
+                var d = new Time();
+                d.seconds = (targetTicks - curStart()) / TICKS_PER_SECOND;
+                clip.move(d);
+                if (atTarget()) signature = "clip.move(deltaTime)";
+                else attempts.push("clip.move(deltaTime): no change (start=" + clip.start.ticks + ")");
+              } else {
+                attempts.push("clip.move: " + (typeof clip.move));
+              }
+            } catch (eC) { attempts.push("clip.move(deltaTime): " + eC.toString()); }
+          }
+          if (!signature) {
+            try {
+              clip.start = targetTicksStr;
+              if (atTarget()) signature = "clip.start = string (legacy)";
+              else attempts.push("clip.start = string: no change (start=" + clip.start.ticks + ")");
+            } catch (eD) { attempts.push("clip.start = string: " + eD.toString()); }
+          }
+
+          var finalStartTicks = curStart();
+          var moved = (signature !== null);
+
+          var resp = {
+            moved: moved,
             clipName: clip.name,
-            newStart: ${args.new_start_seconds}
-          });
+            requestedStartSeconds: ${args.new_start_seconds},
+            startBefore: __ticksToSeconds(origStartTicks),
+            startAfter: __ticksToSeconds(finalStartTicks),
+            signature: signature,
+            attempts: attempts
+          };
+          if (!moved) {
+            resp.failed = true;
+            resp.tool = "move_clip";
+            resp.error = "move_clip: clip did not move — every known TrackItem.start API was rejected or silently no-op'd on this Premiere build.";
+            resp.workaround = "Drag the clip in the Premiere timeline manually, or verify node_id is current.";
+          }
+          ${args.new_track_index !== undefined ? `
+          // Track move + verify: moveToTrack can silently no-op too, so confirm
+          // a clip now sits at the target start on the destination track.
+          var tm = { requested: ${args.new_track_index} };
+          try {
+            var mvSeq = app.project.activeSequence;
+            var mvTracks = result.trackType === "video" ? mvSeq.videoTracks : mvSeq.audioTracks;
+            if (${args.new_track_index} < 0 || ${args.new_track_index} >= mvTracks.numTracks) {
+              tm.moved = false;
+              tm.error = "track index out of range (numTracks=" + mvTracks.numTracks + ")";
+            } else if (typeof clip.moveToTrack !== "function") {
+              tm.moved = false;
+              tm.error = "clip.moveToTrack unavailable (typeof=" + (typeof clip.moveToTrack) + ")";
+            } else {
+              var destTrack = mvTracks[${args.new_track_index}];
+              clip.moveToTrack(destTrack);
+              var foundOnDest = false;
+              for (var ci = 0; ci < destTrack.clips.numItems; ci++) {
+                if (Math.abs(parseFloat(destTrack.clips[ci].start.ticks) - targetTicks) <= TOLERANCE) {
+                  foundOnDest = true; break;
+                }
+              }
+              tm.moved = foundOnDest;
+              if (!foundOnDest) tm.error = "moveToTrack returned but no clip found at target start on destination track — likely silent no-op.";
+            }
+          } catch (eTm) { tm.moved = false; tm.error = eTm.toString(); }
+          resp.trackMove = tm;
+          if (tm.moved === false) { resp.failed = true; resp.tool = "move_clip"; }
+          ` : ""}
+          return __result(resp);
         `);
         return sendCommand(script, bridgeOptions);
       },

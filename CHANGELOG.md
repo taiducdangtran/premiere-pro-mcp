@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.31] - 2026-05-15 — Sweep #27 response: `move_clip` false-positive success (#125)
+
+User report: `move_clip` returns `moved:true` but the clip never actually moves on the timeline — same false-positive class as the earlier `ripple_delete` / `export` / `transcribe` issues. Root cause is identical to Bug #38 (`trim_clip`'s `clip.inPoint = ticksString`): the handler assigned `clip.start = ticksString`, but `TrackItem.start` is a read-only `Time` object on Premiere 25.4 — assigning a raw string silently no-ops. The handler then returned `moved:true` unconditionally with no read-back verification, so callers building auto re-sequencing logic on top of it had no way to detect the clip never budged.
+
+### Fixed
+
+- **`move_clip` false-positive success (sweep #27 #125)** — replaced the single unchecked `clip.start = ticksString` assignment with a probe chain (sweep #15 #93/#102/#103 pattern): `clip.start = Time(ticks)` → `clip.start.ticks = string` → `clip.move(deltaTime)` → `clip.start = string` (legacy). After each attempt the handler reads back `clip.start.ticks` and compares against the requested target (100-tick tolerance for sub-frame rounding); the first API that actually moves the clip wins and is reported in `signature`. If every probe is rejected or silently no-ops, the response is `{moved:false, failed:true, tool:"move_clip", attempts:[...], startBefore, startAfter, error, workaround}` so callers can branch on real failure instead of trusting a fake success. The optional `new_track_index` path got the same treatment — `clip.moveToTrack()` can silently no-op too, so the handler now verifies a clip sits at the target start on the destination track before reporting `trackMove.moved:true`. Response also carries `startBefore` / `startAfter` / `requestedStartSeconds` for diagnosis.
+
 ## [1.2.30] - 2026-05-15 — Sweep #26 response: `go_to_out_point` re-add seq.end sentinel (#104 out-side)
 
 Sweep #25 batch retest verified 11/14 backlog fixes PASS on Premiere 25.4.1 (sweep #19 + #20 + #21 work confirmed end-to-end), and surfaced one out-of-scope finding: `clear_sequence_in_out` then `go_to_out_point()` on the modern build emits the POSITIVE `seq.end` ticks (`"50294654676000"` on the test sequence), NOT the negative sentinel sweep #18 had assumed. So the v1.2.24 #109 fix that dropped the seq.end heuristic (to fix a v1.2.22 false positive against the intentional-`setOutPoint(seq.end)` render-to-end workflow) silently left cleared-out un-warned on 25.4.1 — `go_to_out_point()` jumps to the sequence end with no signal that the out-point was never set.

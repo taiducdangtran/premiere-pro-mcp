@@ -2905,3 +2905,38 @@ Re-add raw heuristic = re-introduce false positive #109. Disambiguation strategy
 
 ---
 
+## 🐞 Sweep #27 — NEW BUG #125: `move_clip` false-positive success (2026-05-15, user report)
+
+User báo `move_clip` trả `moved:true` nhưng clip không nhúc nhích trên timeline — cùng class false-positive với `ripple_delete` / `export` / `transcribe`. User không thể auto re-sequence clip vì tool không chạy thật.
+
+### 🟠 NEW BUG #125 — `move_clip` silent no-op + unconditional `moved:true`
+
+**Severity:** Medium — user-facing, breaks auto re-sequencing workflows. Không destructive (no-op nên sequence "Dựng theo kịch bản" intact, user xác nhận 2 lần test không xáo trộn).
+
+**Root cause:** [src/tools/timeline.ts:85-131](../../src/tools/timeline.ts#L85) (pre-fix) gán `clip.start = newStartTicks` (string) rồi `return __result({moved:true})` vô điều kiện. `TrackItem.start` là Time object — gán raw string silently no-op trên Premiere 25.4, **cùng class với Bug #38** (`clip.inPoint = ticksString` của `trim_clip`, đã fix v1.2.x). Không có read-back verification → caller thấy fake success.
+
+**Fix (v1.2.31):** probe-chain (#93/#102/#103 pattern) + verify.
+
+| # | Patch | File | Verify |
+|---|-------|------|--------|
+| 🟠 #125 | `move_clip`: thay `clip.start = ticksString` đơn lẻ bằng 4-path probe (`clip.start = Time(ticks)` → `clip.start.ticks = string` → `clip.move(deltaTime)` → `clip.start = string` legacy). Sau mỗi path read-back `clip.start.ticks`, so target (100-tick tolerance). First working path → `signature`. Fail hết → `{moved:false, failed:true, tool, attempts[], startBefore, startAfter, error, workaround}`. `new_track_index` path: verify `clip.moveToTrack` bằng cách scan destination track cho clip tại target start trước khi report `trackMove.moved:true`. | [src/tools/timeline.ts:85-211](../../src/tools/timeline.ts#L85) | Read-back verification → không còn fake `moved:true`. |
+
+**Build:** `npm run build` → PASS
+**Tests:** 308/308 PASS
+**Version:** v1.2.31
+
+### Notes cho tester sweep #28
+
+**#125 retest** (cần scratch project hoặc undo-safe clip):
+- Happy path: `move_clip({node_id:<clip>, new_start_seconds:<X>})` → expect `{moved:true, signature:"<path>", startBefore, startAfter:~X, attempts:[...]}`. **Paste `signature` về để pin v1.2.32** (drop probe chain theo pattern sweep #18/#24).
+- All-fail path: nếu Adobe không cho move qua bất kỳ API nào → expect `{moved:false, failed:true, tool:"move_clip", attempts:[4 entries], error, workaround}`. Paste `attempts[]` để dev probe thêm.
+- Track move: `move_clip({node_id, new_start_seconds, new_track_index:<N>})` → expect `resp.trackMove:{requested:N, moved:<bool>, error?}`. Verify clip thực sự sang track N.
+- Regression: confirm clip ở vị trí mới sau khi gọi (open `get_clip_at_position` hoặc `get_full_sequence_info`).
+
+### Hoãn cho v1.2.32+
+
+- #125 cần paste `signature` happy-path để pin single API, drop probe chain (~50 LOC cleanup).
+- Cùng class false-positive: user mention `ripple_delete` / `export` / `transcribe` cũng "không chạy thật". Sweep #28+ nên audit 3 tool đó với cùng read-back-verify lens (chưa confirm trong sweep này — chỉ #125 được fix).
+
+---
+
