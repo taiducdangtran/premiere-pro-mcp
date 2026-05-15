@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.30] - 2026-05-15 — Sweep #26 response: `go_to_out_point` re-add seq.end sentinel (#104 out-side)
+
+Sweep #25 batch retest verified 11/14 backlog fixes PASS on Premiere 25.4.1 (sweep #19 + #20 + #21 work confirmed end-to-end), and surfaced one out-of-scope finding: `clear_sequence_in_out` then `go_to_out_point()` on the modern build emits the POSITIVE `seq.end` ticks (`"50294654676000"` on the test sequence), NOT the negative sentinel sweep #18 had assumed. So the v1.2.24 #109 fix that dropped the seq.end heuristic (to fix a v1.2.22 false positive against the intentional-`setOutPoint(seq.end)` render-to-end workflow) silently left cleared-out un-warned on 25.4.1 — `go_to_out_point()` jumps to the sequence end with no signal that the out-point was never set.
+
+Inside-side (`go_to_in_point`) already accepts two sentinel forms — negative tick and `"0"`. This release brings the outside-side to parity by re-adding the seq.end check alongside the existing two. The #109 false-positive case is preserved as a callable workflow via a new `outPointEqualsSeqEnd` boolean disambiguator: render-to-end callers can detect the equals-end form and ignore the warning, while genuinely-cleared-out callers see the warning fire as expected.
+
+### Fixed
+
+- **`go_to_out_point` re-add seq.end sentinel (sweep #26 #104 out-side)** — sentinel set widened from `{negative, "0"}` to `{negative, "0", seq.end}`. Response now carries `outPointEqualsSeqEnd: boolean` and `seqEndTicks: string` so callers can branch on which sentinel form fired. `_note` body switches based on the sentinel kind: the seq.end form gets a dedicated message naming the disambiguator and the render-to-end workflow caveat. `go_to_in_point` unchanged — inside-side never had the seq.end issue (clearedIn emits negative or "0" on 25.4.1, both already caught).
+
 ## [1.2.29] - 2026-05-14 — Sweep #24 pin: `render_sequence_preview` single-signature (#124)
 
 Sweep #24 ran the v1.2.28 probe chain inline (MCP server in-session was still caching v1.2.27 so the new handler couldn't be invoked directly, but `execute_extendscript` ran the same chain bodily). The probe map on Premiere 25.4.1 build 3 came back unambiguous: `seq.renderSelection` is `undefined`, `seq.renderPreview` is `undefined`, the entire `qe.sequence` namespace is `null`, and `qe.project.getActiveSequence().renderPreview()` is the only working entry point (returns `true`, boolean, no-args, no throw). Direct call verified outside the chain. With a single confirmed signature there is no reason to keep the v1.2.28 four-path probe surface — it adds 50+ LOC of dead-branch ExtendScript on every call. Pinned to the single API following the sweep #18 cleanup pattern (`undo` / `multiple_undo` / `stabilize_clip` Method).

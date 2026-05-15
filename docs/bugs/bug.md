@@ -25,6 +25,9 @@ Tester chạy retest cuối cùng sau commit `d86a5df` (v1.2.12) trên project "
 | **v1.2.26** | `1d895a0` | **#21 response** | #116 #117 | **2** | ✅ |
 | **v1.2.27** | `9eb8b00` | **#22 response** | #118 #119 #120 #121 #122 #123 | **6** | ✅ |
 | — | (live retest 2026-05-14) | **#23 tester** | v1.2.27 retest 6/6 PASS + NEW #124 | 1 | 🧪 |
+| **v1.2.28** | `5987232` | **#23 response** | #124 probe-chain | **1** | ✅ |
+| **v1.2.29** | `a89d2d3` | **#24 pin** | #124 single signature pin | **1** | ✅ |
+| — | (live retest 2026-05-14) | **#25 tester** | v1.2.24+v1.2.25+v1.2.26 backlog batch (14 fixes) | 11 PASS / 2 DEF / 1 SKIP | 🧪 |
 
 **Cumulative (sweep #13 + #15):** 13/13 bugs apply + 2 audit + 2 doc + 1 #101 Opt B + 1 #97 + 3 minor polish = **22 changes qua 4 versions**. **Sweep #18 live retest:** xem section cuối file — 2 NEW bugs cần fix v1.2.23 + 7 handler refactor để surface `attempts[]`.
 
@@ -2824,6 +2827,81 @@ Sweep #24 probe data (above) confirmed single working signature. Dropped probe c
 
 - Range-honor question chưa verify rigorously. Nếu sweep #25 cho thấy `renderPreview()` ignore in/out → swap sang `renderAll()` cho full-sequence, giữ `renderPreview()` cho range (hoặc ngược lại tùy semantics). Hiện implementation assume `renderPreview()` honors in/out (matching pre-v1.2.28 behavior).
 - Sweep #19/#20/#21 live verify (14 fixes total) vẫn pending. Sweep #25 nên bundle batch retest cho 14 fixes cũ + #124 pin verify + range-honor check.
+
+---
+
+## 🧪 Sweep #25 batch live retest — v1.2.24 + v1.2.25 + v1.2.26 backlog (2026-05-14, tester)
+
+Batch retest 14 fixes đã accumulate qua sweep #19/#20/#21 nhưng chưa được live verify (sweep #20/#21 đều CEP-disconnected, sweep #22/#23/#24 ưu tiên fixes mới). Premiere 25.4.1 reconnected; chạy cùng session với sweep #23/#24.
+
+| Bug | Version | Verdict | Evidence |
+|-----|:-------:|:-------:|----------|
+| #104 | v1.2.24 | ✅ PASS | `clear_sequence_in_out → go_to_in_point()` → `{failed:true, moved:false, inPointMayBeUnset:true, inPointTicks:"0", _note}`. Sentinel `"0"` warned đúng. |
+| #105 | v1.2.24 | ⚠️ SKIP | `multiple_undo({count:100})` sẽ undo 100 levels khỏi user's active editing session — destructive. Defense-only verify yêu cầu project ≤5 undo levels. Recommend sweep tiếp test trên scratch project. |
+| #106 | v1.2.24 | ⚠️ DEFENSE-ONLY | `qe.project.undo` exists as `function` on Premiere 25.4.1 → throw branch can't fire live. Code-review verified pattern khớp v1.2.23 refactor. |
+| #107 | v1.2.24 | ✅ PASS | `import_sequences_from_project({path:<self>, ids:["nonexistent_uuid_12345"]})` → `{failed:true, tool, error, _probe:{rootItemsBefore:55, rootItemsAfter:55, rootItemsAdded:0}}`. Adobe API silent-fails — verification catches via root-item delta. `signature:"2-arg(path, ids)"` không xuất hiện vì Adobe không throw (defense-only path). |
+| #108 | v1.2.24 | ✅ PASS | `set_project_scratch_disk()` no-args → explicit error `"at least one disk path is required..."` với usage hint. Pre-fix: silent success với empty `set:{}`. |
+| #109 | v1.2.24 | ✅ PASS | `set_sequence_in_out_points({in:0, out:197.99 = seq.duration}) → go_to_out_point()` → `{moved:true, positionSeconds:197.99, outPointTicks:"50294654676000"}`, KHÔNG còn `outPointMayBeUnset` false-positive. |
+| #110 | v1.2.24 | ✅ PASS | `set_clip_volume({node_id:<video clip>, volume_db:-6})` → MCP error text `"Error: set_clip_volume: not an audio clip (trackType=video)\n{\n  \"_probe\": {...}\n}"`. JSON appendix preserved qua transport. |
+| #111 | v1.2.25 | ✅ PASS | `node dist/index.js --version` = `1.2.29`; `package.json` = `1.2.29`. Version chain advanced past sweep #21 baseline (still matches). |
+| #112 | v1.2.25 | ✅ PASS | [src/bridge/file-bridge.ts:21](../../src/bridge/file-bridge.ts#L21) `CommandResult` = `type` + `& Record<string, unknown>`. [src/server.ts:105](../../src/server.ts#L105) `handler: (args:any) => Promise<CommandResult>` (no inline shape). [src/server.ts:250](../../src/server.ts#L250) `Object.keys(result)` no cast. |
+| #113 | v1.2.25 | ⚠️ DEFENSE-ONLY | [src/server.ts:268-304](../../src/server.ts#L268) try/catch with `.cause` extraction + own-property surface + #116 non-Error branch. No handler throws sync → can't trigger live. Static verified. |
+| #114 | v1.2.25 | ✅ PASS | `grep -n "Cmd/Ctrl+Z" src/tools/project.ts src/tools/track-targeting.ts` → 4 sites, all `"Press Cmd/Ctrl+Z..."`. Zero `"Hold"` remnants. |
+| #115 | v1.2.25 | ✅ PASS | `npx vitest run tests/release.test.ts` → 1/1 test PASS. CLI version 1.2.29 matches CHANGELOG latest entry. |
+| #116 | v1.2.26 | ✅ PASS | [src/server.ts:288-292](../../src/server.ts#L288) `else if (err && typeof err === "object")` branch copies own-properties into extras. Covered by `tests/server-error-handling.test.ts > Outer catch — non-Error throws`. |
+| #117 | v1.2.26 | ✅ PASS | `npm test` → 308/308 pass, 8 test files. `tests/server-error-handling.test.ts (12 tests)` covers `Server error-handling (Bug #110 / #113 / #116 central fix)`. |
+
+**Score:** 11 ✅ PASS, 2 ⚠️ DEFENSE-ONLY (#106, #113), 1 ⚠️ SKIP (#105). All 11 user-facing fixes verified end-to-end on Premiere 25.4.1.
+
+### Findings ngoài scope
+
+1. **#104 out-side discrepancy:** `clear_sequence_in_out` rồi `go_to_out_point()` trên Premiere 25.4.1 trả `outPointTicks:"50294654676000"` (= seq.end ticks, positive), KHÔNG phải negative sentinel như sweep #18 doc claim. `clearedOut` returns the sequence-end ticks instead of the "no out-point set" sentinel. Trade-off của #109 fix: cleared-out case không trigger warning trên 25.4.1 (chỉ negative-sentinel form trigger). User-impact thấp vì `go_to_out_point()` vẫn move tới đúng vị trí (sequence end). Cân nhắc cho sweep #26 trở đi: extend sentinel detection cho positive seq.end ticks khi không có explicit setOutPoint trước đó (cần state tracking, khó implement cleanly).
+
+2. **#105 retest cần scratch project:** Tester cần create blank project, do 5 dummy actions, save, then run `multiple_undo({count:100})` → expect `{undone:5, partial:true, lastError}`. Hoãn cho sweep tiếp khi có thời gian setup scratch project (~5 min).
+
+3. **#106 + #113 defense-only verification:** Cả 2 paths fire khi Adobe rename/remove method (#106: `qe.project.undo`) hoặc khi handler throws sync (#113). Hiện tại không trigger được trên Premiere 25.4.1 live. Code-review pattern verified — defense intact.
+
+### Session metadata sweep #25
+
+- Date: 2026-05-14 local
+- Methodology: live retest 14 fixes cũ qua MCP host running v1.2.27+ (handler-level fixes from v1.2.24+ active); plus static reads cho transport-level fixes (#112/#113/#116) và build-level test (#115/#117)
+- Premiere: 25.4.1 build 3, project "Lò nướng.prproj", sequence "Dựng theo kịch bản"
+- Findings: 11/14 PASS verified, 2 defense-only (#106/#113 — can't trigger), 1 SKIP (#105 — destructive on live project)
+- Cumulative verdict (sweep #23 + #25): **v1.2.24 + v1.2.25 + v1.2.26 + v1.2.27 ship-confirmed** end-to-end. v1.2.28/v1.2.29 chờ MCP host restart để verify range render path qua handler (sweep #26).
+
+---
+
+## ✅ v1.2.30 FIX STATUS — Sweep #26 response: #104 out-side (2026-05-15, dev response)
+
+Sweep #25 surfaced 1 out-of-scope finding: `clear_sequence_in_out → go_to_out_point()` trên Premiere 25.4.1 emits positive `seq.end` ticks (NOT negative sentinel như sweep #18 assumed) → `outPointMayBeUnset` heuristic không fire → playhead silently move tới sequence end. Mirror logic của #104 inside-side (đã accept 2 sentinel forms từ v1.2.24): mở rộng sentinel set của outside cho seq.end. Disambiguator `outPointEqualsSeqEnd` cho phép caller phân biệt cleared-out vs render-to-end workflow.
+
+| # | Patch | File | Verify |
+|---|-------|------|--------|
+| 🟢 #104 out | `go_to_out_point`: sentinel set widened từ `{negative, "0"}` → `{negative, "0", seq.end}`. Computed `seqEndTicksStr = String(seq.end)` inside try/catch (defensive). Response thêm 2 fields: `outPointEqualsSeqEnd: boolean` (true nếu trigger qua seq.end branch) + `seqEndTicks: string` (raw seq.end for caller comparison). `_note` body switches: seq.end branch nói rõ về cleared-out + render-to-end disambiguation; legacy branches giữ message cũ. | [src/tools/playback.ts:278-329](../../src/tools/playback.ts#L278-L329) | Live retest evidence từ sweep #25: outPointTicks=50294654676000 = seq.end → warning now fires. |
+
+**Build:** `npm run build` → PASS
+**Tests:** 308/308 PASS
+**Version:** v1.2.30
+
+### Trade-off & disambiguation
+
+#109 (v1.2.24) dropped seq.end heuristic vì sweep #18 baseline assume Premiere 25.4 negative-sentinel cho unset out-point — heuristic là 100% false-positive cho "user setOutPoint(seq.end) for render-to-end" workflow. Sweep #25 lật ngược: cleared-out emits seq.end (positive) trên 25.4.1, không phải negative.
+
+Re-add raw heuristic = re-introduce false positive #109. Disambiguation strategy: trả `outPointEqualsSeqEnd: true` để caller workflow render-to-end có thể ignore warning programmatically. Trade-off shifts from "silent cleared-out" → "noisy intentional-end-out, but disambiguator available".
+
+### Notes cho tester sweep #27
+
+**#104 out-side retest:**
+- Cleared path (target case): `clear_sequence_in_out → go_to_out_point()` → expect `{failed:true, moved:false, outPointMayBeUnset:true, outPointEqualsSeqEnd:true, seqEndTicks:"<ticks>", outPointTicks:"<same ticks>", _note:"Out-point equals seq.end ..."}`. Pre-fix: silent move tới end.
+- Render-to-end workflow (false-positive case): `set_sequence_in_out_points({in:0, out:<seq.duration>}) → go_to_out_point()` → expect `{failed:true, outPointEqualsSeqEnd:true, ...}`. Caller code-path biết workflow này, ignore warning. Trade-off accepted vì có disambiguator field.
+- Negative sentinel path: still fires giống pre-fix (`outPointEqualsSeqEnd:false`).
+- Legacy "0" path: still fires giống pre-fix (`outPointEqualsSeqEnd:false`).
+- Inside-side regression check: `go_to_in_point()` unchanged. `clear_sequence_in_out → go_to_in_point()` vẫn returns `{inPointMayBeUnset:true, inPointTicks:"0"|"-..."}` (no `inPointEqualsSeqStart` field — inside không có seq.end issue, clearedIn emits "0" hoặc negative).
+
+### Hoãn cho v1.2.31+
+
+- Render-to-end disambiguation chỉ là field-level — chưa có heuristic phân biệt automatic intent vs cleared. Sweep #27+ có thể add optional `expect_unset: boolean` param cho `go_to_out_point` để caller explicitly opt-in/out warning (giống `make_active: false` pattern của #76/#87).
+- v1.2.28/v1.2.29 range render handler retest qua MCP host (post-restart) vẫn pending.
 
 ---
 

@@ -284,25 +284,40 @@ export function getPlaybackTools(bridgeOptions: BridgeOptions) {
           // negative-tick sentinel AND ticks === "0" as "out-point unset"
           // markers. The "0" branch was dropped in v1.2.23 but Premiere 25.4
           // still emits it on freshly-opened sequences.
-          // Bug #109 fix (v1.2.24): drop the seq.end heuristic — sweep #18
-          // verified Premiere 25.4 returns the negative-tick sentinel (not
-          // seq.end) for "no out-point set", so the equals-end check was
-          // 100% false-positive for users who explicitly setOutPoint(seq.end)
-          // (a common render-to-end-of-sequence workflow).
+          //
+          // Sweep #26 #104-out-side (v1.2.30): re-add the seq.end heuristic
+          // that #109 dropped. Live retest on Premiere 25.4.1 (sweep #25)
+          // confirmed \`clear_sequence_in_out\` then \`go_to_out_point()\`
+          // emits the POSITIVE seq.end ticks ("50294654676000" on the test
+          // sequence), NOT the negative sentinel sweep #18 assumed. Inside
+          // (go_to_in_point) sentinel set is {negative, "0"} — outside is
+          // {negative, "0", seq.end}. The #109 false-positive case
+          // (user intentionally \`setOutPoint(seq.end)\` for render-to-end
+          // workflow) is now disambiguated via the new
+          // \`outPointEqualsSeqEnd\` boolean: callers running that workflow
+          // can detect the seq.end form and ignore the warning.
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
           var outTicks;
           try { outTicks = seq.getOutPointAsTime().ticks; }
           catch (ex) { outTicks = seq.getOutPoint(); }
           var outTicksStr = String(outTicks);
-          if (outTicksStr.charAt(0) === "-" || outTicksStr === "0") {
+          var seqEndTicksStr = null;
+          try { seqEndTicksStr = String(seq.end); } catch (eEnd) { seqEndTicksStr = null; }
+          var equalsSeqEnd = seqEndTicksStr !== null && outTicksStr === seqEndTicksStr;
+          var isUnsetSentinel = outTicksStr.charAt(0) === "-" || outTicksStr === "0" || equalsSeqEnd;
+          if (isUnsetSentinel) {
             return __result({
               failed: true,
               moved: false,
               outPointMayBeUnset: true,
               outPointTicks: outTicksStr,
+              outPointEqualsSeqEnd: equalsSeqEnd,
+              seqEndTicks: seqEndTicksStr,
               positionSeconds: __ticksToSeconds(outTicks),
-              _note: "Sequence has no out-point set (Premiere returned a sentinel value). Set an out-point first, or use go_to_end to move the playhead to the sequence end."
+              _note: equalsSeqEnd
+                ? "Out-point equals seq.end — on Premiere 25.4.1 this typically means clear_sequence_in_out was called (cleared-out emits seq.end ticks). If you intentionally setOutPoint(seq.end) for a render-to-end workflow, ignore this warning — check outPointEqualsSeqEnd to disambiguate. Otherwise set an out-point first or use go_to_end."
+                : "Sequence has no out-point set (Premiere returned a sentinel value). Set an out-point first, or use go_to_end to move the playhead to the sequence end."
             });
           }
           seq.setPlayerPosition(outTicks);
