@@ -45,13 +45,13 @@ echo Installing plugin...
 xcopy /s /e /i /q "%PLUGIN_SRC%" "%CEP_DIR%\%PLUGIN_NAME%"
 echo [OK] Plugin installed
 
-REM Enable unsigned extensions (CSXS 9-12)
+REM Enable unsigned extensions (CSXS 8-16)
 echo.
 echo Enabling unsigned CEP extensions...
-for %%v in (9 10 11 12) do (
+for %%v in (8 9 10 11 12 13 14 15 16) do (
     reg add "HKCU\SOFTWARE\Adobe\CSXS.%%v" /v PlayerDebugMode /t REG_SZ /d 1 /f >nul 2>&1
 )
-echo [OK] Debug mode enabled (CSXS 9-12)
+echo [OK] Debug mode enabled (CSXS 8-16)
 
 echo.
 echo ========================================

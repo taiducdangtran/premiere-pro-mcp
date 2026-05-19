@@ -953,7 +953,11 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
 
     razor_timeline_at_time: {
       description:
-        "Razor (cut) across multiple tracks at an absolute timeline time. If no track indices are provided, all video and audio tracks are cut. Uses QE DOM.",
+        "Razor (cut) across multiple tracks at an absolute timeline time. If no track indices are provided, all video and audio tracks are cut. Uses QE DOM. " +
+        "Bug #129 fix: previously `cutVideoTracks`/`cutAudioTracks` listed every track razor() ran on, even when " +
+        "QE silently performed no split (Premiere 25.4 QE behaviour). The tool now verifies each track's DOM clip " +
+        "count actually increased, tries a ticks-form fallback when the timecode form is a no-op, and returns a " +
+        "clear error when 0 clips were actually split.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -1011,24 +1015,91 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
             var finalA = buildIndices(seq.audioTracks.numTracks, requestedA);
             var cutV = [], cutA = [];
 
+            // Ticks-string form — needed as a fallback because on Premiere 25.4 QE razor()
+            // can no-op on the timecode form (mirrors razor_all_tracks bug #128 fix).
+            var ticksStr = __secondsToTicks(${args.time_seconds}).toString();
+            var atSeconds = ${args.time_seconds};
+
+            // Razor one track: try timecode form, verify DOM clip count grew, else retry ticks form.
+            // Returns { split: bool, before: n, after: n, atBoundary: bool, error: str }.
+            function razorTrack(qeTrack, domTrack) {
+              var before = domTrack.clips.numItems;
+
+              // Was the razor time exactly on a clip start/end? Then a no-op is expected, not a bug.
+              var atBoundary = false;
+              for (var c = 0; c < before; c++) {
+                var cs = __ticksToSeconds(domTrack.clips[c].start.ticks);
+                var ce = __ticksToSeconds(domTrack.clips[c].end.ticks);
+                if (Math.abs(cs - atSeconds) < 1e-6 || Math.abs(ce - atSeconds) < 1e-6) { atBoundary = true; }
+              }
+
+              var err = "";
+              try { qeTrack.razor(tc); } catch(e1) { err = e1.toString(); }
+              var after = domTrack.clips.numItems;
+              if (after <= before && !err) {
+                try { qeTrack.razor(ticksStr); } catch(e2) { err = e2.toString(); }
+                after = domTrack.clips.numItems;
+              }
+              return { split: after > before, before: before, after: after, atBoundary: atBoundary, error: err };
+            }
+
+            var attempted = 0;
+            var boundarySkips = 0;
+            var trackResults = [];
+            var firstError = "";
+
             for (var i = 0; i < finalV.length; i++) {
               var vi = finalV[i];
               if (vi < 0 || vi >= seq.videoTracks.numTracks) continue;
               var qv = qeSeq.getVideoTrackAt(vi);
-              if (qv) { qv.razor(tc); cutV.push(vi); }
+              var dv = seq.videoTracks[vi];
+              if (!qv || !dv) continue;
+              attempted++;
+              var rv = razorTrack(qv, dv);
+              if (rv.split) cutV.push(vi);
+              if (rv.atBoundary && !rv.split) boundarySkips++;
+              if (rv.error && !firstError) firstError = rv.error;
+              trackResults.push({ type: "video", index: vi, split: rv.split,
+                clipsBefore: rv.before, clipsAfter: rv.after, atBoundary: rv.atBoundary });
             }
             for (var j = 0; j < finalA.length; j++) {
               var ai = finalA[j];
               if (ai < 0 || ai >= seq.audioTracks.numTracks) continue;
               var qa = qeSeq.getAudioTrackAt(ai);
-              if (qa) { qa.razor(tc); cutA.push(ai); }
+              var da = seq.audioTracks[ai];
+              if (!qa || !da) continue;
+              attempted++;
+              var ra = razorTrack(qa, da);
+              if (ra.split) cutA.push(ai);
+              if (ra.atBoundary && !ra.split) boundarySkips++;
+              if (ra.error && !firstError) firstError = ra.error;
+              trackResults.push({ type: "audio", index: ai, split: ra.split,
+                clipsBefore: ra.before, clipsAfter: ra.after, atBoundary: ra.atBoundary });
+            }
+
+            if (cutV.length === 0 && cutA.length === 0) {
+              return __error({
+                reason: "razor_timeline_at_time: razor() ran on " + attempted + " track(s) but split 0 clips " +
+                  "(DOM clip count did not increase on any track).",
+                timeSeconds: ${args.time_seconds},
+                timecode: tc,
+                boundarySkips: boundarySkips,
+                firstError: firstError || null,
+                tip: boundarySkips === attempted
+                  ? "The razor time falls exactly on a clip boundary on every track — nothing to split there. Pick a time inside a clip."
+                  : "QE razor() ran without splitting. Both the timecode and ticks argument forms were tried. This may be the Premiere 25.4 QE razor regression.",
+                trackResults: trackResults
+              });
             }
 
             return __result({
               timeSeconds: ${args.time_seconds},
               timecode: tc,
               cutVideoTracks: cutV,
-              cutAudioTracks: cutA
+              cutAudioTracks: cutA,
+              attempted: attempted,
+              boundarySkips: boundarySkips,
+              trackResults: trackResults
             });
           } catch (e) {
             return __error("Razor failed: " + e.toString());

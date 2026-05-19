@@ -166,7 +166,9 @@ export function getMediaTools(bridgeOptions: BridgeOptions) {
     },
 
     move_item_to_bin: {
-      description: "Move a project item to a different bin",
+      description:
+        "Move a project item to a different bin. " +
+        "Bug #126 fix: previously called `item.moveBin(targetBin)` then returned `moved:true` unconditionally with no read-back verification — if `moveBin` silently no-ops (Adobe API quirk, or `target_bin` resolved to a clip/sequence of the same name rather than a bin) callers saw a fake success. Now validates the target is a bin (`type === 2`) and reads back `targetBin.children` for the moved item's `nodeId`, reporting `moved:false`+`failed:true` when the item is not actually in the target bin.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -183,14 +185,68 @@ export function getMediaTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { item_id: string; target_bin: string }) => {
         const script = buildToolScript(`
+          // Bug #126 fix (v1.2.32): old handler did \`item.moveBin(targetBin)\`
+          // then \`return __result({ moved:true })\` unconditionally — no check
+          // that the target was a bin, no read-back that the item actually
+          // landed there. Same false-positive class as #125. Now: (1) reject
+          // a non-bin target (type !== 2, matching move_items_to_bin), and
+          // (2) scan targetBin.children for the item's nodeId after the move.
           var item = __findProjectItem("${escapeForExtendScript(args.item_id)}");
           if (!item) return __error("Item not found: ${escapeForExtendScript(args.item_id)}");
-          
+
           var targetBin = __findProjectItem("${escapeForExtendScript(args.target_bin)}");
           if (!targetBin) return __error("Target bin not found: ${escapeForExtendScript(args.target_bin)}");
-          
-          item.moveBin(targetBin);
-          return __result({ moved: true, item: item.name, toBin: targetBin.name });
+          if (targetBin.type !== 2) return __error("Target is not a bin (type=" + targetBin.type + "): ${escapeForExtendScript(args.target_bin)}");
+
+          var itemNodeId = item.nodeId;
+          var itemName = item.name;
+          var binBefore = "";
+          try { binBefore = String(item.treePath); } catch (eB) {}
+
+          // Read-back scan: find the item inside targetBin.children by nodeId
+          // (nodeId is stable across the move; the item ref may go stale).
+          var foundItem = null;
+          function inTargetBin() {
+            foundItem = null;
+            try {
+              for (var i = 0; i < targetBin.children.numItems; i++) {
+                if (targetBin.children[i].nodeId === itemNodeId) {
+                  foundItem = targetBin.children[i];
+                  return true;
+                }
+              }
+            } catch (eScan) {}
+            return false;
+          }
+
+          var alreadyThere = inTargetBin();
+
+          var moveErr = null;
+          try { item.moveBin(targetBin); } catch (eMove) { moveErr = eMove.toString(); }
+
+          var moved = inTargetBin();
+          var binAfter = binBefore;
+          try { binAfter = String((foundItem || item).treePath); } catch (eA) {}
+
+          var resp = {
+            moved: moved,
+            item: itemName,
+            toBin: targetBin.name,
+            binBefore: binBefore,
+            binAfter: binAfter
+          };
+          if (alreadyThere && moved) {
+            resp.signature = "no-op (item already in target bin)";
+          }
+          if (!moved) {
+            resp.failed = true;
+            resp.tool = "move_item_to_bin";
+            resp.error = moveErr
+              ? ("move_item_to_bin: moveBin threw — " + moveErr)
+              : "move_item_to_bin: moveBin returned but the item is not in the target bin's children — silent no-op on this Premiere build.";
+            resp.workaround = "Drag the item into the bin manually in the Project panel, or verify item_id / target_bin point at current objects.";
+          }
+          return __result(resp);
         `);
         return sendCommand(script, bridgeOptions);
       },

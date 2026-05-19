@@ -62,11 +62,11 @@ echo "✓ Symlink created"
 if [[ "$OSTYPE" == "darwin"* ]]; then
   echo ""
   echo "Enabling unsigned CEP extensions..."
-  # Support CSXS versions 9-12 for various Premiere Pro versions
-  for ver in 9 10 11 12; do
+  # Support CSXS versions 8-16 for current and future Premiere Pro versions
+  for ver in 8 9 10 11 12 13 14 15 16; do
     defaults write com.adobe.CSXS.$ver PlayerDebugMode 1 2>/dev/null || true
   done
-  echo "✓ Debug mode enabled (CSXS 9-12)"
+  echo "✓ Debug mode enabled (CSXS 8-16)"
 fi
 
 echo ""

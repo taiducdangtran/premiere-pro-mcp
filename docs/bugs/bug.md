@@ -28,6 +28,8 @@ Tester chạy retest cuối cùng sau commit `d86a5df` (v1.2.12) trên project "
 | **v1.2.28** | `5987232` | **#23 response** | #124 probe-chain | **1** | ✅ |
 | **v1.2.29** | `a89d2d3` | **#24 pin** | #124 single signature pin | **1** | ✅ |
 | — | (live retest 2026-05-14) | **#25 tester** | v1.2.24+v1.2.25+v1.2.26 backlog batch (14 fixes) | 11 PASS / 2 DEF / 1 SKIP | 🧪 |
+| **v1.2.32** | (sweep #28 fixes) | **#28 response** | #126 #126b #127 — read-back-verify | **3** | ✅ |
+| **v1.2.33** | (sweep #29 fixes) | **#29 response** | #128 #129 — razor false-positive read-back-verify | **2** | ✅ |
 
 **Cumulative (sweep #13 + #15):** 13/13 bugs apply + 2 audit + 2 doc + 1 #101 Opt B + 1 #97 + 3 minor polish = **22 changes qua 4 versions**. **Sweep #18 live retest:** xem section cuối file — 2 NEW bugs cần fix v1.2.23 + 7 handler refactor để surface `attempts[]`.
 
@@ -2937,6 +2939,75 @@ User báo `move_clip` trả `moved:true` nhưng clip không nhúc nhích trên t
 
 - #125 cần paste `signature` happy-path để pin single API, drop probe chain (~50 LOC cleanup).
 - Cùng class false-positive: user mention `ripple_delete` / `export` / `transcribe` cũng "không chạy thật". Sweep #28+ nên audit 3 tool đó với cùng read-back-verify lens (chưa confirm trong sweep này — chỉ #125 được fix).
+
+---
+
+## 🐞 Sweep #28 — NEW BUG #126: `move_item_to_bin` false-positive success (2026-05-19, user report)
+
+User báo `move_item_to_bin` bị lỗi — gọi xong tool trả `moved:true` nhưng item không chuyển bin thật. Cùng class false-positive với #125 (`move_clip`) và family `ripple_delete` / `export` / `transcribe` mà sweep #27 đã flag để audit.
+
+### 🟠 NEW BUG #126 — `move_item_to_bin` no read-back verify + unconditional `moved:true`
+
+**Severity:** Medium — user-facing, breaks bin-organization workflows. Không destructive (no-op nên project bin structure intact).
+
+**Root cause:** [src/tools/media.ts:184-196](../../src/tools/media.ts#L184-L196). Handler gọi `item.moveBin(targetBin)` rồi `return __result({ moved: true, ... })` **vô điều kiện** — không read-back verify item có thực sự nằm trong target bin sau khi gọi. Nếu `moveBin` silent no-op (Adobe API quirk, item đã ở bin đó, hoặc parent không hợp lệ) → caller thấy fake success. Cùng class với #125.
+
+**Lỗi phụ — target bin không được validate là bin:** khác `move_items_to_bin` (số nhiều, [src/tools/track-targeting.ts:1444-1445](../../src/tools/track-targeting.ts#L1444-L1445) có check `targetBin.type !== 2`), bản số ít **không kiểm `targetBin.type === 2`**. `__findProjectItem` có thể resolve `target_bin` thành một clip/sequence trùng tên thay vì bin → `moveBin` nhận sai đối tượng.
+
+**Sibling cần audit:** `move_items_to_bin` validate được type bin nhưng vẫn `moved++` ngay sau `moveBin` trong `try` mà **không read-back verify** — vẫn đếm sai khi `moveBin` no-op không throw. Milder cùng class, nên fix chung.
+
+### ✅ Đã fix (v1.2.32, sweep #28 dev response 2026-05-19)
+
+| # | Patch đã apply | File |
+|---|----------------|------|
+| 🟠 #126 | `move_item_to_bin`: (1) thêm check `targetBin.type !== 2` → `__error("Target is not a bin …")` như bản số nhiều; (2) sau `item.moveBin(targetBin)` read-back verify — scan `targetBin.children` tìm `item.nodeId` trước khi report `moved:true`; fail → `{moved:false, failed:true, tool:"move_item_to_bin", binBefore, binAfter, error, workaround}`. Item đã ở sẵn bin → `signature:"no-op (item already in target bin)"`. | [src/tools/media.ts:168](../../src/tools/media.ts#L168) |
+| 🟡 #126b | `move_items_to_bin`: chỉ `moved++` sau khi read-back verify item nằm trong `targetBin.children` (theo `nodeId`); trả `verified` count tách khỏi `attempted`, thêm `details[]` per-item + `failed:true` khi có item không landed. | [src/tools/track-targeting.ts:1425](../../src/tools/track-targeting.ts#L1425) |
+
+### Notes cho tester sweep #28
+
+**#126 retest** (cần scratch project có ≥2 bin):
+- Happy path: `create_bin({name:"BinA"})` → `move_item_to_bin({item_id:<clip>, target_bin:"BinA"})` → expect item thật sự nằm trong BinA (verify bằng `get_bin_contents("BinA")`).
+- Sai-type path: `move_item_to_bin({item_id:<clip>, target_bin:<tên một clip khác>})` → pre-fix: `moveBin` nhận clip làm target, kết quả undefined; post-fix: `__error("Target bin not found / not a bin")`.
+- No-op path: move item vào chính bin nó đang ở → pre-fix `moved:true` giả; post-fix `moved:false` hoặc `moved:true` có verify đúng.
+
+### Hoãn / liên quan
+
+- #126 nằm trong family false-positive sweep #27 đã liệt: `move_clip`(#125 fixed), `ripple_delete`, `export`, `transcribe`. Cộng thêm `move_item_to_bin` + `move_items_to_bin` → khuyến nghị sweep #28 làm 1 đợt audit "read-back-verify" cho toàn bộ family.
+
+---
+
+## 🐞 Sweep #28 — NEW BUG #127: `nest_clips` không nest (sai API) (2026-05-19, user report)
+
+User báo `nest_clips` trên Premiere 25.4.1 **không nest** — gọi xong các clip đã chọn vẫn nằm rời trên timeline, không bị thay bằng 1 clip nested sequence.
+
+### 🟠 NEW BUG #127 — `nest_clips` dùng sai API (`createSubsequence`) → không bao giờ nest
+
+**Severity:** High — tool sai chức năng hoàn toàn, không chỉ false-positive. User không thể nest qua MCP.
+
+**Root cause:** [src/tools/utility.ts:1366-1390](../../src/tools/utility.ts#L1366-L1390). Handler gom selected clips chỉ để check `length === 0`, rồi gọi `seq.createSubsequence(true)`. **`Sequence.createSubsequence(ignoreTrackTargeting)` KHÔNG nest clip đang chọn** — nó tạo một subsequence MỚI trong project bin từ vùng in/out (hoặc work area) của sequence, và **để nguyên timeline gốc**. Tức là:
+1. **Sai API**: nesting thật (thay N clip đang chọn bằng 1 clip nested-sequence trên timeline) không phải là `createSubsequence`. `selected[]` thu thập xong bị bỏ không dùng — `createSubsequence` chạy theo in/out range chứ không theo selection.
+2. **`name` bị bỏ qua**: tham số `name` được trả về trong `__result` nhưng `createSubsequence` không nhận tên → subsequence thật mang tên auto của Premiere, lệch với cái tool báo cáo.
+3. **False-positive `nested:true`**: chỉ cần `createSubsequence` không throw là trả `nested:true` + `clipCount` — dù timeline không hề có nest. Cùng class read-back-verify với #125/#126.
+
+**Hướng đúng:** Premiere không expose lệnh "Nest" (chuột phải → Nest…) trong DOM chuẩn. Cần thử **QE DOM** (`app.enableQE()` → `qe.project.getActiveSequence()` → API nest của QE) hoặc xác nhận đây là giới hạn API. Nếu QE cũng không có, tool nên trả `__error` trung thực thay vì giả lập bằng `createSubsequence`.
+
+### ✅ Đã fix (v1.2.32, sweep #28 dev response 2026-05-19)
+
+| # | Patch đã apply | File |
+|---|----------------|------|
+| 🟠 #127 | `nest_clips`: (1) đếm `totalClips()` timeline trước/sau; (2) probe QE DOM nest path (`qeSeq.nestSelection` — phòng build nào expose); (3) `createSubsequence(true)` chỉ còn là fallback **read-back-verify** — chỉ tính là nest khi clip count timeline thật sự giảm; (4) success → rename sequence theo `name` qua `newSeq.name`; (5) không path nào verify được → `{nested:false, failed:true, tool:"nest_clips", error, workaround, attempts:[...]}` trung thực thay vì `nested:true` giả. | [src/tools/utility.ts:1353](../../src/tools/utility.ts#L1353) |
+
+**Lưu ý cho tester:** trên PPro 25.4.1 nhánh nhiều khả năng xảy ra là `nested:false` — `createSubsequence` không nest timeline và QE không có lệnh nest. Đó là kết quả ĐÚNG (honest failure), không phải lỗi mới. Nếu một build nào đó `createSubsequence` thật sự nest thì tool sẽ verify được và trả `nested:true` + `signature`.
+
+### Notes cho tester sweep #28
+
+**#127 retest** (cần scratch project, ≥2 clip trên 1 track):
+- Chọn 2-3 clip → `nest_clips({name:"NestA"})` → expect: trên timeline các clip đó BIẾN thành 1 clip nested sequence tên "NestA"; `get_total_clip_count` giảm; project bin có sequence "NestA". Pre-fix: clip không đổi, chỉ có 1 subsequence lạ xuất hiện trong bin.
+- Nếu QE không nest được: expect `__error` rõ ràng, KHÔNG `nested:true`.
+
+### Hoãn / liên quan
+
+- #127 vừa là bug "sai API" vừa thuộc family false-positive (#125/#126). Khuyến nghị gộp vào đợt audit read-back-verify sweep #28.
 
 ---
 

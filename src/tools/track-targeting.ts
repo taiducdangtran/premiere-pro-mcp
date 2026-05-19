@@ -246,7 +246,12 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
     },
 
     razor_all_tracks: {
-      description: "Razor (split) all clips at the playhead position across all tracks, or at a specific time.",
+      description:
+        "Razor (split) all clips at the playhead position across all tracks, or at a specific time. " +
+        "Bug #128 fix: previously `razored` counted every razor() call that did not throw, even when " +
+        "QE silently performed no split (Premiere 25.4 QE behaviour). The tool now verifies each track's " +
+        "DOM clip count actually increased, tries a timecode-string fallback when the ticks form is a " +
+        "no-op, and returns a clear error when 0 clips were actually split.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -269,29 +274,99 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
           if (!seq) return __error("No active sequence");
 
           var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("QE active sequence unavailable");
+
           ${args.time_seconds !== undefined
             ? `var ticks = __secondsToTicks(${args.time_seconds}).toString();`
             : `var ticks = seq.getPlayerPosition().ticks;`}
+          var atSeconds = __ticksToSeconds(ticks);
 
-          var razored = 0;
+          // Timecode-string form (the signature razor_timeline_at_time uses) — needed as a
+          // fallback because on Premiere 25.4 QE razor() can no-op on the raw ticks form.
+          var fps = seq.timebase ? (254016000000 / parseInt(seq.timebase, 10)) : 30;
+          var tcStr = __ticksToTimecode(ticks, fps);
+
+          // Razor one track: try ticks form, verify DOM clip count grew, else retry timecode form.
+          // Returns { split: bool, before: n, after: n, atBoundary: bool, error: str }.
+          function razorTrack(qeTrack, domTrack) {
+            var before = domTrack.clips.numItems;
+
+            // Was the razor time exactly on a clip start/end? Then a no-op is expected, not a bug.
+            var atBoundary = false;
+            for (var c = 0; c < before; c++) {
+              var cs = __ticksToSeconds(domTrack.clips[c].start.ticks);
+              var ce = __ticksToSeconds(domTrack.clips[c].end.ticks);
+              if (Math.abs(cs - atSeconds) < 1e-6 || Math.abs(ce - atSeconds) < 1e-6) { atBoundary = true; }
+            }
+
+            var err = "";
+            try { qeTrack.razor(ticks); } catch(e1) { err = e1.toString(); }
+            var after = domTrack.clips.numItems;
+            if (after <= before && !err) {
+              try { qeTrack.razor(tcStr); } catch(e2) { err = e2.toString(); }
+              after = domTrack.clips.numItems;
+            }
+            return { split: after > before, before: before, after: after, atBoundary: atBoundary, error: err };
+          }
+
+          var razored = 0;          // tracks where a split actually happened
+          var attempted = 0;        // tracks we ran razor() on
+          var boundarySkips = 0;    // tracks where time fell on a clip boundary (no-op expected)
+          var trackResults = [];
+          var firstError = "";
+
           if ("${trackType}" !== "audio") {
             for (var t = 0; t < seq.videoTracks.numTracks; t++) {
-              try {
-                qeSeq.getVideoTrackAt(t).razor(ticks);
-                razored++;
-              } catch(e) {}
+              var qv = qeSeq.getVideoTrackAt(t);
+              var dv = seq.videoTracks[t];
+              if (!qv || !dv) continue;
+              attempted++;
+              var rv = razorTrack(qv, dv);
+              if (rv.split) razored++;
+              if (rv.atBoundary && !rv.split) boundarySkips++;
+              if (rv.error && !firstError) firstError = rv.error;
+              trackResults.push({ type: "video", index: t, split: rv.split,
+                clipsBefore: rv.before, clipsAfter: rv.after, atBoundary: rv.atBoundary });
             }
           }
           if ("${trackType}" !== "video") {
             for (var t = 0; t < seq.audioTracks.numTracks; t++) {
-              try {
-                qeSeq.getAudioTrackAt(t).razor(ticks);
-                razored++;
-              } catch(e) {}
+              var qa = qeSeq.getAudioTrackAt(t);
+              var da = seq.audioTracks[t];
+              if (!qa || !da) continue;
+              attempted++;
+              var ra = razorTrack(qa, da);
+              if (ra.split) razored++;
+              if (ra.atBoundary && !ra.split) boundarySkips++;
+              if (ra.error && !firstError) firstError = ra.error;
+              trackResults.push({ type: "audio", index: t, split: ra.split,
+                clipsBefore: ra.before, clipsAfter: ra.after, atBoundary: ra.atBoundary });
             }
           }
 
-          return __result({ razored: razored, atSeconds: __ticksToSeconds(ticks) });
+          if (razored === 0) {
+            return __error({
+              reason: "razor_all_tracks: razor() ran on " + attempted + " track(s) but split 0 clips " +
+                "(DOM clip count did not increase on any track).",
+              atSeconds: atSeconds,
+              timecode: tcStr,
+              boundarySkips: boundarySkips,
+              firstError: firstError || null,
+              tip: boundarySkips === attempted
+                ? "The razor time falls exactly on a clip boundary on every track — nothing to split there. Pick a time inside a clip."
+                : "QE razor() ran without splitting. Both the ticks and timecode argument forms were tried. This may be the Premiere 25.4 QE razor regression.",
+              trackResults: trackResults
+            });
+          }
+
+          return __result({
+            razored: razored,
+            attempted: attempted,
+            boundarySkips: boundarySkips,
+            atSeconds: atSeconds,
+            timecode: tcStr,
+            trackResults: trackResults
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -1423,7 +1498,9 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
     },
 
     move_items_to_bin: {
-      description: "Move multiple project items to a target bin at once.",
+      description:
+        "Move multiple project items to a target bin at once. " +
+        "Bug #126b fix: previously did `moved++` immediately after `item.moveBin(targetBin)` inside a try block — a silent `moveBin` no-op (no throw) was still counted as success. Now reads back `targetBin.children` for each item's `nodeId` before counting it, and reports `verified` separately from `attempted` with a per-item `details[]` array.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -1441,22 +1518,59 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
       handler: async (args: { item_ids: string[]; target_bin: string }) => {
         const idsJson = JSON.stringify(args.item_ids);
         const script = buildToolScript(`
+          // Bug #126b fix (v1.2.32): the old loop did \`moved++\` right after
+          // moveBin inside try{} — a silent no-op (no throw) was counted as a
+          // success. Now each item is read-back verified against
+          // targetBin.children by nodeId before it counts; verified is
+          // reported separately from attempted.
           var targetBin = __findProjectItem("${escapeForExtendScript(args.target_bin)}");
           if (!targetBin || targetBin.type !== 2) return __error("Target bin not found: ${escapeForExtendScript(args.target_bin)}");
 
+          function inTargetBin(nodeId) {
+            try {
+              for (var j = 0; j < targetBin.children.numItems; j++) {
+                if (targetBin.children[j].nodeId === nodeId) return true;
+              }
+            } catch (eScan) {}
+            return false;
+          }
+
           var ids = ${idsJson};
           var moved = 0;
+          var attempted = 0;
+          var details = [];
           for (var i = 0; i < ids.length; i++) {
             var item = __findProjectItem(ids[i]);
-            if (item) {
-              try {
-                item.moveBin(targetBin);
-                moved++;
-              } catch(e) {}
+            if (!item) {
+              details.push({ id: ids[i], moved: false, error: "item not found" });
+              continue;
+            }
+            attempted++;
+            var nodeId = item.nodeId;
+            var err = null;
+            try { item.moveBin(targetBin); } catch (e) { err = e.toString(); }
+            if (inTargetBin(nodeId)) {
+              moved++;
+              details.push({ id: ids[i], moved: true });
+            } else {
+              details.push({ id: ids[i], moved: false, error: err || "moveBin no-op — item not in target bin children" });
             }
           }
 
-          return __result({ moved: moved, total: ids.length, targetBin: targetBin.name });
+          var resp = {
+            moved: moved,
+            verified: moved,
+            attempted: attempted,
+            total: ids.length,
+            targetBin: targetBin.name,
+            details: details
+          };
+          if (moved < attempted) {
+            resp.failed = true;
+            resp.tool = "move_items_to_bin";
+            resp.error = "move_items_to_bin: " + (attempted - moved) + " of " + attempted + " items did not land in the target bin (see details[]).";
+          }
+          return __result(resp);
         `);
         return sendCommand(script, bridgeOptions);
       },

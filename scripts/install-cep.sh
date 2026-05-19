@@ -48,10 +48,10 @@ echo ""
 # Enable CEP debug mode (allows unsigned extensions)
 if [[ "$OSTYPE" == "darwin"* ]]; then
   echo "Enabling CEP debug mode..."
-  for version in 8 9 10 11 12 13 14; do
+  for version in 8 9 10 11 12 13 14 15 16; do
     defaults write com.adobe.CSXS.$version PlayerDebugMode 1 2>/dev/null || true
   done
-  echo "CEP debug mode enabled for CSXS 8-14"
+  echo "CEP debug mode enabled for CSXS 8-16"
 fi
 
 echo ""

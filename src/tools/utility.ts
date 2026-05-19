@@ -1351,7 +1351,9 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
     },
 
     nest_clips: {
-      description: "Nest selected clips into a nested sequence. Select the clips first, then call this tool.",
+      description:
+        "Nest selected clips into a nested sequence. Select the clips first, then call this tool. " +
+        "Bug #127 fix: the old handler collected selected clips only to length-check them, then called `seq.createSubsequence(true)` — which does NOT nest the selection (it creates a standalone subsequence in the project bin from the in/out range and leaves the timeline untouched), yet always returned `nested:true`. Now probes a QE DOM nest path, calls `createSubsequence` only as a read-back-verified fallback (timeline clip count must actually drop), and returns an honest `nested:false`+`failed:true`+`error` when no path genuinely nests the timeline.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -1364,10 +1366,19 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { name: string }) => {
         const script = buildToolScript(`
+          // Bug #127 fix (v1.2.32): old handler called seq.createSubsequence(true)
+          // and returned nested:true unconditionally. createSubsequence is NOT
+          // the nest API — it builds a standalone subsequence in the bin from
+          // the in/out range and leaves the timeline's clips in place, so the
+          // tool reported a nest that never happened (and ignored \`name\`).
+          // New flow: count timeline clips before, probe a QE nest path, then
+          // try createSubsequence as a verified fallback (a real nest drops the
+          // timeline clip count). If nothing verifiably nests, return an honest
+          // failure instead of a fake nested:true.
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
 
-          // Get selected clips
+          // Collect selected clips (also used for the length-0 guard).
           var selected = [];
           function getSelected(tracks) {
             for (var t = 0; t < tracks.numTracks; t++) {
@@ -1378,15 +1389,86 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
           }
           getSelected(seq.videoTracks);
           getSelected(seq.audioTracks);
-
           if (selected.length === 0) return __error("No clips selected. Select clips first.");
 
-          try {
-            seq.createSubsequence(true);
-            return __result({ nested: true, name: "${escapeForExtendScript(args.name)}", clipCount: selected.length });
-          } catch(e) {
-            return __error("Nesting failed: " + e.message);
+          // Total timeline clip count — a real nest replaces N selected clips
+          // with 1 nested-sequence clip, so this number must drop.
+          function totalClips() {
+            var n = 0;
+            for (var vt = 0; vt < seq.videoTracks.numTracks; vt++) n += seq.videoTracks[vt].clips.numItems;
+            for (var at = 0; at < seq.audioTracks.numTracks; at++) n += seq.audioTracks[at].clips.numItems;
+            return n;
           }
+          var clipsBefore = totalClips();
+
+          var attempts = [];
+          var signature = null;
+          var newSeq = null;
+
+          // Probe 1 — QE DOM. No nest command is documented for QE on PPro
+          // 25.4; probe defensively in case a build exposes one.
+          try {
+            app.enableQE();
+            var qeSeq = (typeof qe !== "undefined" && qe.project) ? qe.project.getActiveSequence() : null;
+            if (qeSeq && typeof qeSeq.nestSelection === "function") {
+              qeSeq.nestSelection();
+              if (totalClips() < clipsBefore) signature = "qe.sequence.nestSelection()";
+              else attempts.push("qe.nestSelection(): timeline clip count unchanged");
+            } else {
+              attempts.push("QE DOM: no nest method exposed (qeSeq.nestSelection unavailable)");
+            }
+          } catch (eQE) { attempts.push("QE nest probe: " + eQE.toString()); }
+
+          // Probe 2 — Sequence.createSubsequence, read-back verified. Only
+          // counts as a nest if the timeline clip count actually dropped.
+          if (!signature) {
+            try {
+              if (typeof seq.createSubsequence === "function") {
+                newSeq = seq.createSubsequence(true);
+                if (totalClips() < clipsBefore) {
+                  signature = "Sequence.createSubsequence(true)";
+                } else {
+                  attempts.push("createSubsequence(true): timeline unchanged (clipCount " + clipsBefore + "→" + totalClips() + ") — created a standalone subsequence in the bin, did NOT nest the timeline");
+                }
+              } else {
+                attempts.push("seq.createSubsequence unavailable (typeof=" + (typeof seq.createSubsequence) + ")");
+              }
+            } catch (eCS) { attempts.push("createSubsequence(true): " + eCS.toString()); }
+          }
+
+          var clipsAfter = totalClips();
+          var nested = (signature !== null);
+
+          if (!nested) {
+            return __result({
+              nested: false,
+              failed: true,
+              tool: "nest_clips",
+              name: "${escapeForExtendScript(args.name)}",
+              selectedCount: selected.length,
+              clipCountBefore: clipsBefore,
+              clipCountAfter: clipsAfter,
+              attempts: attempts,
+              error: "nest_clips: nesting is not supported via ExtendScript/QE on this Premiere build. createSubsequence builds a standalone subsequence in the project bin from the in/out range but does NOT replace the selected timeline clips with a nested sequence, and QE DOM exposes no nest command.",
+              workaround: "Nest manually in Premiere: select the clips on the timeline, then right-click → Nest…  (createSubsequence may have left an unused subsequence in the project bin — delete it if so)."
+            });
+          }
+
+          // Real nest confirmed — rename the produced sequence to the request.
+          var renamed = false;
+          if (newSeq) {
+            try { newSeq.name = "${escapeForExtendScript(args.name)}"; renamed = true; } catch (eR) {}
+          }
+          return __result({
+            nested: true,
+            name: "${escapeForExtendScript(args.name)}",
+            renamed: renamed,
+            signature: signature,
+            selectedCount: selected.length,
+            clipCountBefore: clipsBefore,
+            clipCountAfter: clipsAfter,
+            attempts: attempts
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },
