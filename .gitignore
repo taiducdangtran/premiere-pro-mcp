@@ -30,3 +30,9 @@ npm-debug.log*
 
 # Temp bridge files (runtime)
 *.jsx.response.json
+
+# Claude Code per-machine settings (skills/ in .claude/ is committed; settings.local.json is user-specific)
+.claude/settings.local.json
+
+# Symlink to external asset library — points to a machine-specific volume path
+.claude/skills/tglt-asset-library
