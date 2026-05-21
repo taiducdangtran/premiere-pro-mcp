@@ -552,8 +552,10 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { node_id: string; x: number; y: number }) => {
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           var set = false;
@@ -596,8 +598,10 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { node_id: string; scale: number }) => {
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           var motion = null;
@@ -661,8 +665,10 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { node_id: string; degrees: number }) => {
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           var set = false;
@@ -707,8 +713,10 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { node_id: string; x: number; y: number }) => {
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           var set = false;
@@ -749,8 +757,10 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { node_id: string; opacity: number }) => {
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           var set = false;
@@ -796,8 +806,12 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
         const script = buildToolScript(`
           __probeState = { tool: "set_clip_volume", attempts: [] };
 
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
+          // Bug #136: refuse cross-seq writes — __findClipForMutation surfaces a
+          // clear error pointing to the non-active sequence instead of silently
+          // mutating it.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           __probeState.trackType = result.trackType;
@@ -892,8 +906,10 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
         const script = buildToolScript(`
           __probeState = { tool: "set_clip_pan", attempts: [], pan: ${args.pan} };
 
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error({ reason: "Clip not found", _probe: __probeState });
+          // Bug #136: refuse cross-seq writes.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           __probeState.trackType = result.trackType;
@@ -1605,8 +1621,10 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
         // Bug #33: Anti-flicker Filter expects 0 or 1 (number) not bool.
         const intVal = args.enabled ? 1 : 0;
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           var set = false;
@@ -1654,8 +1672,10 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { node_id: string; uniform: boolean }) => {
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           var set = false;
@@ -1703,8 +1723,10 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { node_id: string; scale_width: number; scale_height: number }) => {
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           var motion = null;
@@ -1855,8 +1877,10 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
 
         const propsArr = `[${propsToSet.join(",")}]`;
         const script = buildToolScript(`
-          var result = __findClip("${args.node_id.replace(/"/g, '\\"')}");
-          if (!result) return __error("Clip not found");
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${args.node_id.replace(/"/g, '\\"')}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
           var clip = result.clip;
           var changes = ${propsArr};
           var applied = [];

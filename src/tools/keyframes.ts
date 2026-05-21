@@ -190,8 +190,10 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
         const propNameLiteral = args.property_name !== undefined ? `"${escapeForExtendScript(args.property_name)}"` : "null";
         const matchNameLiteral = args.match_name !== undefined ? `"${escapeForExtendScript(args.match_name)}"` : "null";
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           var comp = null;
@@ -355,9 +357,11 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
         value: number;
       }) => {
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
-          
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
+
           var clip = result.clip;
           var comp = null;
           for (var i = 0; i < clip.components.numItems; i++) {
@@ -402,7 +406,7 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
     },
 
     remove_keyframe: {
-      description: "Remove a keyframe at a specific time from an effect property",
+      description: "Remove a keyframe at a specific time from an effect property. Bug #136: refuses cross-seq DOM mutation.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -427,9 +431,11 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { node_id: string; effect_name: string; property_name: string; time_seconds: number }) => {
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
-          
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
+
           var clip = result.clip;
           var comp = null;
           for (var i = 0; i < clip.components.numItems; i++) {
@@ -439,7 +445,7 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
             }
           }
           if (!comp) return __error("Effect not found");
-          
+
           var prop = null;
           for (var p = 0; p < comp.properties.numItems; p++) {
             if (comp.properties[p].displayName === "${escapeForExtendScript(args.property_name)}") {
@@ -448,11 +454,11 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
             }
           }
           if (!prop) return __error("Property not found");
-          
+
           var time = new Time();
           time.ticks = __secondsToTicks(${args.time_seconds}).toString();
           prop.removeKey(time);
-          
+
           return __result({
             removed: true,
             effect: "${escapeForExtendScript(args.effect_name)}",
@@ -500,9 +506,11 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
         end_seconds: number;
       }) => {
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
-          
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
+
           var clip = result.clip;
           var comp = null;
           for (var i = 0; i < clip.components.numItems; i++) {
@@ -579,9 +587,11 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
         const interpType = interpMap[args.interpolation] ?? 0;
 
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
-          
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
+
           var clip = result.clip;
           var comp = null;
           for (var i = 0; i < clip.components.numItems; i++) {

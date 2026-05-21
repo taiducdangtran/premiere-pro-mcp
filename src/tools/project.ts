@@ -257,7 +257,10 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
     },
 
     delete_bin: {
-      description: "Delete a bin (folder) from the project panel",
+      description:
+        "Delete a bin (folder) from the project panel. " +
+        "Bug #137 fix (v1.2.36): now read-back verifies the bin's nodeId really left the project tree (previously returned deleted:true blindly on any non-throw from deleteBin). " +
+        "Also surfaces `persistedToDisk` — like delete_sequence, deleteBin is in-memory only; pass `auto_save:true` to call app.project.save() immediately after so the change survives a host/bridge restart.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -265,17 +268,84 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
             type: "string",
             description: "Name or node ID of the bin to delete",
           },
+          auto_save: {
+            type: "boolean",
+            description: "If true, call app.project.save() after delete so the change persists across bridge/host restart. Default false.",
+          },
         },
         required: ["bin_id"],
       },
-      handler: async (args: { bin_id: string }) => {
+      handler: async (args: { bin_id: string; auto_save?: boolean }) => {
+        const autoSave = args.auto_save === true;
         const script = buildToolScript(`
           var bin = __findProjectItem("${escapeForExtendScript(args.bin_id)}");
           if (!bin) return __error("Bin not found: ${escapeForExtendScript(args.bin_id)}");
           if (bin.type !== 2) return __error("Item is not a bin");
           var name = bin.name;
-          bin.deleteBin();
-          return __result({ deleted: true, name: name });
+          var nodeId = bin.nodeId;
+
+          // Bug #137: snapshot recursive tree count so read-back can verify the
+          // nodeId really left. deleteBin is silent — never throws on no-op.
+          function __countItems(root) {
+            if (!root || !root.children) return 0;
+            var n = 0;
+            for (var i = 0; i < root.children.numItems; i++) {
+              n++;
+              var c = root.children[i];
+              if (c && c.type === 2) n += __countItems(c);
+            }
+            return n;
+          }
+          function __containsNode(root, id) {
+            if (!root || !root.children) return false;
+            for (var i = 0; i < root.children.numItems; i++) {
+              var c = root.children[i];
+              if (!c) continue;
+              if (c.nodeId === id) return true;
+              if (c.type === 2 && __containsNode(c, id)) return true;
+            }
+            return false;
+          }
+
+          var beforeCount = __countItems(app.project.rootItem);
+
+          try { bin.deleteBin(); } catch (eDel) {
+            return __error("deleteBin threw: " + eDel.toString());
+          }
+
+          var afterCount = __countItems(app.project.rootItem);
+          var stillPresent = __containsNode(app.project.rootItem, nodeId);
+          if (stillPresent || afterCount >= beforeCount) {
+            return __error({
+              reason: "delete_bin: read-back failed — bin still in project tree after deleteBin",
+              itemCountBefore: beforeCount,
+              itemCountAfter: afterCount,
+              stillPresent: stillPresent,
+              binNodeId: nodeId,
+              name: name
+            });
+          }
+
+          var persistedToDisk = false;
+          var saveError = null;
+          if (${autoSave ? "true" : "false"}) {
+            try { app.project.save(); persistedToDisk = true; }
+            catch (eSv) { saveError = eSv.toString(); }
+          }
+
+          var resp = {
+            deleted: true,
+            name: name,
+            binNodeId: nodeId,
+            itemCountBefore: beforeCount,
+            itemCountAfter: afterCount,
+            persistedToDisk: persistedToDisk
+          };
+          if (!persistedToDisk) {
+            resp.warning = "Delete is in-memory only. Call save_project before any bridge/host restart, or pass auto_save:true, otherwise the bin will revive on reload.";
+          }
+          if (saveError) resp.saveError = saveError;
+          return __result(resp);
         `);
         return sendCommand(script, bridgeOptions);
       },

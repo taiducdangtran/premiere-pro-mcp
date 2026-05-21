@@ -135,7 +135,9 @@ export function getMediaTools(bridgeOptions: BridgeOptions) {
     },
 
     create_bin: {
-      description: "Create a new bin (folder) in the project panel",
+      description:
+        "Create a new bin (folder) in the project panel. " +
+        "Bug #138 fix (v1.2.36): response now carries `newItemNodeId` + `newItemName` to align with duplicate_sequence's chain-deterministic naming convention. Legacy `nodeId` + `name` are kept for backward compatibility but new code should prefer the `newItem*` fields — v1.2.37 will audit all artifact-creating tools to share this shape.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -159,7 +161,13 @@ export function getMediaTools(bridgeOptions: BridgeOptions) {
         const script = buildToolScript(`
           ${parentLookup}
           var newBin = parent.createBin("${escapeForExtendScript(args.name)}");
-          return __result({ created: true, name: "${escapeForExtendScript(args.name)}", nodeId: newBin.nodeId });
+          return __result({
+            created: true,
+            name: "${escapeForExtendScript(args.name)}",
+            nodeId: newBin.nodeId,
+            newItemNodeId: newBin.nodeId,
+            newItemName: newBin.name
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },

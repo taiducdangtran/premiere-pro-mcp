@@ -169,6 +169,37 @@ function __getQEClip(result) {
   return null;
 }
 
+// Bug #136 fix (v1.2.36): __findClip's cross-seq fallback (added in #132) lets
+// DOM-only mutation tools — set_clip_volume, set_clip_position, set_effect_property,
+// add_keyframe, etc. — silently corrupt clips in non-active sequences because
+// they bypass __getQEClip's guard. This wrapper refuses any cross-seq match and
+// returns a structured rejection so callers surface a clear error instead of
+// writing to the wrong sequence.
+// Usage pattern in tool ExtendScript:
+//   var __fc = __findClipForMutation("<nodeId>");
+//   if (!__fc.ok) return __fc.error;
+//   var result = __fc.result;
+function __findClipForMutation(nodeId) {
+  var result = __findClip(nodeId);
+  if (!result) return { ok: false, error: __error("Clip not found: " + nodeId) };
+  var active = null;
+  try { active = app.project.activeSequence; } catch (eAFM) {}
+  if (active && result.sequenceId && result.sequenceId !== active.sequenceID) {
+    return {
+      ok: false,
+      error: __error({
+        reason: "Refusing cross-sequence mutation: clip " + nodeId + " resolved to non-active sequence '" + result.sequenceName + "' (id " + result.sequenceId + "). DOM mutation in a non-active sequence is silent and impossible to undo from outside. Call set_active_sequence to switch first, then retry.",
+        crossSeq: true,
+        foundInSequenceId: result.sequenceId,
+        foundInSequenceName: result.sequenceName,
+        activeSequenceId: active.sequenceID,
+        activeSequenceName: active.name
+      })
+    };
+  }
+  return { ok: true, result: result };
+}
+
 // Same as __getQEClip but also returns the QE track for callers that need it
 // (e.g. transition tools that read qeTrack.numTransitions).
 function __getQEClipAndTrack(result) {

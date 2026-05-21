@@ -4,7 +4,10 @@ import { sendCommand, BridgeOptions } from "../bridge/file-bridge.js";
 export function getUtilityTools(bridgeOptions: BridgeOptions) {
   return {
     delete_project_item: {
-      description: "Delete a project item (clip, bin, sequence, etc.) from the project panel. Routes by type: sequences via deleteSequence, bins via deleteBin, others via deleteAsset.",
+      description:
+        "Delete a project item (clip, bin, sequence, etc.) from the project panel. Routes by type: sequences via deleteSequence, bins via deleteBin, others via deleteAsset. " +
+        "Bug #137 fix (v1.2.36): now read-back verifies the nodeId really left the project tree (previously returned deleted:true blindly on any non-throw). " +
+        "Also surfaces `persistedToDisk` — all underlying delete APIs are in-memory only; pass `auto_save:true` to call app.project.save() immediately after so the change survives a host/bridge restart.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -12,19 +15,63 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
             type: "string",
             description: "Node ID or name of the project item to delete",
           },
+          auto_save: {
+            type: "boolean",
+            description: "If true, call app.project.save() after delete so the change persists across bridge/host restart. Default false.",
+          },
         },
         required: ["item_id"],
       },
-      handler: async (args: { item_id: string }) => {
+      handler: async (args: { item_id: string; auto_save?: boolean }) => {
+        const autoSave = args.auto_save === true;
         const script = buildToolScript(`
           var query = "${escapeForExtendScript(args.item_id)}";
+
+          // Bug #137: shared read-back helpers + auto_save flush.
+          function __containsNode(root, id) {
+            if (!root || !root.children) return false;
+            for (var i = 0; i < root.children.numItems; i++) {
+              var c = root.children[i];
+              if (!c) continue;
+              if (c.nodeId === id) return true;
+              if (c.type === 2 && __containsNode(c, id)) return true;
+            }
+            return false;
+          }
+          function __maybeSave() {
+            if (${autoSave ? "true" : "false"}) {
+              try { app.project.save(); return { persisted: true, error: null }; }
+              catch (eSv) { return { persisted: false, error: eSv.toString() }; }
+            }
+            return { persisted: false, error: null };
+          }
+          function __wrapPersist(resp) {
+            var s = __maybeSave();
+            resp.persistedToDisk = s.persisted;
+            if (s.error) resp.saveError = s.error;
+            if (!s.persisted) {
+              resp.warning = "Delete is in-memory only. Call save_project before any bridge/host restart, or pass auto_save:true, otherwise the item will revive on reload.";
+            }
+            return resp;
+          }
 
           var seq = __findSequence(query);
           if (seq) {
             var sname = seq.name;
             var sid = seq.sequenceID;
-            app.project.deleteSequence(seq);
-            return __result({ deleted: true, name: sname, kind: "sequence", sequenceId: sid });
+            var seqBefore = app.project.sequences.numSequences;
+            try { app.project.deleteSequence(seq); } catch (eDS) {
+              return __error("deleteSequence threw: " + eDS.toString());
+            }
+            var seqAfter = app.project.sequences.numSequences;
+            var seqStill = false;
+            for (var si = 0; si < seqAfter; si++) {
+              if (app.project.sequences[si].sequenceID === sid) { seqStill = true; break; }
+            }
+            if (seqStill || seqAfter !== seqBefore - 1) {
+              return __error({ reason: "delete_project_item: sequence still in project after deleteSequence", sequencesBefore: seqBefore, sequencesAfter: seqAfter, stillPresent: seqStill, sequenceId: sid, name: sname });
+            }
+            return __result(__wrapPersist({ deleted: true, name: sname, kind: "sequence", sequenceId: sid, sequencesBefore: seqBefore, sequencesAfter: seqAfter }));
           }
 
           var item = __findProjectItem(query);
@@ -32,14 +79,15 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
 
           var name = item.name;
           var type = item.type;
+          var nodeId = item.nodeId;
 
           if (type === 2) {
-            try {
-              item.deleteBin();
-              return __result({ deleted: true, name: name, kind: "bin" });
-            } catch (ex) {
-              return __error("Failed to delete bin: " + ex.toString());
+            try { item.deleteBin(); }
+            catch (ex) { return __error("Failed to delete bin: " + ex.toString()); }
+            if (__containsNode(app.project.rootItem, nodeId)) {
+              return __error({ reason: "delete_project_item: bin still in tree after deleteBin", binNodeId: nodeId, name: name });
             }
+            return __result(__wrapPersist({ deleted: true, name: name, kind: "bin", binNodeId: nodeId }));
           }
 
           // Bug #82: app.project.deleteAsset removed in Premiere 25.4.
@@ -126,7 +174,23 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
               "after manually selecting the item."
             );
           }
-          return __result({ deleted: true, name: name, kind: "asset", type: type, via: via, _probe: probe });
+
+          // Bug #137: read-back verify. Soft-delete via moveBin → trash is expected
+          // to still be in the tree (just relocated), so skip the strict check there
+          // and surface softDeleted:true instead.
+          var softDelete = (typeof via === "string" && via.indexOf("moveBin") !== -1);
+          if (!softDelete && __containsNode(app.project.rootItem, nodeId)) {
+            return __error({
+              reason: "delete_project_item: asset still in tree after delete path '" + via + "'",
+              itemNodeId: nodeId,
+              name: name,
+              via: via,
+              _probe: probe
+            });
+          }
+          var assetResp = { deleted: true, name: name, kind: "asset", type: type, via: via, _probe: probe, itemNodeId: nodeId };
+          if (softDelete) assetResp.softDeleted = true;
+          return __result(__wrapPersist(assetResp));
         `);
         return sendCommand(script, bridgeOptions);
       },

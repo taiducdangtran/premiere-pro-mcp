@@ -3282,3 +3282,131 @@ Final state probe: `app.project.sequences.numSequences === 3` (chỉ còn `Seque
 
 ---
 
+## ✅ Sweep #34 — Stale-process diagnostic + final retest PASS (2026-05-21, dev + tester)
+
+Sau khi sweep #33 fix #135 ship nhưng tester thấy response thiếu field mới (lần 3 trong session pattern "build sạch ≠ live load"), dev ship workflow improvement: surface `mcpServerVersion` ngay trong `ping` / `run_diagnostics` / `get_version_info` để tester có gate kiểm tra host đã reload chưa.
+
+### ✅ Patch v1.2.35 (sweep #34 dev response 2026-05-21)
+
+| # | Patch | File |
+|---|-------|------|
+| 🟢 mcpServerVersion | (1) `src/version.ts` mới — load `package.json` qua `createRequire` ngay khi module init; (2) `withServerVersion()` helper merge `mcpServerVersion: "1.2.35"` vào response (top-level hoặc `result.data` nếu object); (3) `ping` + `run_diagnostics` áp helper; (4) `get_version_info` carry cùng field; (5) tool description nhắc: dùng field này verify host đã reload sau deploy — stale process là nguyên nhân chính của "new fields missing" false-FAIL. | [src/version.ts](../../src/version.ts), [src/tools/health.ts:10-81](../../src/tools/health.ts#L10-L81), [src/tools/track-targeting.ts:1487-1503](../../src/tools/track-targeting.ts#L1487-L1503) |
+
+### ✅ Tester verify PASS (2026-05-21 live retest sau MCP reconnect — gate qua mcpServerVersion)
+
+1. **Version gate** ✓ — `ping` → `mcpServerVersion: "1.2.35"` (đúng build) → green light cho retest.
+2. **#131 final retest** ✓ — `duplicate_sequence({sequence_id:"SANDBOX - MCP Test", make_active:false})` → `newItemNodeId: "000f4604"` (non-null). Chain `rename_project_item({item_id:"000f4604", new_name:"SANDBOX 131 final verify"})` → first-try success `{oldName:"SANDBOX - MCP Test Copy", newName:"SANDBOX 131 final verify"}`. Patch `Sequence.projectItem.nodeId` ổn định.
+3. **#132 final retest** ✓ — SANDBOX active, `list_clip_effects({node_id:"000f4469"})` (nodeId thuộc "Sequence dựng official" Audio 1 clip 0, KHÔNG phải active) → trả `componentCount:2, components:[Volume, Channel Volume]`. Cross-seq fallback chạy đúng.
+4. **#133 final retest** ✓ — `get_full_sequence_info(SANDBOX)` cho V2[0] (`000f4509`, đã apply Lumetri Color + Gaussian Blur) → `effectCount:4, effects:["Opacity","Motion","Lumetri Color","Gaussian Blur"]`. Walk authoritative. Clip này `clip.components.numItems == walked length` nên `effectCountRaw/effectCountProbedExtra` không surface (đúng conservative — chỉ surface khi lệch).
+5. **#135 final retest** ✓ — cleanup `delete_sequence({sequence_id:b3a20da5, auto_save:true})` → `{deleted:true, sequencesBefore:4, sequencesAfter:3, persistedToDisk:true}`. Probe trực tiếp `app.project.sequences.numSequences === 3` đúng. Project clean về 3 sequence gốc.
+
+### Closeout summary — v1.2.35 sweep #31-#34 chain
+
+| Bug | Status v1.2.35 |
+|-----|:--------------:|
+| #130b matcher | ✅ PASS — span-contains + frame slack |
+| #131 newItemNodeId | ✅ PASS — `Sequence.projectItem` inverse direction |
+| #132 cross-seq __findClip | ✅ PASS — fallback scan all sequences |
+| #133 walked effectCount | ✅ PASS — walk authoritative, conservative surface |
+| #134 __findSequence active fallback | ⚠️ NOT REPRO — source review OK, không còn orphan trong project |
+| #135 delete_sequence persistence | ✅ PASS — read-back verify + persistedToDisk + auto_save |
+
+**Side findings nhận diện trong sweep #34:**
+- `mcpServerVersion` diagnostic giải quyết triệt để pattern "stale process false-FAIL". Tester reconnect lần này (lần 3 trong session) verify ngay bằng ping → green light → retest. Workflow chuẩn cho mọi dev fix sau này.
+- Side note từ dev: `make_active:false` semantics hiện set `app.project.activeSequence = seq` (sequence GỐC được clone) → "restore original-being-cloned-as-active" chứ không "restore state-before-call". Cần align doc hoặc đổi behavior — chờ user quyết.
+- Side note: `delete_sequence` đẩy active sang sequence khác là Premiere mặc định (đã document qua patch #135).
+- Side note: `rename_project_item(item_id=sequenceID)` fail là expected — `sequenceID ≠ ProjectItem.nodeId`. Đây chính là gốc #131, đã fix qua `newItemNodeId`.
+
+### Hoãn cho v1.2.36+
+
+- **Sweep #34 đề xuất audit** — pattern `newItemNodeId` return từ #131 nên áp lên: `create_sequence`, `create_bin`, `import_mogrt`, `duplicate_clip`, `nest_clips`, `create_subsequence`, `auto_reframe_sequence`. Mọi tool tạo artifact mới phải trả nodeId của artifact để chain deterministic.
+- **Sweep #34 đề xuất audit destructive ops**: `delete_project_item`, `delete_bin`, `delete_track`, `remove_clip`/`remove_from_timeline`, `remove_caption`, `remove_keyframe`, `clear_all_markers`, `remove_all_effects`, `delete_marker`, `delete_preview_files`, `delete_multiple_project_items` — toàn class này phải có read-back verify + `persistedToDisk` + optional `auto_save` (cùng pattern #135).
+- **Surface `resolvedSequenceId`/`resolvedSequenceName`** từ `__findClip` cross-seq fallback ra tool wrapper response (`list_clip_effects`, `get_clip_properties`, et al.) để agent biết clip resolve từ sequence khác active — tránh fail ngầm khi mutation downstream cần active.
+- **`requiresActiveSequence: true` flag** cho QE-only tool, chống race condition khi multi-agent gọi song song.
+
+---
+
+## 🐞 Sweep #35 — Pre-commit audit v1.2.36 backlog (2026-05-21, tester batch audit)
+
+Trước khi commit v1.2.35, tester chạy audit batch lên các tool family được flag trong v1.2.36 backlog (sweep #34) để gom report một lần. Phát hiện **3 bug** + 1 PASS confirmation. Host: Premiere 26.2.2 build 3, `mcpServerVersion: 1.2.35` (gate verified).
+
+### 🔴 NEW BUG #136 — `set_clip_volume` (DOM-only mutation) cross-seq SILENT CORRUPTION
+
+**Severity:** Critical — destructive cross-active mutation, không có signal cho agent.
+
+**Repro:**
+1. Active sequence: `SANDBOX - MCP Test` (đã verify qua `ping → activeSequence`)
+2. `set_clip_volume({node_id:"000f4469", volume_db:-9})` — nodeId 000f4469 thuộc `Sequence dựng official` Audio 1 clip 0, KHÔNG phải active
+3. Tool response: `{volumeDb:-9, volumeLinear:0.354, verifiedLinear:0.354, verifiedDb:-9.0, clip:"C7984.MP4"}` — báo SUCCESS, không hint cross-seq
+4. Probe trực tiếp:
+   - `000f4469` (in `Sequence dựng official`): db=-9 ← **bị đổi**
+   - `000f453a` (in `SANDBOX - MCP Test` A1[0], same source `C7984.MP4`): db=-15 ← unchanged
+
+**Root cause:** `__findClip` cross-seq fallback ([src/bridge/script-builder.ts:122-131](../../src/bridge/script-builder.ts#L122-L131)) resolve nodeId 000f4469 sang `Sequence dựng official`. `set_clip_volume` thao tác qua DOM (`clip.components[].properties[].setValue()`), KHÔNG đi qua QE — nên `__getQEClip` guard mà #132 thêm vào (line 146-170, refuse khi sequenceId mismatch active) bị bypass hoàn toàn. DOM write thực hiện thẳng vào clip ở sequence non-active. Agent expect "sandbox isolation" → official sequence bị corrupt im lặng.
+
+Cùng class lỗi cho mọi tool mutation DOM-only nhận `node_id`: `set_clip_position`, `set_clip_scale`, `set_clip_rotation`, `set_clip_anchor_point`, `set_clip_opacity`, `set_clip_pan`, `set_clip_transform`, `set_effect_property`, `add_keyframe`, `remove_keyframe`, `enable_disable_clip`, ... (audit cần liệt đầy đủ).
+
+**Hướng fix (3 option, kết hợp được):**
+- **A) Refuse cross-seq silently**: trong mỗi mutation tool, sau `__findClip(nodeId)` check `result.sequenceId === app.project.activeSequence.sequenceID` — nếu khác → `__error("Clip resolved to non-active sequence X — switch active or pass sequence_id explicitly.")`. Agent bị buộc switch active rồi retry → no silent corruption.
+- **B) Always surface `resolvedSequenceId`/`resolvedSequenceName`**: kể cả khi mutation thành công, response carry sequence agent đã thật sự mutate. Agent đọc → tự verify đúng intent.
+- **C) Optional `sequence_id` arg** trên mỗi mutation tool: khi pass explicit, dùng nó; khi không pass + cross-seq → refuse (A) hoặc surface (B).
+
+Khuyến nghị: **A là default behavior**, kèm B (surface field) để debug. C cho power-user.
+
+### 🟠 NEW BUG #137 — `delete_bin` / `delete_project_item` thiếu read-back + persistedToDisk pattern (sister #135)
+
+**Severity:** Medium — đối xứng với #135 family false-positive trước fix. Hiện chưa repro được scenario "delete in-memory only, revert on bridge restart" cho bin, nhưng API surface CHƯA có cơ chế audit như `delete_sequence` v1.2.35.
+
+**Repro shape pre-fix gap:**
+- `create_bin({name:"MCP_AUDIT_BIN_2026_05_21"})` → `{created:true, name, nodeId:"000f4668"}` (có nodeId ✓)
+- `delete_bin({bin_id:"000f4668"})` → `{deleted:true, name}` — **không có** `rootItemCountBefore`, `rootItemCountAfter`, `persistedToDisk`, `auto_save` option.
+- Probe ngay sau: `binStillThere: false, rootItemCount: 12` — delete THỰC SỰ thành công trong session.
+- `delete_project_item({item_id:"000f4669"})` (bin khác): `{deleted:true, name, kind:"bin"}` — vẫn thiếu pattern.
+
+Tester KHÔNG verify được persistence qua bridge restart (sandbox cleanup priority cao hơn) — nhưng vì `app.project.deleteBin/deleteAsset` cùng họ API với `app.project.deleteSequence` (đã verify cần `auto_save` cho persistence), khả năng cao cùng vấn đề.
+
+**Hướng fix:** áp pattern #135 cho `delete_bin` + `delete_project_item`:
+1. Snapshot `app.project.rootItem.children.numItems` (recursive nếu walk vào bin) trước.
+2. Sau delete, scan lại verify item ra khỏi tree → fail nếu vẫn còn → `__error` với `rootItemCountBefore/After/stillPresent`.
+3. Surface `persistedToDisk: false` mặc định + warning.
+4. Optional `auto_save: true` arg gọi `app.project.save()` ngay sau.
+
+### 🟡 NEW BUG #138 — Naming inconsistency: `create_bin` trả `nodeId`, `duplicate_sequence` trả `newItemNodeId`
+
+**Severity:** Low (cosmetic/DX) — không gây sai chức năng nhưng agent phải nhớ 2 field name khác nhau cho cùng concept "nodeId of newly created artifact".
+
+**Repro:**
+- `create_bin(...)` → `{created:true, name, nodeId:"000f4668"}`
+- `duplicate_sequence(...)` → `{duplicated:true, ..., newItemNodeId:"000f4604", newItemName:"..."}`
+- Sister tools chưa audit: `create_sequence`, `import_mogrt`, `duplicate_clip`, `nest_clips`, `create_subsequence`, `auto_reframe_sequence`, `add_text_overlay`, `add_color_matte`, etc. — chắc chắn còn nhiều variant naming.
+
+**Hướng fix:** chuẩn hoá. Khuyến nghị 1 trong 2:
+- Pattern A: `newItemNodeId` + `newItemName` (verbose, explicit khi tool tạo nhiều artifact). Phù hợp create-and-return-artifact pattern.
+- Pattern B: `nodeId` + `name` ở top-level response (ngắn gọn, đủ khi tool chỉ tạo 1 artifact rõ ràng).
+
+Audit v1.2.36 nên align cùng pattern, document trong `extendscript-reference.ts` hoặc tool description.
+
+### ✅ PASS confirm — `add_track` / `delete_track` honest fail
+
+- `add_track({track_type:"video", count:1})` → `{available:false, added:0, totalTracks:4, note:"add_track API removed in 25.4..."}` — honest fail ✓, không false-positive added:1.
+- `delete_track({track_type:"video", track_index:99})` → `__error: "Track index out of range"` — honest fail ✓.
+
+Pre-validation hợp lý, không cần fix.
+
+### Notes cho dev sweep #35
+
+**Priority order cho v1.2.36 commit:**
+1. **#136 critical first** — cross-seq mutation silent corruption ảnh hưởng mọi project workflow đa-sequence. Fix theo option A (refuse silent + clear error) gấp.
+2. **#137 medium** — audit `delete_bin` + `delete_project_item` (+ nhân ra cho `delete_track`, `delete_marker`, `clear_all_markers`, `remove_*` family).
+3. **#138 low** — quyết naming convention, áp lên audit "tool tạo artifact" v1.2.36.
+
+**Test artifacts cleanup:** session test tạo `MCP_AUDIT_BIN_2026_05_21` + `MCP_AUDIT_BIN_ROUND2` — cả 2 đã xoá. Volume `000f4469` đã restore -15dB nguyên gốc. Project clean.
+
+### Hoãn / liên quan
+
+- #136 là phát hiện thứ 5 trong family "helper bridge giả định active/single source" (cùng #132, #134, #131 root cause). Sweep #36 đề xuất pass tổng audit script-builder.ts helpers — chuẩn hoá `(id, optional scope, refuse_silent?: bool)` signature.
+- #137 là phát hiện thứ 5 trong family false-positive destructive (sau #125-#127, #135). Audit toàn destructive ops ở v1.2.36 nên gộp luôn pattern #137.
+- #138 + audit "tool tạo artifact trả nodeId" tách thành sub-sweep riêng vì scope rộng (≥ 8 tool affected) + ít risk.
+
+---
+

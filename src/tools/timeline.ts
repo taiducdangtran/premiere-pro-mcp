@@ -465,8 +465,10 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { node_id: string; enabled: boolean }) => {
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found: ${escapeForExtendScript(args.node_id)}");
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           var disabled = ${args.enabled ? "false" : "true"};
@@ -557,12 +559,14 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
         rotation?: number;
       }) => {
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found: ${escapeForExtendScript(args.node_id)}");
-          
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
+
           var clip = result.clip;
           var changes = {};
-          
+
           ${args.opacity !== undefined ? `
           // Set opacity via Motion component
           for (var i = 0; i < clip.components.numItems; i++) {

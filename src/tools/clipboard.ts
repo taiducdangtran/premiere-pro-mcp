@@ -375,8 +375,10 @@ export function getClipboardTools(bridgeOptions: BridgeOptions) {
         const modeValue = blendModeMap[args.blend_mode] ?? 1;
 
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           var set = false;
