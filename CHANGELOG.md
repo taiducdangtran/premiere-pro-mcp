@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.34] - 2026-05-20 — Sweep #30 response: `remove_transition` false-negative — per-track DOM bypass (#130)
+
+Tester-discovered bypass. The handler was giving up after `qeClip.removeTransition` / `qeClip.removeTransitionAt` / per-clip `clip.transitionIn/Out.remove()` all returned unavailable, and reported `removed:false, available:false` with a note pinning the breakage on Premiere 25.4. The tester verified a working DOM path the probe-chain never tried: `track.transitions[i].remove(false, false)` (per-track array, not per-clip property). Symmetric counterpart of the false-positive sweep (#125-#129) — same root cause class (probe-chain coverage gap), but instead of fake success it produced a false failure that blocked the tool entirely.
+
+Host version note: tester runs **both Premiere 25.4.1 and 26.2.2 side-by-side** and did not pin which build the bridge was attached to when the bypass worked. The fix is host-version-agnostic (probe-chain falls through naturally), but new bug reports should now record `app.version` via `get_version_info` so we can stop conflating the two builds.
+
+### Fixed
+
+- **`remove_transition` false-negative (sweep #30 #130)** — added Attempt 4 to the probe chain: iterate `domTrack.transitions[]`, match the target transition by clip-boundary tick distance (start-side: `transition.end ≈ clip.start`; end-side: `transition.start ≈ clip.end`, 200-tick tolerance for sub-frame slack), call `.remove(false, false)`, then read-back verify `transitions.numItems` actually decreased before claiming success. The terminal failure note no longer pins "API removed in 25.4" — instead enumerates all four probed paths so the failure is honest about what was tried.
+
 ## [1.2.33] - 2026-05-19 — Sweep #29 response: `razor_all_tracks` / `razor_timeline_at_time` false-positive success (#128, #129)
 
 A tester reported `razor_all_tracks` returning `razored:6` while Sequence 02 stayed at 21 clips with no cut — root cause was a fake success counter (`razored++` ran whenever `razor()` did not throw, never checking the clip actually split; QE `razor()` returns silently without splitting on Premiere 25.4). `razor_timeline_at_time` carried the identical defect: `cutV.push(vi)` / `cutA.push(ai)` ran immediately after `razor()` with no verification.

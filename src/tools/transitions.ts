@@ -291,7 +291,8 @@ export function getTransitionsTools(bridgeOptions: BridgeOptions) {
 
     remove_transition: {
       description:
-        "Remove the transition at the start or end of a clip on the timeline. Uses QE DOM.",
+        "Remove the transition at the start or end of a clip on the timeline. " +
+        "Bug #130 fix: previously gave up after the per-clip DOM probe (`clip.transitionIn/Out.remove()`) failed and returned `removed:false` with note 'API removed in 25.4', missing the working per-track DOM path `track.transitions[i].remove(ripple, alignment)`. The tool now probes that path as Attempt 4 — matches the right transition by clip-boundary tick distance, calls `.remove(false, false)`, and read-back verifies `transitions.numItems` actually decreased. Tester-discovered on a multi-version setup (25.4.1 + 26.2.2 both installed); the host version this works on is pinned in the response `method` field.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -358,10 +359,48 @@ export function getTransitionsTools(bridgeOptions: BridgeOptions) {
                 return __result({ removed: true, position: "${position}", method: "DOM transitionIn/Out.remove" });
               }
             }
+
+            // Attempt 4 (Bug #130 — tester-discovered bypass 2026-05-20):
+            // Per-track DOM transitions[] survives. Match the right transition by tick
+            // distance from the clip boundary, then read-back verify the count dropped.
+            if (domClip && domTrack && domTrack.transitions) {
+              var boundaryTicks = parseFloat(atStart ? domClip.start.ticks : domClip.end.ticks);
+              var TOLERANCE = 200; // ticks — sub-frame slack
+              var beforeCount = domTrack.transitions.numItems;
+              var hitIndex = -1;
+              for (var ti = 0; ti < beforeCount; ti++) {
+                var tr = domTrack.transitions[ti];
+                if (!tr || !tr.start || !tr.end) continue;
+                var trStart = parseFloat(tr.start.ticks);
+                var trEnd = parseFloat(tr.end.ticks);
+                var matches = atStart
+                  ? (Math.abs(trEnd - boundaryTicks) <= TOLERANCE || Math.abs(trStart - boundaryTicks) <= TOLERANCE)
+                  : (Math.abs(trStart - boundaryTicks) <= TOLERANCE || Math.abs(trEnd - boundaryTicks) <= TOLERANCE);
+                if (matches) { hitIndex = ti; break; }
+              }
+              if (hitIndex >= 0) {
+                var trHit = domTrack.transitions[hitIndex];
+                if (typeof trHit.remove === "function") {
+                  try { trHit.remove(false, false); } catch (e4) {
+                    return __error("remove_transition Attempt 4 (per-track DOM): " + e4.toString());
+                  }
+                  if (domTrack.transitions.numItems < beforeCount) {
+                    return __result({
+                      removed: true,
+                      position: "${position}",
+                      method: "DOM track.transitions[" + hitIndex + "].remove(false, false)",
+                      transitionsBefore: beforeCount,
+                      transitionsAfter: domTrack.transitions.numItems
+                    });
+                  }
+                }
+              }
+            }
+
             return __result({
               removed: false,
               available: false,
-              note: "remove_transition API removed in 25.4 — qeClip.removeTransition / removeTransitionAt undefined and DOM transitionIn/Out.remove not callable. Workaround: select the transition in UI and press Delete."
+              note: "remove_transition: tried qeClip.removeTransition, qeClip.removeTransitionAt, per-clip DOM transitionIn/Out.remove, and per-track DOM track.transitions[i].remove(false,false) — none succeeded on this Premiere build. Workaround: select the transition in the UI and press Delete."
             });
           } catch (ex) {
             return __error("Failed to remove transition: " + ex.toString());

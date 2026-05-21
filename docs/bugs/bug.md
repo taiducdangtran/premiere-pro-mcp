@@ -30,6 +30,7 @@ Tester chạy retest cuối cùng sau commit `d86a5df` (v1.2.12) trên project "
 | — | (live retest 2026-05-14) | **#25 tester** | v1.2.24+v1.2.25+v1.2.26 backlog batch (14 fixes) | 11 PASS / 2 DEF / 1 SKIP | 🧪 |
 | **v1.2.32** | (sweep #28 fixes) | **#28 response** | #126 #126b #127 — read-back-verify | **3** | ✅ |
 | **v1.2.33** | (sweep #29 fixes) | **#29 response** | #128 #129 — razor false-positive read-back-verify | **2** | ✅ |
+| **v1.2.34** | (sweep #30 fixes) | **#30 response** | #130 — remove_transition per-track DOM bypass | **1** | ✅ |
 
 **Cumulative (sweep #13 + #15):** 13/13 bugs apply + 2 audit + 2 doc + 1 #101 Opt B + 1 #97 + 3 minor polish = **22 changes qua 4 versions**. **Sweep #18 live retest:** xem section cuối file — 2 NEW bugs cần fix v1.2.23 + 7 handler refactor để surface `attempts[]`.
 
@@ -3008,6 +3009,43 @@ User báo `nest_clips` trên Premiere 25.4.1 **không nest** — gọi xong các
 ### Hoãn / liên quan
 
 - #127 vừa là bug "sai API" vừa thuộc family false-positive (#125/#126). Khuyến nghị gộp vào đợt audit read-back-verify sweep #28.
+
+---
+
+## 🐞 Sweep #30 — NEW BUG #130: `remove_transition` false-negative — per-track DOM bypass (2026-05-20, tester discovery)
+
+Tester báo `remove_transition` trả `removed:false, available:false` với note "API removed in 25.4" — nhưng tester **tự verify** path DOM `track.transitions[i].remove(false, false)` (per-track array) chạy ngon, chỉ là tool không bao giờ probe đến.
+
+### 🟠 NEW BUG #130 — Probe-chain bỏ sót đường per-track DOM
+
+**Severity:** Medium — tool block hoàn toàn workflow xoá transition qua MCP, người dùng phải sang UI xoá tay. Đối xứng với family false-positive sweep #125-#129: ở đó tool báo success giả; ở đây tool báo fail giả.
+
+**Root cause:** [src/tools/transitions.ts:292](../../src/tools/transitions.ts#L292). Probe-chain gồm 3 attempt:
+1. `qeClip.removeTransition(atStart)` — undefined trên 25.4
+2. `qeClip.removeTransitionAt(0|1)` — undefined trên 25.4
+3. `clip.transitionIn.remove()` / `clip.transitionOut.remove()` (per-clip DOM, không tham số) — `.remove` không callable trên 25.4
+
+Cả 3 fail → `return removed:false` + note "API removed in 25.4". **Không hề probe** đường `track.transitions[i]` (per-track DOM array) với signature `.remove(false, false)`. Tester verify đường này chạy.
+
+**Lưu ý version:** tester đang cài **cả 2 phiên bản Premiere 25.4.1 + 26.2.2** trên cùng máy và chưa pin bridge nối version nào lúc tìm ra bypass. Fix dùng probe-chain version-agnostic nên ăn ở phiên bản nào exposes path đó. Mọi bug report sau cần đính kèm `app.version` (gọi `get_version_info`) để khỏi conflate 2 build.
+
+### ✅ Đã fix (v1.2.34, sweep #30 dev response 2026-05-20)
+
+| # | Patch đã apply | File |
+|---|----------------|------|
+| 🟠 #130 | Thêm Attempt 4: iterate `domTrack.transitions[]`, match transition theo khoảng tick boundary với clip target (start-side: `transition.end ≈ clip.start`; end-side: `transition.start ≈ clip.end`, tolerance 200 ticks), gọi `.remove(false, false)`, read-back verify `transitions.numItems` giảm trước khi báo success. Note terminal failure đổi từ "API removed in 25.4" → enumerate cả 4 path đã thử. Response success carry `transitionsBefore`/`transitionsAfter` cho tester audit. | [src/tools/transitions.ts:292](../../src/tools/transitions.ts#L292) |
+
+### Notes cho tester sweep #30
+
+**#130 retest** (cần sequence có sẵn ít nhất 1 transition):
+- `add_transition` Cross Dissolve giữa 2 clip → `remove_transition(track_type, track_index, clip_index, position)` → expect `{removed:true, method:"DOM track.transitions[...].remove(false, false)", transitionsBefore: n, transitionsAfter: n-1}`.
+- Trước fix: `{removed:false, available:false, note:"API removed in 25.4..."}`.
+- **Quan trọng**: ngay đầu test, gọi `get_version_info` paste lại version. Mình cần biết bypass đã verify trên 25.4.1 hay 26.2.2 (hoặc cả hai) để chốt CHANGELOG.
+
+### Hoãn / liên quan
+
+- #130 là dấu hiệu probe-chain trên các tool xoá/sửa transition khác có thể cũng bỏ sót per-track path. Audit sau: `add_transition` (đã có?), `add_transition_to_clip`, `batch_add_transitions`.
+- User confirmed cài **cả 25.4.1 + 26.2.2** → backlog #125-#129 cần retest có ghi version để biết fix đã chạy trên build nào. Hoãn tới khi tester chốt host của bridge.
 
 ---
 
