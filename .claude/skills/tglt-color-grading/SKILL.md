@@ -50,3 +50,28 @@ Quy trình: **grade tổng trên adjustment layer → sửa cục bộ từng c�
 - Kiểm tra bằng Lumetri Scope / mắt trên program monitor.
 - Cảnh phông xanh: grade **SAU** khi Ultra Key xong.
 - Bản dọc 9:16 dùng lại y nguyên grade bản ngang (copy theo `duplicate_sequence`).
+
+## MC skin pipeline (Style B — pain #1 của HUY DƯƠNG, 8/10 video cần)
+
+Quy trình cố định cho mọi cảnh có mặt người dẫn — đây là khâu lặp đi lặp lại
+nhất Style B. Đặt trên **adjustment layer riêng** phủ các cảnh có MC, KHÔNG
+đánh lên clip để dễ tắt/so sánh.
+
+1. **Lumetri Basic Correction** trên adjustment layer — đưa da về đủ sáng:
+   `set_lumetri_creative` (look intensity thấp 10-20%); Exposure +0.2…+0.5,
+   Shadows + nhẹ để mở vùng da tối, Highlights − nhẹ tránh cháy trán/má.
+2. **Lumetri HSL Secondary** giới hạn vùng skin — `set_lumetri_hsl_secondary`
+   với key Hue ~ 0-35°, Saturation 20-80%, Luminance 30-90%. Bên trong vùng
+   skin đó kéo Temperature ấm nhẹ + Saturation −5 để khử đỏ.
+3. **`apply_skin_tone_smoothing`** trên clip MC (không phải trên adjustment
+   layer) — làm mịn da nhẹ. Style B chữ ký là Beauty Box mạnh tay hơn
+   (→ `tglt-motion-effects`); skin tone smoothing là bước nền.
+4. **Saturation tổng cuối cùng** — sau khi HSL Secondary đã xử lý vùng skin
+   thì có thể đẩy Vibrance +10…+15 cho phần còn lại của khung mà không làm
+   da đỏ.
+
+Tránh: đẩy Saturation tổng trước khi xử lý HSL Secondary skin → da rực.
+Tránh: áp Beauty Box trước Lumetri → Beauty Box smooth lên dải màu sai.
+
+Bookmark wrapper `apply_mc_look` (gói 4 bước trên thành 1 lệnh) ở
+`docs/plans/editor-feedback-2026-05.md`.

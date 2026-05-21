@@ -45,6 +45,19 @@ liquid elements MOGRT.
 - Ưu tiên MOGRT có slot text chỉnh được; tránh MOGRT khoá cứng nội dung.
 - Mỗi MOGRT/đồ hoạ reveal → ghép **1 SFX** đúng beat.
 
+## Combo Text + SFX (pain #2 của ĐỨC, lặp nhiều nhất Style A)
+
+ĐỨC: "Chèn text thì lặp lại khá nhiều". Mỗi text reveal đều cần 1 SFX pop
+đi kèm — hiện đang phải gọi tách rời. Quy trình hiện tại:
+1. `add_text_overlay(text, start_time, duration)`
+2. Tìm SFX swoosh/pop trong `tglt-asset-library` (vd `whoosh-light.wav`).
+3. `import_media` SFX + `add_to_timeline` trên A3 đồng vị với text.
+4. Lặp 5-30 lần / video.
+
+Wrapper cần: `add_text_with_sfx(text, start, duration, sfx_id_from_library)`
+— gói 4 bước trên + auto-duration theo độ dài text + reveal animation chuẩn
+Style A. Bookmark ở `docs/plans/editor-feedback-2026-05.md`.
+
 ## Theo style
 - **A (ĐỨC)** — đồ hoạ giải thích nhiều lớp, dựng Mask/Shape/Text trong Premiere.
 - **B (HUY)** — lower-third + Pop Motion + Drop Shadow.

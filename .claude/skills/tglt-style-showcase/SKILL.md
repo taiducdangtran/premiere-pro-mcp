@@ -45,3 +45,26 @@ Shape 8.665 · Text 9.268 — cao nhất trong 3 editor.
 ## Tránh
 Để cảnh tĩnh quá lâu; thiếu đồ hoạ giải thích; transition mạnh tràn lan;
 quên punch-in khiến cảnh đơn điệu.
+
+## Pain points thực tế (phỏng vấn ĐỨC 2026-05)
+
+3 pain ngốn thời gian nhất khi dựng Style A:
+
+1. **Dựng khung sườn (rough cut) — mất thời gian NHẤT** (ĐỨC: "Khâu dựng khung
+   sườn clip (dựng thô) đó Tài. Tuỳ theo yêu cầu kịch bản cần chèn nhiều cảnh
+   b-roll/cảnh hiệu ứng thì lâu hơn nữa em"). Pain xuất phát từ việc lội qua
+   bin b-roll và xếp đúng thứ tự kịch bản. Wrapper cần: `build_rough_cut_from_script`
+   — đọc marker kịch bản trên A1 → đệm b-roll từ bin theo thứ tự → trả về
+   sequence khung sườn. Bookmark ở `docs/plans/editor-feedback-2026-05.md`.
+2. **Chèn text + SFX — lặp lại nhiều nhất** (ĐỨC: "Chắc là khâu chèn text với
+   sfx đó Tài. Chèn text thì lặp lại khá nhiều"). Mỗi text reveal cần 1 SFX
+   pop đi kèm — hiện đang gọi `add_text_overlay` + `apply_audio_effect` tách
+   rời. Wrapper cần: `add_text_with_sfx(text, start, duration, sfx_id)` — gói
+   1 lệnh, auto-duration theo độ dài text + reveal animation chuẩn Style A.
+   Chi tiết SFX library → `tglt-asset-library`.
+3. **Cắt chuyển cảnh khớp beat nhạc — lâu hơn nhưng đáng** (ĐỨC: "Mấy video
+   nào mà anh cắt chuyển cảnh cho khớp với beat nhạc luôn thì sẽ lâu hơn chút,
+   bù lại thì video coi sẽ có nhịp độ hơn, đỡ đều đều"). ĐỨC chấp nhận trade-off
+   thời gian vì nhịp độ. Quy trình hiện tại: đánh marker tay tại beat → razor.
+   Wrapper cần: `cut_to_markers(marker_type)` — razor all tracks tại mọi
+   marker loại chỉ định. Chi tiết → `tglt-cut-rhythm` cut-to-beat workflow.

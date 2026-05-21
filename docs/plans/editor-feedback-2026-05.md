@@ -1,0 +1,284 @@
+# Plan — Tool wrapper từ phỏng vấn editor TGLT (2026-05-20)
+
+> Nguồn: 3 cuộc chat với editor HUY DƯƠNG (Style B), ĐỨC (Style A), HOÀ (anatomy heavy).
+> Trạng thái: **chưa bắt đầu — note để triển khai theo ưu tiên**.
+> Skill đã được cập nhật pain points: [tglt-style-presenter](../../.claude/skills/tglt-style-presenter/SKILL.md),
+> [tglt-style-showcase](../../.claude/skills/tglt-style-showcase/SKILL.md),
+> [tglt-color-grading](../../.claude/skills/tglt-color-grading/SKILL.md),
+> [tglt-cut-rhythm](../../.claude/skills/tglt-cut-rhythm/SKILL.md),
+> [tglt-graphics-mogrt](../../.claude/skills/tglt-graphics-mogrt/SKILL.md),
+> [tglt-motion-effects](../../.claude/skills/tglt-motion-effects/SKILL.md).
+
+## Pain points ↔ wrappers cần build
+
+| Pain | Editor | Tần suất | Wrapper cần |
+|---|---|---|---|
+| Chỉnh sáng + vùng da MC | HUY (B) | 8/10 video | **`apply_mc_look`** (P0) |
+| Cắt chuyển cảnh khớp beat | ĐỨC (A) | mỗi video có BGM | **`cut_to_markers`** (P0) |
+| Chèn text + SFX | ĐỨC (A) | 5-30 lần/video | **`add_text_with_sfx`** (P0) |
+| Glow/callout khi MC chỉ máy | HUY (B) | 5-15 lần/video | **`apply_product_callout`** (P1) |
+| Dựng khung sườn (rough cut) | ĐỨC (A) | pain lớn nhất | **`build_rough_cut_from_script`** (P1) |
+| Stabilize → fallback freeze | HUY (B) | nhiều cảnh broll | **`stabilize_with_freeze_fallback`** (P1) |
+| Marker từ beat ffmpeg | ĐỨC (A) | mỗi video có BGM | **`add_markers_from_beat_list`** (P1) |
+| Effect cấu tạo bên trong máy | HOÀ | mỗi video kỹ thuật | Đầu tư MOGRT anatomy (P2 — nội dung) |
+| Tìm stock minh hoạ | HOÀ | mỗi video | Index `tglt-asset-library` theo chủ đề (P2 — nội dung) |
+
+---
+
+## P0 — Build trước (impact cao, code nhẹ)
+
+### 1. `apply_mc_look` — MC color + skin pipeline
+
+**Đánh trúng 80% video Style B của HUY DƯƠNG.** Pain #1 của editor.
+
+**Spec:**
+```
+apply_mc_look(
+  adjustment_layer_id,    // id adjustment layer phủ các cảnh MC
+  mc_clip_ids[],          // id clip có mặt MC để áp skin tone smoothing
+  intensity = "normal",   // "subtle" | "normal" | "strong"
+  preserve_warmth = true  // giữ ấm da khi đẩy temperature
+)
+```
+
+**Implementation** (4 bước, dùng tool sẵn có):
+1. `set_lumetri_creative(adjustment_layer_id, look, intensity)` — look preset
+   theo style brand TGLT.
+2. `set_lumetri_hsl_secondary(adjustment_layer_id, key={hue:[0,35], sat:[20,80],
+   lum:[30,90]}, adjust={temperature:+5, saturation:-5})` — giới hạn vùng skin
+   để khử đỏ.
+3. Loop `mc_clip_ids[]`: `apply_skin_tone_smoothing(clip_id)`.
+4. Return summary: `{adjustmentApplied, mcClipsSmoothed, signature}`.
+
+**File:** thêm vào `src/tools/effects.ts` cạnh các `apply_*_look` khác.
+
+**Verify:** chạy live trên 1 cảnh MC, đối chiếu trước/sau bằng Lumetri Scope.
+
+---
+
+### 2. `cut_to_markers` — Razor đồng loạt theo marker
+
+**Đánh trúng pain #3 ĐỨC** (cut-to-beat). Cần `razor_all_tracks` #128 fix
+verify đã PASS trên Premiere 25.4.
+
+**Spec:**
+```
+cut_to_markers(
+  marker_type = "beat",   // hoặc "chapter", "comment", hoặc null = all
+  offset_seconds = 0,     // bù trừ nếu beat lệch điểm cut "đẹp"
+  track_type = "both"     // "video" | "audio" | "both"
+)
+```
+
+**Implementation:**
+1. `list_markers({type: marker_type})` → array `[{time, name, ...}]`.
+2. Loop, gọi `razor_all_tracks({time_seconds: m.time + offset_seconds, track_type})`.
+3. Aggregate `trackResults[]` từ mỗi lần razor (đã có sẵn từ #128 fix).
+4. Return: `{markersProcessed, totalSplits, perMarker[{time, razored, boundarySkips}]}`.
+
+**Lưu ý #128:** mỗi razor giờ verify clip count thực sự tăng. Marker rơi đúng
+ranh giới clip → `boundarySkips` tăng, không tính là lỗi.
+
+**File:** thêm vào `src/tools/track-targeting.ts` cạnh `razor_all_tracks`.
+
+---
+
+### 3. `add_text_with_sfx` — Text overlay + SFX combo
+
+**Đánh trúng pain #2 ĐỨC** (lặp 5-30 lần/video Style A).
+
+**Spec:**
+```
+add_text_with_sfx(
+  text,                   // nội dung text
+  start_seconds,          // điểm bắt đầu trên timeline
+  duration_seconds = null,// null = auto từ độ dài text (vd 0.06s/ký tự)
+  sfx_path,               // đường dẫn file SFX từ tglt-asset-library
+  video_track = 3,        // V3 mặc định cho text Style A
+  audio_track = 3,        // A3 cho SFX
+  reveal_style = "pop"    // "pop" (Style A) | "fade" | "slide"
+)
+```
+
+**Implementation:**
+1. `add_text_overlay(text, start_seconds, duration, video_track)`.
+2. Áp animation reveal theo `reveal_style` (Pop Motion / Fade / Slide).
+3. `import_media(sfx_path)` (idempotent — check bin trước).
+4. `add_to_timeline(sfx_id, start_seconds, audio_track)`.
+5. Return: `{textClipId, sfxClipId, duration, signature}`.
+
+**File:** thêm vào `src/tools/text.ts` hoặc tạo `src/tools/combos.ts` cho các combo wrapper.
+
+---
+
+## P1 — Build sau (impact trung bình)
+
+### 4. `apply_product_callout` — Glow + magnify khi MC chỉ sản phẩm
+
+**Pain #2 HUY DƯƠNG** (5-15 lần/video).
+
+**Spec:**
+```
+apply_product_callout(
+  node_id,                // clip sản phẩm
+  target_x, target_y,     // tâm callout 0.0-1.0 normalized
+  in_seconds,             // lúc bật (MC bắt đầu chỉ)
+  out_seconds,            // lúc tắt (MC bỏ tay)
+  ramp_in = 0.2,
+  ramp_out = 0.2,
+  glow_intensity = 40,
+  magnification = 130     // null = không zoom, chỉ glow
+)
+```
+
+**Implementation:**
+1. `apply_alpha_glow(node_id, intensity=glow_intensity)`.
+2. `add_keyframe` Opacity glow: 0 @ in_seconds → 100 @ in_seconds+ramp_in →
+   100 @ out_seconds-ramp_out → 0 @ out_seconds.
+3. Nếu `magnification != null`: `apply_magnify(node_id, center=[target_x, target_y],
+   magnification, size=200, feather=30, shape="circle")` + keyframe
+   Magnification 100→target→100.
+4. `set_keyframe_interpolation` ease in/out toàn bộ.
+
+**Blocker:** xác nhận `add_keyframe` nhắm trúng property của component effect
+(không chỉ Motion gốc) trên Premiere 25.4 — cùng blocker với plan
+`zoom-templates.md`. **Gộp 2 plan này nếu cùng làm.**
+
+---
+
+### 5. `build_rough_cut_from_script` — Khung sườn tự động từ kịch bản
+
+**Pain #1 ĐỨC** (lớn nhất). Phức tạp nhất plan này.
+
+**Spec:**
+```
+build_rough_cut_from_script(
+  script_marker_track = "A1",  // track A1 chứa marker kịch bản
+  marker_type = "comment",      // loại marker đánh dấu cảnh
+  broll_bin_path,               // bin chứa b-roll theo thứ tự
+  default_clip_duration = 3,    // giây — độ dài mặc định mỗi cảnh
+  video_track = 1               // V1
+)
+```
+
+**Implementation:**
+1. `list_markers({track: script_marker_track, type: marker_type})` →
+   array `[{time, name}]` theo thứ tự thời gian.
+2. `list_project_items(bin_path: broll_bin_path)` → b-roll items theo thứ tự bin.
+3. Loop song song marker + b-roll item: gọi `overwrite_clip(item_id,
+   start: marker.time, duration: default_clip_duration, track: video_track)`.
+4. Skip marker nếu hết b-roll item; skip b-roll nếu hết marker.
+5. Return: `{rough_cut_clips: n, unused_markers, unused_brolls}`.
+
+**Lưu ý:** ĐỨC có thể muốn duration theo độ dài câu thoại của VO (khoảng cách
+2 marker liên tiếp) thay vì default. Thêm option `auto_duration = true` →
+duration = next_marker.time - current_marker.time.
+
+---
+
+### 6. `stabilize_with_freeze_fallback` — Stabilize → freeze nếu warp nặng
+
+**Pain #3 HUY DƯƠNG** (nhiều cảnh b-roll quay tay).
+
+**Spec:**
+```
+stabilize_with_freeze_fallback(
+  node_id,
+  motion_threshold = 0.05,  // ngưỡng residual motion (đơn vị?)
+  freeze_at_seconds = null, // null = giữa clip
+  ken_burns = true          // áp Transform Scale 100→110 nếu fallback
+)
+```
+
+**Implementation:**
+1. `configure_warp_stabilizer(node_id)` default settings.
+2. Render (Warp cần render mới đánh giá được).
+3. **Đo residual motion** — đây là phần khó: Premiere chưa expose chỉ số
+   residual qua API. Lựa chọn:
+   - (a) Export frame mẫu trước/sau → so optical flow ngoài MCP.
+   - (b) User quyết định trực quan, tool trả về 2 ID cho user chọn.
+   - (c) Bỏ qua đo, đưa luôn option "force_freeze=true" để user override.
+4. Nếu fallback: `freeze_frame(node_id, at_seconds=freeze_at_seconds)` →
+   nếu `ken_burns`: `apply_transform` + keyframe Scale 100→110 + Position
+   drift nhẹ.
+
+**Cần quyết:** chọn cách đo residual hay bỏ đo? **Recommend (c)** — đơn giản,
+trade-off đúng pattern (HUY hiện cũng đánh giá bằng mắt).
+
+---
+
+### 7. `add_markers_from_beat_list` — Marker từ beat detection ngoài
+
+Hỗ trợ workflow ĐỨC cắt theo beat. Phần tính beat ở ngoài MCP (ffmpeg + onset
+detection script Python/Node), tool chỉ nhận list timestamp và ráp marker.
+
+**Spec:**
+```
+add_markers_from_beat_list(
+  timestamps,            // array<number> — giây
+  marker_type = "beat",
+  marker_name_prefix = "beat",
+  audio_track = null     // null = sequence marker; số = marker trên track audio
+)
+```
+
+**Implementation:**
+1. Loop `timestamps`: `add_marker({time, name: prefix + index, type})`.
+2. Return: `{added: n, errors[]}`.
+
+**Đơn giản — code nhẹ.** Có thể gộp build chung lượt với `cut_to_markers` (P0 #2).
+
+---
+
+## P2 — Đầu tư nội dung (không phải code)
+
+### 8. Thư viện MOGRT anatomy máy lọc nước
+
+**Pain HOÀ:** "hiệu ứng cấu tạo bên trong máy... không hình dung được trong
+máy có cái gì để làm cho giống".
+
+**Hành động:**
+- Liệt kê các model máy lọc TGLT thường review (Karofi, Coway, A.O. Smith...).
+- Với mỗi model, dựng 1 MOGRT trong After Effects: exploded view (các tầng
+  lọc tách rời) + animation reveal từng tầng + label slot text chỉnh được.
+- Đăng ký vào catalog `tglt-asset-library` với tag `anatomy`, `model-X`.
+- Hoà chỉ cần `import_mogrt_from_library` + chỉnh text slot là xong.
+
+**Effort:** ngoài scope MCP, khoảng 1-2 ngày motion designer cho mỗi model.
+
+### 9. Index `tglt-asset-library` theo chủ đề
+
+**Pain HOÀ:** "tìm stock, phối cảnh minh hoạ... stock ở đây là nguồn nước,
+thiết bị trong nhà".
+
+**Hành động:**
+- Chạy lại indexer asset-library với metadata extra: `topic` (nguồn-nước,
+  thiết-bị-bếp, lifestyle, anatomy, ...).
+- Bổ sung query helper trong `tglt-asset-library` skill: "tìm stock nguồn
+  nước" → list ngay.
+
+**Effort:** 0.5-1 ngày tooling indexer.
+
+---
+
+## Thứ tự build đề xuất
+
+Sprint 1 (P0): **#3 `add_text_with_sfx`** → **#2 `cut_to_markers`** → **#1 `apply_mc_look`**.
+Lý do thứ tự: #3 đơn giản nhất (warm-up); #2 ngắn (đã có #128 build sẵn);
+#1 phức tạp hơn (3 tool chain) nên làm cuối khi đã quen pattern.
+
+Sprint 2 (P1): **#7 `add_markers_from_beat_list`** (gộp với #2) → **#5
+`build_rough_cut_from_script`** → **#4 `apply_product_callout`** (cần xử
+keyframe-on-component-effect blocker, gộp với plan zoom-templates) → **#6
+`stabilize_with_freeze_fallback`**.
+
+P2 (#8, #9): tách lịch riêng, làm với motion designer / asset team.
+
+## Gộp với plan zoom-templates
+
+[zoom-templates.md](zoom-templates.md) có blocker chung: **add_keyframe trên
+component effect (Transform/Magnify) trên Premiere 25.4**. Nếu blocker xử
+xong thì 4 wrapper dùng chung pattern: `apply_punch_in_with_blur`,
+`apply_magnify_callout`, `apply_product_callout` (P1 #4), và bất kỳ wrapper
+nào cần keyframe property của effect. Smoke test blocker là bước đầu tiên
+Sprint 2.

@@ -58,3 +58,32 @@ nói. Định dạng Brief + cut-list xem `tglt-video-editing/references/script-
 - Khoá fine cut XONG mới ráp transition & effect — đừng làm ngược.
 - Không để khoảng chết, câu lặp, "à ừm".
 - Cảnh quay tay rung → đánh dấu để Warp Stabilizer (`tglt-motion-effects`).
+
+## Cut-to-beat workflow (Style A/C — pain #3 của ĐỨC, "lâu nhưng đáng")
+
+ĐỨC: "Mấy video nào mà anh cắt chuyển cảnh cho khớp với beat nhạc luôn thì sẽ
+lâu hơn chút, bù lại thì video coi sẽ có nhịp độ hơn, đỡ đều đều." Quy trình:
+
+1. **Đặt marker tại beat** — 2 cách:
+   - Tay: Premiere có *Audio > Generate Beat Markers* (built-in, không expose
+     qua MCP) → BGM track sinh marker `beat`.
+   - Tự động (ngoài MCP): chạy ffmpeg + onset detection trên file BGM →
+     output list timestamp → loop `add_marker(time, type="beat")` từng cái.
+     Bookmark: tool wrapper sinh marker từ list timestamp ở plan editor-feedback.
+2. **Razor đồng loạt tại marker** — hiện chưa có wrapper, làm tay:
+   `list_markers(type="beat")` → loop `razor_all_tracks(time_seconds=marker_time)`.
+   ⚠️ Premiere 25.4: `razor_all_tracks` đã fix #128 verify clip thật sự cắt
+   → dùng được; nếu báo `__error` nghĩa là beat rơi đúng ranh giới clip
+   (no-op hợp lý), bỏ qua.
+   Wrapper cần: `cut_to_markers(marker_type)` — bookmark ở plan editor-feedback.
+3. **Tinh chỉnh** — beat hay rơi 1-2 frame trước/sau điểm cut "đẹp"; offset
+   thêm 0.05s nếu cần thở giữa các cảnh.
+
+## Rough cut từ bin b-roll (Style A — pain #1 của ĐỨC)
+
+ĐỨC: "Khâu dựng khung sườn clip (dựng thô) đó Tài". Pain xuất phát từ lội
+qua bin b-roll và xếp đúng thứ tự kịch bản. Quy trình hiện tại làm tay; wrapper
+cần: `build_rough_cut_from_script(script_markers, broll_bin, default_duration)`
+— đọc marker kịch bản trên A1 → cho mỗi marker, lấy clip kế tiếp trong bin
+(theo thứ tự bin) → `overwrite_clip` lên V1 tại vị trí marker với độ dài
+default_duration. Bookmark ở `docs/plans/editor-feedback-2026-05.md`.

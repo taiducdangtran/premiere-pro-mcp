@@ -46,3 +46,37 @@ Linear. Effect lặp nhiều cảnh → `copy_effects_between_clips` / `batch_ap
 ## Tránh
 Quá 1 hiệu ứng mạnh (Glitch/Flash) mỗi 3–5s; keyframe Linear; grade cảnh phông
 xanh TRƯỚC khi Ultra Key (phải key xong mới grade).
+
+## Combo Product Callout (Style B — pain #2 của HUY DƯƠNG)
+
+HUY: "1 video lặp nhiều lần thì với anh chắc là mấy dạng thêm hiệu ứng ánh
+sáng cho máy, viền máy, khi MC chỉ tay vào máy". Mỗi lần MC chỉ vào sản phẩm
+cần 1 combo highlight — lặp 5-15 lần / video. Quy trình hiện tại làm tay:
+
+1. `apply_alpha_glow` viền sản phẩm (intensity cao, brightness 30-50).
+2. `apply_magnify` vùng MC đang chỉ (Circle, magnification 130-150,
+   feather 30 cho mềm) — hoặc dùng Mask + Lumetri tăng sáng vùng.
+3. `add_keyframe` Opacity glow: 0 → 100 (in 0.2s) → 100 (hold) → 0
+   (out 0.2s) khi MC bỏ tay.
+4. SFX nhẹ (chime/pop) lúc bật.
+
+Wrapper cần: `apply_product_callout(node_id, target_x, target_y, in_seconds,
+out_seconds, hold_seconds)` — gói cả 4 bước. Bookmark ở
+`docs/plans/editor-feedback-2026-05.md`.
+
+## Combo Stabilize-or-Freeze (Style B — pain #3 của HUY DƯƠNG)
+
+HUY: "tùy source... hỗ trợ tự động, còn không thì làm thủ công, nặng quá thì
+chọn 1 góc ổn, đưa về dạng ảnh r làm effect". Decision tree:
+
+1. Thử `configure_warp_stabilizer` / `stabilize_clip` (default settings).
+2. Render trước khi xem (warp cần render). Đánh giá residual motion bằng mắt
+   hoặc đếm wobble qua frame.
+3. Nếu residual chấp nhận được → giữ.
+4. Nếu warp gây wobble nặng / mép distortion → `freeze_frame` tại frame ổn →
+   `apply_transform` + keyframe Scale (100 → 110) và Position (drift nhẹ)
+   để giả cảm giác chuyển động (Ken Burns).
+
+Wrapper cần: `stabilize_with_freeze_fallback(node_id, motion_threshold)`
+— tự đo residual sau warp, fallback nếu vượt threshold. Bookmark ở
+`docs/plans/editor-feedback-2026-05.md`.
