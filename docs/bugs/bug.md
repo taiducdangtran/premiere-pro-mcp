@@ -3457,3 +3457,56 @@ __error: Refusing cross-sequence mutation: clip 000f4469 resolved to non-active 
 
 ---
 
+## ✅ Sweep #36 — v1.2.37 ship + spot-check verify PASS (2026-05-21)
+
+Dev ship v1.2.37 attack 40 tool đã flag trong v1.2.37 backlog (#136 + #137 + #138 family expansion):
+
+| Pattern | Tool count | Files |
+|---------|:----------:|-------|
+| #136 cross-seq guard (`__findClipForMutation`) | 15 | timeline, clipboard, advanced, sequence |
+| #137 read-back + persistedToDisk + auto_save (`__finalizeDestructive`) | 12 | tracks, markers, advanced, timeline, track-targeting, captions, keyframes, utility |
+| #138 newItemNodeId/newItemName | 13 | sequence, text, timeline, utility, generators, captions, project |
+| **Total** | **40** | + 1 shared helper `__finalizeDestructive` trong [src/bridge/script-builder.ts](../../src/bridge/script-builder.ts) |
+
+Skip có ý đồ: `flush_cache`, `delete_preview_files` — không phải project-state op, `persistedToDisk`/`auto_save` không áp được.
+
+### ✅ Tester verify PASS (2026-05-21 spot-check sau MCP reconnect, gate `mcpServerVersion: "1.2.37"`)
+
+**#136 spot check — 3/3 tools cross-seq refuse đúng:**
+- `move_clip({node_id:"000f4453", new_start_seconds:5})` (active=SANDBOX, nodeId thuộc `Sequence dựng official`) → `__error: Refusing cross-sequence mutation: clip 000f4453 resolved to non-active sequence 'Sequence dựng official'... { crossSeq:true, foundInSequenceId, foundInSequenceName, activeSequenceId, activeSequenceName }` ✓
+- `trim_clip({node_id:"000f4453", new_in_seconds:6})` → cùng pattern, cùng diagnostic fields ✓
+- `reverse_clip({node_id:"000f4453", reverse:true})` → cùng pattern + bonus `_probe.tool:"reverse_clip"` cho debug ✓
+
+**#137 spot check — 2 case x 2 tool:**
+- `add_marker(50)` → `delete_marker(50)` no `auto_save` → `{deleted:true, timeSeconds:50, persistedToDisk:false, warning:"Delete/mutation is in-memory only. Call save_project before any bridge/host restart, or pass auto_save:true, otherwise the change may revive on reload."}` ✓
+- `add_marker(200)` → `delete_marker(200, auto_save:true)` → `{deleted:true, timeSeconds:200, persistedToDisk:true}` (no warning) ✓
+- `delete_track({track_type:"video", track_index:4, auto_save:true})` → `{available:false, deleted:false, note:"delete_track API removed in 25.4 — seq.deleteVideoTrackAt/deleteAudioTrackAt and QE qeSeq.deleteVideoTrack/deleteAudioTrack all undefined. Workaround: right-click track header in UI > Delete Track."}` — honest fail ✓. Read-back machinery của #137 không fire vì underlying delete chưa happen (đúng); response không carry `persistedToDisk` khi `deleted:false` (cũng đúng — không có gì để persist).
+- **Deferred: `clear_all_markers`** — không test live vì sandbox đang có 21 editor marker không thể restore (skill `tglt-graphics-mogrt` reference chúng). Source review OK. Cần scratch project riêng để verify.
+- **Not tested: `remove_caption`** — sandbox không có caption track. Cần project có caption để verify live.
+
+**#138 spot check:**
+- `create_subsequence({ignore_track_targeting:true})` (sau `set_sequence_in_out_points(10, 25)`) → `{created:true, name:"SANDBOX - MCP Test_Sub_01", id:"db08798b-...", newSequenceId:"db08798b-...", newItemNodeId:"000f466f", newItemName:"SANDBOX - MCP Test_Sub_01"}` ✓
+- Chain `rename_project_item({item_id:"000f466f", new_name:"MCP_v1237_subseq_verify"})` → first-try success `{oldName, newName}` ✓
+- Bonus: `delete_sequence` v1.2.35 vẫn hoạt động bình thường để cleanup subsequence `{deleted:true, sequencesBefore:4, sequencesAfter:3, persistedToDisk:true}` (chain cleanup deterministic).
+
+**Side findings sweep #36:**
+- `add_tracks` (khác `add_track`) hoạt động bình thường trên 26.2.2 — `{added:true, videoTracks:1, audioTracks:0, ...}`. Đáng cân nhắc deprecate `add_track` legacy alias hoặc redirect.
+- `delete_track` API genuinely vô hiệu trên 26.2.2 → V5 track (do `add_tracks` thêm vào sandbox để test) còn lưu lại trong sandbox sau session. Cleanup phải qua Premiere UI. **Cùng class với `add_track`** — toolkit cần ghi note "round-trip add/delete track via MCP unavailable" trong skill `tglt-project-setup` cho editor.
+- `_probe.tool` ở error response của `reverse_clip` rất hữu ích cho debug — pattern này nên áp lên mọi cross-seq error (hiện chỉ 1 tool có).
+
+### Closeout summary — v1.2.37 sweep #36 chain
+
+| Bug pattern | v1.2.37 spot-check |
+|-------------|:------------------:|
+| #136 cross-seq refusal (15 tool) | ✅ PASS (3/3 sampled) |
+| #137 destructive read-back (12 tool) | ✅ PASS (2/2 sampled + 1 honest-fail) |
+| #138 newItemNodeId standardization (13 tool) | ✅ PASS (1/1 sampled + chain) |
+
+**Deferred cho v1.2.38+:**
+- Convert remaining timeline DOM mutations (sweep #35 list, sau audit của #136). Cần dev ghi đầy đủ danh sách tool đã convert ở v1.2.37 để xác định "remaining". Tentative list: `duplicate_clip`, `replace_clip`, `replace_clip_media`, `replace_clip_with_file`, `freeze_frame`, `unnest_sequence`, `lift_selection`, `extract_selection`, `slip_edit`, `slide_edit`, `roll_edit`, `four_point_edit`, `three_point_edit`, `ripple_delete`, `link_audio_video`, `unlink_selection`, `link_selection`.
+- Pattern #137 áp cho remaining: `remove_all_effects`, `remove_clip`/`remove_from_timeline`, `remove_selected_clips`, `remove_keyframe`, `remove_keyframe_range`, `delete_multiple_project_items`, `clear_item_in_out`, `clear_sequence_in_out`.
+- Pattern `_probe.tool` field áp đồng nhất cho mọi cross-seq error (hiện thiếu ở 14/15 mutation tool đã convert).
+- Standardize naming #138 cho remaining create-artifact tools (xem sweep #34 list).
+
+---
+
