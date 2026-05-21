@@ -3049,3 +3049,236 @@ Cả 3 fail → `return removed:false` + note "API removed in 25.4". **Không h�
 
 ---
 
+## 🐞 Sweep #31 — Live retest v1.2.34 trên Premiere 26.2.2 (2026-05-21, tester discovery)
+
+Tester chạy retest đầy đủ trên build **Premiere 26.2.2 (build 3)**, project thật `Lò nướng - Dựng_2026.prproj`. Phần lớn tool PASS (ping/version/state/diagnostics, get_timeline_summary / get_sequence_structure / list_sequence_tracks, list_clip_effects + dup-group #79, marker round-trip, add_transition_to_clip, execute_extendscript / evaluate_expression / inspect_dom_object, mutation+undo). **5 NEW bugs** chốt từ session — đa số cùng class: helper bridge giả định 1 dạng identifier hoặc 1 nguồn lookup, miss path hợp lệ khác → tốn nhiều round-trip + thought-token cho agent. Đề xuất gom vào v1.2.35.
+
+### 🟠 NEW BUG #130b — `remove_transition` v1.2.34 matcher chỉ match endpoint, miss center-aligned transitions (default Cross Dissolve)
+
+**Severity:** High — v1.2.34 đã wrap đúng API `track.transitions[i].remove(false, false)` nhưng matcher không bao giờ tìm thấy default Cross Dissolve → tool vẫn báo `removed:false`. Bug #130 chính ra **chưa fix xong**.
+
+**Root cause:** [src/tools/transitions.ts:367-378](../../src/tools/transitions.ts#L367-L378). Logic match:
+```js
+var boundaryTicks = parseFloat(atStart ? domClip.start.ticks : domClip.end.ticks);
+var TOLERANCE = 200; // ticks
+var matches = atStart
+  ? (Math.abs(trEnd - boundaryTicks) <= TOLERANCE || Math.abs(trStart - boundaryTicks) <= TOLERANCE)
+  : (Math.abs(trStart - boundaryTicks) <= TOLERANCE || Math.abs(trEnd - boundaryTicks) <= TOLERANCE);
+```
+Cross Dissolve mặc định **center-aligned** ở cut: `start = boundary − duration/2`, `end = boundary + duration/2`. Với transition 1 s trên timeline 30 fps: `|trStart − boundary| ≈ |trEnd − boundary| ≈ 2.54 × 10¹¹ ticks` — TOLERANCE = 200 miss bằng 9 orders of magnitude. Matcher chỉ catch transition start-aligned hoặc end-aligned. Center-aligned (default) luôn miss.
+
+**Verify trực tiếp:** tester gọi `track.transitions[3].remove(false, false)` qua `execute_extendscript` trên Premiere 26.2.2 → `numItems` giảm `20 → 19`, return `true`. → API genuinely works, chỉ là wrapper không gọi tới.
+
+**Hướng fix:**
+- Đổi điều kiện match sang **midpoint hoặc span-contains**: `Math.abs((trStart + trEnd)/2 − boundaryTicks) ≤ frameTicks` HOẶC `trStart − frameTicks ≤ boundaryTicks ≤ trEnd + frameTicks`. Một trong hai catch cả 3 alignment.
+- TOLERANCE = 200 ticks quá chặt cho cả endpoint-aligned case trên timeline 29.97/59.94 fps. Đổi sang `TICKS_PER_SECOND / fps` (~8.47 × 10⁹ ticks @ 30 fps).
+- Khi có nhiều match, ưu tiên match midpoint gần boundary nhất (giảm false-positive khi 2 cut sát nhau cùng có transition).
+
+**Repro:** tester verify 2026-05-21 trên Premiere 26.2.2 build 3, project `Lò nướng - Dựng_2026.prproj`, V1 clip index 3 / end position. Pre-fix wrapper return `removed:false`; direct `transitions[3].remove(false, false)` return `true` + count drop.
+
+---
+
+### 🟠 NEW BUG #131 — `duplicate_sequence` không trả `newItemNodeId` → chain `rename_project_item` (và mọi project-item op khác) fail call đầu
+
+**Severity:** High — class lỗi rất tốn token (5-15k token / chain) vì agent phải retry với identifier khác. Lặp lại mỗi lần dùng `duplicate_sequence` trong workflow setup sandbox / preview.
+
+**Root cause:** [src/tools/sequence.ts:67-107](../../src/tools/sequence.ts#L67-L107). `duplicate_sequence` return `newSequenceId` = `Sequence.sequenceID` (GUID kiểu `940514ba-a009-47f4-9545-5e9a0fc7b702`). Nhưng tool xoá / đổi tên / di chuyển project item (`rename_project_item`, `move_item_to_bin`, `delete_project_item`, …) đều dùng `__findProjectItem(idOrName)` ([src/bridge/script-builder.ts:43-56](../../src/bridge/script-builder.ts#L43-L56)) tra theo `item.nodeId` (format khác hẳn, kiểu `000f4456`) hoặc `item.name`. GUID không khớp nodeId, cũng không khớp name → "Item not found".
+
+Agent fallback sang name `"Sequence dựng official Copy"` thì pass — nhưng tên auto **lệ thuộc locale Premiere**: bản tiếng Đức "Kopie", Pháp "Copie", Việt "Sao chép"… Workflow đa-locale không deterministic.
+
+**Hướng fix:** `duplicate_sequence` sau `seq.clone()` walk `rootItem.children` (descend bins) tìm child có `child.getSequence().sequenceID === newSeq.sequenceID`, trả thêm `newItemNodeId` + `newItemName`. Backward-compatible — field cũ giữ nguyên. Patch ~25 dòng ES3, đã có draft sẵn (xem session log 2026-05-21). Cùng pattern cần audit cho `auto_reframe_sequence`, `create_sequence`, `import_mogrt`, `duplicate_clip`, `nest_clips`, `create_subsequence` — mọi tool tạo project artifact mới đều nên trả nodeId của artifact đó để chain deterministic.
+
+**Repro:** `duplicate_sequence({sequence_id:"Sequence dựng official"})` → return `newSequenceId: "940514ba-..."`. Chain `rename_project_item({item_id: "940514ba-...", new_name: "X"})` → "Item not found". Workaround: pass `"<originalName> Copy"` thay nodeId — depends on host language.
+
+---
+
+### 🟠 NEW BUG #132 — `__findClip(nodeId)` chỉ scan active sequence; nodeId từ `get_full_sequence_info` của non-active sequence vô dụng cho per-clip tool
+
+**Severity:** Medium — gây confusion: cùng một nodeId vừa được tool A trả thành công, tool B ngay sau đó "Clip not found". Agent suy đoán sai (kiểu "node id đổi sau khi apply effect") và retry nhiều lần.
+
+**Root cause:** [src/bridge/script-builder.ts:58-79](../../src/bridge/script-builder.ts#L58-L79). `__findClip` cứng dùng `app.project.activeSequence`. Các per-clip tool dùng helper này: `list_clip_effects`, `get_clip_properties`, `apply_effect_with_properties`, và toàn bộ family `apply_*` / `set_clip_*`. Trong khi đó `get_full_sequence_info` ([src/tools/inspection.ts:262](../../src/tools/inspection.ts#L262)) gọi `__findSequence(args.sequence_id)` nên scan được mọi sequence theo tên/UUID — kể cả non-active. Sự bất đối xứng này tạo nodeId "valid theo tool nọ, vô dụng theo tool kia".
+
+**Hướng fix:** `__findClip(nodeId, sequenceIdOrName?)` — optional `sequenceIdOrName`. Khi truyền, dùng `__findSequence`; không truyền thì giữ behaviour cũ (active). Đồng thời cho mọi per-clip tool nhận optional `sequence_id` để chain với `get_full_sequence_info`. Fallback dày hơn: nếu nodeId không có trong active, scan toàn bộ `app.project.sequences[]` trước khi báo not found — chi phí cao nhưng diagnostic message nên gợi ý "found in sequence X, switch active hoặc pass sequence_id".
+
+**Repro:** sequence A active. Gọi `get_full_sequence_info({sequence_id:"B"})` → nhận nodeIds của B. Gọi `list_clip_effects({node_id:<from B>})` → "Clip not found". Repro 2026-05-21 với `SEQUENCE 02 - MASTER (Nested)`.
+
+---
+
+### 🟠 NEW BUG #133 — `get_full_sequence_info.effectCount` undercount (Lumetri Color không được đếm)
+
+**Severity:** Low — gây hiểu nhầm "effect chưa apply" trên clip thật ra đã có Lumetri. Lúc agent dựa vào `effectCount` để quyết định có cần apply hay không sẽ apply lặp.
+
+**Root cause:** chưa khoanh chính xác; report: trên Premiere 26.2.2, clip có 3 component thật (Opacity / Motion / Lumetri Color — verify qua `list_clip_effects` `componentCount: 3` và `get_clip_properties.effects[]` list cả 3) nhưng `get_full_sequence_info` trả `effectCount: 2` cho **mọi** clip trong sequence (V1 13/13 clip, A1 13/13 clip — đồng đều 2). Có vẻ counter dùng filter loại trừ một class component (binary blob? built-in?) nhưng filter sai phạm vi.
+
+**Hướng fix:** dev nên align với `clip.components.numItems` raw (chỗ list_clip_effects đã làm đúng). Nếu chủ ý filter "built-in Opacity/Motion" để chỉ đếm "user-added effects" thì rename field cho rõ (`userEffectCount`) và giữ raw `componentCount` cạnh đó.
+
+**Repro:** project `Lò nướng - Dựng_2026.prproj`, active `SEQUENCE 02 - MASTER (Nested)`. `get_full_sequence_info` → tất cả 13 clip V1 + 13 clip A1 đều `effectCount:2`. `list_clip_effects({node_id:"000f4323"})` → `componentCount: 3` Opacity + Motion + Lumetri Color.
+
+---
+
+### 🟠 NEW BUG #134 — `__findSequence` không fallback `app.project.activeSequence` cho orphan / nested-only sequence
+
+**Severity:** Low — chỉ trigger khi active sequence không thuộc `app.project.sequences[]` (ví dụ nested sequence mở trực tiếp, hoặc sequence từ project song song mở qua tab). Hiếm nhưng confusing.
+
+**Root cause:** [src/bridge/script-builder.ts:30-41](../../src/bridge/script-builder.ts#L30-L41). `__findSequence` walk `app.project.sequences[]` và compare `sequenceID` / `name`. Sequence active có thể KHÔNG được liệt kê trong `app.project.sequences` (Premiere quirk: nested sub-sequences mở từ within mainline, hoặc cross-project active) → tool báo "Sequence not found" dù sequence đang hiện trên timeline.
+
+**Hướng fix:** sau khi walk `sequences[]` không thấy, check `app.project.activeSequence` — nếu sequenceID/name khớp `idOrName` thì return nó. Một dòng:
+```js
+var active = app.project.activeSequence;
+if (active && (active.sequenceID === idOrName || active.name === idOrName)) return active;
+return null;
+```
+
+**Repro:** 2026-05-21, `app.project.activeSequence.name === "Nested Sequence 19"` 229 clip — nhưng `app.project.sequences[].name` không liệt nó. `set_active_sequence("Nested Sequence 19")` → "Sequence not found".
+
+### Notes cho tester sweep #31
+
+- **Host pin:** Mọi bug trên verify trên **Premiere 26.2.2 build 3** trên macOS Darwin 25.5.0. Chưa retest 25.4.1; #131/#132/#133/#134 nhiều khả năng identical (helper bridge agnostic version), #130b chắc chắn lặp (matcher không phụ thuộc version).
+- **#131 retest:** `duplicate_sequence({sequence_id:"X"})` → verify response có cả `newSequenceId` lẫn `newItemNodeId`. Chain `rename_project_item({item_id: <newItemNodeId>, new_name:"Y"})` → pass first try.
+- **#130b retest:** add Cross Dissolve default (centered) giữa 2 clip → `remove_transition(...)` → expect `{removed:true, method:"DOM track.transitions[...].remove(false, false)", transitionsBefore: n, transitionsAfter: n-1}`. Phải verify cả 3 alignment: start, end, center.
+- **#132 retest:** active = A. `get_full_sequence_info({sequence_id:"B"})` lấy nodeId. `list_clip_effects({node_id})` → expect pass nếu tool nhận `sequence_id` optional, hoặc rõ ràng "found in sequence B, pass sequence_id or activate B" nếu không.
+
+### Hoãn / liên quan
+
+- #131 là pattern lớn: audit tool tạo artifact mới (`create_sequence`, `create_bin`, `import_mogrt`, `duplicate_clip`, `nest_clips`, `create_subsequence`, `auto_reframe_sequence`) — tất cả nên trả nodeId của artifact để chain deterministic. Sweep #32 đề xuất.
+- #132/#133/#134 cùng class "helper bridge giả định 1 nguồn lookup". Sau khi fix #131, nên có pass tổng audit helper trong `script-builder.ts` để chuẩn hoá signature `(id, optional scope)` cho mọi finder.
+
+---
+
+## 🐞 Sweep #32 — Live retest v1.2.35 trên Premiere 26.2.2 (2026-05-21, tester verify)
+
+Tester verify v1.2.35 sau khi build + restart Node MCP server. Project `Lò nướng - Dựng_2026.prproj`, sandbox `SANDBOX - MCP Test`, host 26.2.2 build 3.
+
+| Bug | v1.2.35 source | Live behaviour | Status |
+|-----|:--------------:|----------------|:------:|
+| #130b | ✅ patch in [src/tools/transitions.ts:363-388](../../src/tools/transitions.ts#L363-L388) | Centered Cross Dissolve add → remove: `removed:true, method:"DOM track.transitions[3].remove(false, false)", transitionsBefore:20, transitionsAfter:19`. Span-contains + midpoint matcher catches all alignments. | ✅ PASS |
+| #131  | ❌ wrong API | `newItemNodeId`/`newItemName` fields present in response but always `null` — walk uses `ProjectItem.getSequence()` which **does not exist** on Premiere 26.2.2 (throws `ReferenceError: c.getSequence is not a function`). | ❌ FAIL — wrong API |
+| #132  | ✅ patch in [src/bridge/script-builder.ts:76-133](../../src/bridge/script-builder.ts#L76-L133) | Sandbox active, `list_clip_effects({node_id:"000f4469"})` (nodeId thuộc "Sequence dựng official" A1) → trả về clip data đúng. Cross-seq fallback hoạt động. | ✅ PASS |
+| #133  | ✅ patch in [src/tools/inspection.ts:404-430](../../src/tools/inspection.ts#L404-L430) | `apply_effect(Lumetri Color)` → `get_full_sequence_info` clip 000f4509 → `effectCount: 4, effects:["Opacity","Motion","Lumetri Color","Gaussian Blur"]`. Walk authoritative, agreement với `list_clip_effects.componentCount: 4`. | ✅ PASS |
+| #134  | ✅ patch in [src/bridge/script-builder.ts:32-50](../../src/bridge/script-builder.ts#L32-L50) | Không repro được trong session — không còn orphan/nested-only sequence active. Code path đã verify qua source review. | ⚠️ NOT REPRO |
+
+### 🟠 NEW BUG #131b — Patch dùng sai API `ProjectItem.getSequence()` không tồn tại trên Premiere 26.2.2
+
+**Severity:** High — fix #131 ship nhưng không hoạt động. Tool vẫn trả `null` cho `newItemNodeId` → chain `rename_project_item / move_item_to_bin / delete_project_item` bằng nodeId vẫn không deterministic, agent vẫn phải fallback theo name locale-dependent.
+
+**Root cause:** [src/tools/sequence.ts:104-108](../../src/tools/sequence.ts#L104-L108). Patch lookup:
+```js
+if (typeof child.isSequence === "function" && child.isSequence()) {
+  var cs = null;
+  try { cs = child.getSequence(); } catch (eGS) {}
+  if (cs && cs.sequenceID === __targetSeqId) return child;
+}
+```
+Trên Premiere 26.2.2:
+- `child.isSequence()` exists, returns `true` cho sequence items ✓
+- `child.getSequence()` **không tồn tại** — `typeof child.getSequence === "undefined"`, gọi thẳng throws `ReferenceError`. Try-catch nuốt error → loop continue → walk return null.
+
+Tester verify trực tiếp:
+```js
+// 6 sequences trong project, MỌI .getSequence() đều throw:
+//   "ReferenceError: c.getSequence is not a function"
+```
+
+**Hướng fix:** đảo chiều lookup — đi từ `Sequence` xuống `ProjectItem`, không phải ngược lại. `Sequence` có thuộc tính `projectItem` (read-only) trỏ trực tiếp ra `ProjectItem` của nó:
+```js
+var newItemNodeId = null, newItemName = null;
+if (newSeq) {
+  for (var i = 0; i < app.project.sequences.numSequences; i++) {
+    var s = app.project.sequences[i];
+    if (s.sequenceID === newSeq.sequenceID) {
+      try {
+        var pi = s.projectItem;
+        if (pi) {
+          newItemNodeId = pi.nodeId;
+          newItemName = pi.name;
+        }
+      } catch (eSP) {}
+      break;
+    }
+  }
+}
+```
+Tester verify trực tiếp trên 26.2.2: `sequences[5].projectItem.nodeId` trả `"000f45d1"` cho sequence `fff8cad2-...`. Cùng nodeId làm input cho `rename_project_item({item_id:"000f45d1", new_name:"X"})` → first-try success (`oldName:"SANDBOX - MCP Test Copy", newName:"SANDBOX - test rename via nodeId"`).
+
+**Bonus simplification:** sau khi đảo chiều, không cần walk recursive `rootItem.children` nữa (Premiere lưu sequence item trong rootItem hoặc bin con — nhưng `Sequence.projectItem` luôn trỏ thẳng tới đúng nodeId bất kể nesting). Patch gọn hơn fix gốc.
+
+**Repro:** verify 2026-05-21 trên Premiere 26.2.2 build 3. Sau MCP server restart pick up v1.2.35: `duplicate_sequence({sequence_id:"SANDBOX - MCP Test", make_active:false})` → response `newItemNodeId: null, newItemName: null` (sai). Probe trực tiếp `app.project.sequences[i].projectItem.nodeId` → có nodeId hợp lệ.
+
+### Notes cho dev sweep #32
+
+- **#131b ưu tiên cao** — fix v1.2.35 dúng mục tiêu (field xuất hiện trong response) nhưng walk fail im lặng. Sửa nhanh = đổi 25 dòng walk thành 10 dòng inverse lookup.
+- **#132 PASS có minor gap**: `__findClip` trả `sequenceId`/`sequenceName` trong record nội bộ, nhưng các tool wrapper (e.g. `list_clip_effects`) không surface ra response cuối. Khi clip được resolve từ non-active sequence, agent không biết — nếu mutation (e.g. `apply_effect`) downstream cần active sequence thì sẽ fail ngầm. Đề xuất: tool wrapper surface `resolvedSequenceId`/`resolvedSequenceName` khi khác active, để agent quyết định switch active hoặc abort.
+- **#133 PASS** — fix walk khắc phục undercount. Khi `clip.components.numItems` == walked length thì `effectCountRaw` không surface (conservative — đúng). Vẫn cần retest trên clip mà Premiere báo `numItems` lệch thực tế (nếu còn tồn tại) — chưa repro được trong session 2026-05-21.
+- **#134 NOT REPRO** — không còn orphan/nested-only sequence trong project hiện tại. Source review đã ok. Đề xuất giữ patch, đóng issue khi tester gặp lại scenario.
+
+### Hoãn / liên quan
+
+- **Multi-agent race observed**: trong session có ≥2 agent gọi MCP song song (active sequence flip giữa các call). MCP server không stateful nên không phải bug, nhưng workflow setup-sandbox đang phụ thuộc active sequence ngầm → khuyến nghị các tool nhận `node_id` thì KHÔNG cần active (đã đúng với #132 patch), còn QE-only tool thì surface `requiresActiveSequence` flag để agent biết.
+- **Sandbox accumulation**: test #131 tạo 4 bản `SANDBOX - MCP Test Copy` (nodeId `000f45cf`, `000f45d0`, `000f45d1`, plus new fff8cad2). User dọn riêng. Sweep #32 không cần cleanup automation.
+
+---
+
+## 🐞 Sweep #33 — NEW BUG #135: `delete_sequence` false-positive success (2026-05-21, tester discovery while retesting #131b)
+
+Trong lúc dọn artifact của sweep #31/#32, tester gọi `delete_sequence` cho 3 sequence (`a7fcf923`, `ad2c7837`, `fff8cad2`). Mỗi call trả `{deleted:true, name, sequenceId}` và `list_sequences` ngay sau đó chỉ còn 3 sequence (đúng kỳ vọng). Nhưng probe trực tiếp `app.project.sequences[]` sau khi restart bridge + duplicate thêm + delete thêm cái mới: **cả 3 sequence "đã xoá" vẫn còn nguyên** trong `app.project.sequences.numSequences === 6`.
+
+### 🟠 NEW BUG #135 — `delete_sequence` no read-back verify; success chỉ dựa vào `app.project.deleteSequence` không throw
+
+**Severity:** High — destructive operation báo success giả. Editor / agent tin tưởng đã xoá nhưng artifact vẫn nằm trong project; lần sau lookup theo tên sẽ collide / ambiguous. Class false-positive đối xứng với #125 (`move_clip`), #126 (`move_item_to_bin`), #127 (`nest_clips`).
+
+**Root cause:** [src/tools/sequence.ts:151-162](../../src/tools/sequence.ts#L151-L162). Handler chỉ gọi `app.project.deleteSequence(seq)` rồi return `deleted:true` ngay, không bao giờ:
+- snapshot `app.project.sequences.numSequences` trước/sau
+- check `app.project.sequences[i].sequenceID === id` cho mọi i để verify đã thật sự ra khỏi collection
+- check timeline panel state (sequence có thể vẫn open trong tab dù bị xoá khỏi project bin — Premiere có cả 2 lớp state)
+
+Tester repro 2026-05-21:
+1. `delete_sequence(a7fcf923)` → `{deleted:true, name:"SANDBOX - MCP Test Copy", sequenceId:"a7fcf923-..."}` ✓ tool báo success
+2. `delete_sequence(ad2c7837)` → tương tự `deleted:true` ✓
+3. `delete_sequence(fff8cad2)` → tương tự `deleted:true` ✓ (sequence này tester rename trước đó thành "SANDBOX - test rename via nodeId")
+4. `list_sequences()` ngay sau → chỉ còn 3 sequence ✓ (consistent với "deleted")
+5. Sau khi user restart bridge + tester duplicate thêm + delete cái mới: probe trực tiếp `for(i=0;i<app.project.sequences.numSequences;i++)` → **6 sequence**, gồm cả 3 cái "đã xoá" trên + 2 gốc + 1 sandbox + 0 cái mới (xoá thật).
+
+Cái mới `ce527cce` xoá ngay trong cùng session (vài giây sau duplicate) → ra khỏi `sequences[]` thật. 3 cái cũ "xoá" cách đây vài phút (qua một lần stop/start bridge) → quay lại.
+
+**Giả thuyết refined sau live retest 2026-05-21:** delete **WORKS đúng tại thời điểm gọi** — `app.project.sequences.numSequences` giảm ngay (từ 6 → 3), `list_sequences` cũng giảm. **Nhưng không persistent qua stop/start bridge**: sau khi user stop/start CEP bridge (tester làm 2 lần trong session để pick up code mới), 3 sequence đã xoá **quay lại đầy đủ** trong `app.project.sequences[]` lẫn `list_sequences`. 
+
+Khả năng cao: `app.project.deleteSequence(seq)` chỉ remove khỏi in-memory project state, **không auto-save**. Khi CEP bridge stop/start, Premiere có thể trigger project reload từ .prproj trên disk (project chưa save → revert tới state cũ có 6 sequence). Hoặc Premiere có internal "deleted sequences" recycle bin chờ save mới flush, và stop/start bridge undo deletes.
+
+Tester verify pattern: delete 1 sequence mới (`be957010`) trong cùng session → probe `app.project.sequences[]` 5 giây sau → cái mới biến mất (count 6 → còn 6 vì cùng lúc có 3 cái revive — net unchanged). Delete lại 3 sequence "revived" → probe ngay → count 3 (đúng). Pattern: **delete sticks within session, revert after bridge restart**.
+
+**Hướng fix (refined):**
+1. **Read-back verify ngay tại thời điểm gọi** (giống #125-#127): snapshot `numSequences` trước, gọi `deleteSequence`, đọc lại sau, return `deleted:true` chỉ khi count thực sự giảm. Surface `sequencesBefore`/`sequencesAfter` trong response.
+2. **Persistence warning** — nếu delete success trong session nhưng project chưa save, response nên carry note: `"persistedToDisk": false, "warning": "Delete only in memory — call save_project before any bridge/host restart to persist."` Một option mới `auto_save: true` (default false) gọi `app.project.save()` ngay sau delete để guarantee persistence.
+3. **Verify trigger thật của revert**: dev cần test xem `app.project.deleteSequence` có cần explicit save không, hay là bridge restart thực sự trigger project reload. Có thể đây là Premiere ExtendScript quirk: `deleteSequence` không mark project dirty → revert khi reload state. Workaround: gọi `app.project.save()` ngay sau, hoặc set `app.project.dirty = true` (nếu API có).
+
+**Repro:** verify 2026-05-21 trên Premiere 26.2.2 build 3, project `Lò nướng - Dựng_2026.prproj`. Đối xứng class với #125-#127 — dev có thể clone pattern read-back đã làm cho 3 bug đó.
+
+### Notes cho tester sweep #33
+
+**#135 retest** (cần scratch project ≥2 sequence):
+- **In-session check:** Tạo 1 sequence test → `delete_sequence(<id>)` → expect `{deleted:true, sequencesBefore:N, sequencesAfter:N-1}`. Probe `app.project.sequences.numSequences` riêng → phải khớp `sequencesAfter`.
+- **Persistence check:** Sau in-session delete, **stop/start bridge** mà KHÔNG `save_project` → probe lại → nếu sequence revive thì surface `persistedToDisk: false` đã đúng. Sau đó: delete lại, gọi `save_project`, stop/start bridge → probe → sequence phải mất luôn.
+- Pre-fix: `deleted:true` luôn, không có `sequencesBefore/After` lẫn `persistedToDisk` — agent tưởng đã xoá, nhưng restart bridge thì sequence quay lại. Bug rất khó phát hiện vì chỉ lộ ra giữa các session.
+
+### ✅ Đã fix (v1.2.35 sweep #33 dev response 2026-05-21)
+
+| # | Patch đã apply | File |
+|---|----------------|------|
+| 🟠 #135 | `delete_sequence`: (1) snapshot `numSequences` trước, sau `app.project.deleteSequence(seq)` scan lại `app.project.sequences[]` verify `sequenceID` đã ra khỏi collection VÀ count drop đúng 1 — nếu fail trả `__error` với `sequencesBefore/After/stillPresent`; (2) surface `persistedToDisk` flag (false mặc định vì `deleteSequence` in-memory only); (3) option mới `auto_save:true` gọi `app.project.save()` ngay sau delete, set `persistedToDisk:true`, capture `saveError` nếu fail; (4) warning field khi `persistedToDisk:false` với message rõ ràng "Delete in-memory only. Call save_project before any bridge/host restart, or pass auto_save:true, otherwise the sequence will revive on reload."; (5) tool description nhắc bug fix + persistence quirk. | [src/tools/sequence.ts:139-217](../../src/tools/sequence.ts#L139-L217) |
+
+### ✅ Tester verify PASS (2026-05-21 live retest sau MCP reconnect)
+
+3/3 case verify:
+- **In-session check** ✓ — `delete_sequence(<id>)` → `{deleted:true, sequencesBefore:5, sequencesAfter:4, persistedToDisk:false, warning:"..."}`. Probe `app.project.sequences.numSequences` riêng khớp `sequencesAfter`.
+- **Persistence check** ✓ — `delete_sequence({sequence_id, auto_save:true})` → `{deleted:true, sequencesBefore:4, sequencesAfter:3, persistedToDisk:true}` (no warning vì đã save).
+- **Negative path** ✓ — gọi lại `delete_sequence` cho sequence đã xoá → `__error: "Sequence not found: 2fcd3ce4-..."` honest fail, KHÔNG `deleted:true` giả như pre-fix.
+
+Final state probe: `app.project.sequences.numSequences === 3` (chỉ còn `Sequence source gốc`, `SANDBOX - MCP Test`, `Sequence dựng official`), khớp 100% với 2 delete in-session.
+
+### Hoãn / liên quan
+
+- #135 là phát hiện thứ 4 trong family false-positive (sau #125 `move_clip`, #126 `move_item_to_bin`, #127 `nest_clips`). Đề xuất sweep #34 audit tổng cho destructive ops: `delete_project_item`, `delete_bin`, `delete_track`, `remove_clip`/`remove_from_timeline`, `remove_caption`, `remove_keyframe`, `clear_all_markers`, `remove_all_effects`, `delete_marker`, `delete_preview_files`, `delete_multiple_project_items` — class này tất cả phải có read-back verify. Đồng thời pattern `persistedToDisk` + optional `auto_save` từ #135 nên áp dụng cho mọi destructive op khác (delete sequence/bin/project_item đều là in-memory only trước save).
+- Pattern observed trong session 2026-05-21: **build sạch ≠ live load** — mỗi cycle dev fix tester phải reconnect MCP server thủ công để Node pick up template mới. CEP bridge stop/start KHÔNG đủ (đã verify 2 lần) — chỉ có Claude Code "Reconnect MCP" mới restart Node process. Đáng note vào `docs/dev-workflow.md` để dev biết. Có thể fix bằng watch mode tự reload (chokidar + restart) trong dev.
+
+---
+

@@ -365,7 +365,13 @@ export function getTransitionsTools(bridgeOptions: BridgeOptions) {
             // distance from the clip boundary, then read-back verify the count dropped.
             if (domClip && domTrack && domTrack.transitions) {
               var boundaryTicks = parseFloat(atStart ? domClip.start.ticks : domClip.end.ticks);
-              var TOLERANCE = 200; // ticks — sub-frame slack
+              // seq.timebase is ticks-per-frame; fall back to 30 fps if absent.
+              // Default transitions are CENTER-aligned around the boundary, so the
+              // endpoint-only tolerance used previously (200 ticks) missed them by
+              // billions of ticks. Use one frame of slack and check the boundary
+              // sits inside the transition span — covers start/centered/end
+              // alignments in one rule.
+              var frameTicks = seq.timebase ? parseFloat(seq.timebase) : (TICKS_PER_SECOND / 30);
               var beforeCount = domTrack.transitions.numItems;
               var hitIndex = -1;
               for (var ti = 0; ti < beforeCount; ti++) {
@@ -373,9 +379,11 @@ export function getTransitionsTools(bridgeOptions: BridgeOptions) {
                 if (!tr || !tr.start || !tr.end) continue;
                 var trStart = parseFloat(tr.start.ticks);
                 var trEnd = parseFloat(tr.end.ticks);
-                var matches = atStart
-                  ? (Math.abs(trEnd - boundaryTicks) <= TOLERANCE || Math.abs(trStart - boundaryTicks) <= TOLERANCE)
-                  : (Math.abs(trStart - boundaryTicks) <= TOLERANCE || Math.abs(trEnd - boundaryTicks) <= TOLERANCE);
+                var trMid = (trStart + trEnd) / 2;
+                var matches = (boundaryTicks >= trStart - frameTicks && boundaryTicks <= trEnd + frameTicks)
+                  || Math.abs(trMid - boundaryTicks) <= frameTicks
+                  || Math.abs(trStart - boundaryTicks) <= frameTicks
+                  || Math.abs(trEnd - boundaryTicks) <= frameTicks;
                 if (matches) { hitIndex = ti; break; }
               }
               if (hitIndex >= 0) {

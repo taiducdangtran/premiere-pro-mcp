@@ -394,14 +394,39 @@ export function getInspectionTools(bridgeOptions: BridgeOptions) {
               } catch(e) {}
 
               // Effect count
+              // Bug #133: previously relied solely on clip.components.numItems,
+              // which under-reported on Premiere 26.2.2 (default fixed effects
+              // counted but added Lumetri / etc. missed). Now we ALWAYS iterate
+              // and use the walked length as authoritative; probe a few indices
+              // past numItems in case the collection lies about its bound, and
+              // surface the raw numItems separately so callers can spot the
+              // discrepancy without re-running list_clip_effects.
               try {
-                ci.effectCount = clip.components.numItems;
-                if (__includeEffects) {
-                  ci.effects = [];
-                  for (var e = 0; e < clip.components.numItems; e++) {
-                    ci.effects.push(clip.components[e].displayName);
-                  }
+                var rawNumItems = 0;
+                try { rawNumItems = clip.components.numItems; } catch (eRN) {}
+                var names = [];
+                for (var ei = 0; ei < rawNumItems; ei++) {
+                  try {
+                    var compE = clip.components[ei];
+                    if (compE) names.push(compE.displayName);
+                  } catch (eCN) {}
                 }
+                var probedExtra = 0;
+                try {
+                  for (var ep = 0; ep < 20; ep++) {
+                    var extraIdx = rawNumItems + ep;
+                    var extraComp = clip.components[extraIdx];
+                    if (!extraComp) break;
+                    names.push(extraComp.displayName);
+                    probedExtra++;
+                  }
+                } catch (eEP) {}
+                ci.effectCount = names.length;
+                if (names.length !== rawNumItems) {
+                  ci.effectCountRaw = rawNumItems;
+                  if (probedExtra > 0) ci.effectCountProbedExtra = probedExtra;
+                }
+                if (__includeEffects) ci.effects = names;
               } catch(e) {}
 
               trackInfo.clips.push(ci);
@@ -469,14 +494,33 @@ export function getInspectionTools(bridgeOptions: BridgeOptions) {
                   try { ci.sourceMediaPath = clip.projectItem.getMediaPath(); } catch(e) {}
                 }
               } catch(e) {}
+              // Bug #133 (audio path mirrors video path above).
               try {
-                ci.effectCount = clip.components.numItems;
-                if (__includeEffects) {
-                  ci.effects = [];
-                  for (var e = 0; e < clip.components.numItems; e++) {
-                    ci.effects.push(clip.components[e].displayName);
-                  }
+                var rawNumItemsA = 0;
+                try { rawNumItemsA = clip.components.numItems; } catch (eRNA) {}
+                var namesA = [];
+                for (var eai = 0; eai < rawNumItemsA; eai++) {
+                  try {
+                    var compEA = clip.components[eai];
+                    if (compEA) namesA.push(compEA.displayName);
+                  } catch (eCNA) {}
                 }
+                var probedExtraA = 0;
+                try {
+                  for (var eap = 0; eap < 20; eap++) {
+                    var extraIdxA = rawNumItemsA + eap;
+                    var extraCompA = clip.components[extraIdxA];
+                    if (!extraCompA) break;
+                    namesA.push(extraCompA.displayName);
+                    probedExtraA++;
+                  }
+                } catch (eEPA) {}
+                ci.effectCount = namesA.length;
+                if (namesA.length !== rawNumItemsA) {
+                  ci.effectCountRaw = rawNumItemsA;
+                  if (probedExtraA > 0) ci.effectCountProbedExtra = probedExtraA;
+                }
+                if (__includeEffects) ci.effects = namesA;
               } catch(e) {}
               trackInfo.clips.push(ci);
             }

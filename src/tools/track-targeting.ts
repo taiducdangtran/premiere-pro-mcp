@@ -1,5 +1,6 @@
 import { buildToolScript, escapeForExtendScript } from "../bridge/script-builder.js";
 import { sendCommand, BridgeOptions } from "../bridge/file-bridge.js";
+import { MCP_SERVER_VERSION } from "../version.js";
 
 export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
   return {
@@ -1481,7 +1482,9 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
     },
 
     get_version_info: {
-      description: "Get Premiere Pro version and build information.",
+      description:
+        "Get Premiere Pro version and build information. " +
+        "Response also includes `mcpServerVersion` (the MCP server build that handled the call) — use it to verify the loaded module matches the dist you just shipped. A stale process is the common cause of 'new fields missing from response' false-FAILs after a deploy.",
       parameters: {},
       handler: async () => {
         const script = buildToolScript(`
@@ -1493,7 +1496,13 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
           try { info.path = app.path; } catch(e) {}
           return __result(info);
         `);
-        return sendCommand(script, bridgeOptions);
+        const result = await sendCommand(script, bridgeOptions);
+        if (result && result.success && result.data && typeof result.data === "object") {
+          (result.data as Record<string, unknown>).mcpServerVersion = MCP_SERVER_VERSION;
+        } else {
+          result.mcpServerVersion = MCP_SERVER_VERSION;
+        }
+        return result;
       },
     },
 

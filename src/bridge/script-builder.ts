@@ -37,6 +37,15 @@ function __findSequence(idOrName) {
       return seq;
     }
   }
+  // Bug #134: active sequence may not be enumerated in project.sequences[]
+  // (nested sub-sequences opened from within a mainline, cross-project active tabs).
+  // Fall back to activeSequence before giving up.
+  try {
+    var active = project.activeSequence;
+    if (active && (active.sequenceID === idOrName || active.name === idOrName)) {
+      return active;
+    }
+  } catch (e134) {}
   return null;
 }
 
@@ -55,32 +64,71 @@ function __findProjectItem(nodeIdOrName, rootItem) {
   return null;
 }
 
-function __findClip(nodeId) {
-  var seq = app.project.activeSequence;
-  if (!seq) return null;
-
-  // Search video tracks
-  for (var t = 0; t < seq.videoTracks.numTracks; t++) {
-    var track = seq.videoTracks[t];
-    for (var c = 0; c < track.clips.numItems; c++) {
-      var clip = track.clips[c];
-      if (clip.nodeId === nodeId) {
-        return { clip: clip, trackIndex: t, clipIndex: c, trackType: "video" };
+// __findClip(nodeId, sequenceIdOrName?)
+// Bug #132 fix: previously hard-coded app.project.activeSequence — nodeIds from
+// get_full_sequence_info on a non-active sequence would always fail with
+// "Clip not found". Now:
+//   - If sequenceIdOrName is passed, resolve via __findSequence and search there.
+//   - Otherwise search active first (cheap, common case), then fall back to
+//     every sequence in the project so cross-sequence nodeIds resolve.
+//   - Returned record includes sequenceId + sequenceName so callers know where
+//     the clip was actually found (helps with diagnostic messages).
+function __findClip(nodeId, sequenceIdOrName) {
+  function __scanSeq(seq) {
+    if (!seq) return null;
+    var vCount = 0, aCount = 0;
+    try { vCount = seq.videoTracks.numTracks; } catch (eSV) {}
+    for (var t = 0; t < vCount; t++) {
+      var vt = seq.videoTracks[t];
+      var vClipCount = 0;
+      try { vClipCount = vt.clips.numItems; } catch (eVCN) {}
+      for (var c = 0; c < vClipCount; c++) {
+        var vc = vt.clips[c];
+        if (vc && vc.nodeId === nodeId) {
+          return {
+            clip: vc, trackIndex: t, clipIndex: c, trackType: "video",
+            sequenceId: seq.sequenceID, sequenceName: seq.name
+          };
+        }
       }
     }
-  }
-
-  // Search audio tracks
-  for (var t = 0; t < seq.audioTracks.numTracks; t++) {
-    var track = seq.audioTracks[t];
-    for (var c = 0; c < track.clips.numItems; c++) {
-      var clip = track.clips[c];
-      if (clip.nodeId === nodeId) {
-        return { clip: clip, trackIndex: t, clipIndex: c, trackType: "audio" };
+    try { aCount = seq.audioTracks.numTracks; } catch (eSA) {}
+    for (var t2 = 0; t2 < aCount; t2++) {
+      var at = seq.audioTracks[t2];
+      var aClipCount = 0;
+      try { aClipCount = at.clips.numItems; } catch (eACN) {}
+      for (var c2 = 0; c2 < aClipCount; c2++) {
+        var ac = at.clips[c2];
+        if (ac && ac.nodeId === nodeId) {
+          return {
+            clip: ac, trackIndex: t2, clipIndex: c2, trackType: "audio",
+            sequenceId: seq.sequenceID, sequenceName: seq.name
+          };
+        }
       }
     }
+    return null;
   }
 
+  if (sequenceIdOrName) {
+    return __scanSeq(__findSequence(sequenceIdOrName));
+  }
+
+  var active = null;
+  try { active = app.project.activeSequence; } catch (eA) {}
+  var hit = __scanSeq(active);
+  if (hit) return hit;
+
+  // Fallback: scan every project sequence (covers cross-sequence nodeIds).
+  var project = app.project;
+  var seqCount = 0;
+  try { seqCount = project.sequences.numSequences; } catch (eSC) {}
+  for (var si = 0; si < seqCount; si++) {
+    var s = project.sequences[si];
+    if (active && s.sequenceID === active.sequenceID) continue; // already scanned
+    var fallbackHit = __scanSeq(s);
+    if (fallbackHit) return fallbackHit;
+  }
   return null;
 }
 
@@ -89,11 +137,22 @@ function __findClip(nodeId) {
 // so DOM clipIndex (e.g. 2) does NOT match QE getItemAt index (which would return an Empty).
 // This helper walks the QE track skipping Empty items to find the Nth real clip,
 // where N matches DOM clip ordinal.
+//
+// Bug #132 guard: __findClip can now resolve clips in non-active sequences (cross-
+// sequence fallback). QE only exposes the active sequence — operating on a non-
+// active result would silently target the wrong clip at the same track/index in
+// the active sequence. If sequenceId mismatch, refuse and return null so the
+// caller's "QE clip not found" error fires instead of silent corruption.
 function __getQEClip(result) {
   if (!result) return null;
   app.enableQE();
   var qeSeq = qe.project.getActiveSequence();
   if (!qeSeq) return null;
+  if (result.sequenceId) {
+    var activeDomSeq = null;
+    try { activeDomSeq = app.project.activeSequence; } catch (eAS) {}
+    if (activeDomSeq && activeDomSeq.sequenceID !== result.sequenceId) return null;
+  }
   var qeTrack = result.trackType === "video"
     ? qeSeq.getVideoTrackAt(result.trackIndex)
     : qeSeq.getAudioTrackAt(result.trackIndex);
@@ -117,6 +176,11 @@ function __getQEClipAndTrack(result) {
   app.enableQE();
   var qeSeq = qe.project.getActiveSequence();
   if (!qeSeq) return null;
+  if (result.sequenceId) {
+    var activeDomSeq = null;
+    try { activeDomSeq = app.project.activeSequence; } catch (eAS2) {}
+    if (activeDomSeq && activeDomSeq.sequenceID !== result.sequenceId) return null;
+  }
   var qeTrack = result.trackType === "video"
     ? qeSeq.getVideoTrackAt(result.trackIndex)
     : qeSeq.getAudioTrackAt(result.trackIndex);

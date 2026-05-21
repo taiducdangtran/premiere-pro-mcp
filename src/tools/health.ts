@@ -1,11 +1,27 @@
 import { buildToolScript } from "../bridge/script-builder.js";
-import { sendCommand, BridgeOptions } from "../bridge/file-bridge.js";
+import { sendCommand, BridgeOptions, CommandResult } from "../bridge/file-bridge.js";
+import { MCP_SERVER_VERSION } from "../version.js";
+
+// Sweep #31 follow-up: surface the MCP server build version on health-check
+// responses so testers / agents can spot the case where dist/ is fresh but the
+// host process is still running an older build (the cause of the false-FAIL on
+// sweep #31 retest, where new fields like newItemNodeId / effectCountRaw never
+// showed up because the loaded module didn't have them).
+function withServerVersion(result: CommandResult): CommandResult {
+  if (result && result.success && result.data && typeof result.data === "object") {
+    (result.data as Record<string, unknown>).mcpServerVersion = MCP_SERVER_VERSION;
+  } else {
+    result.mcpServerVersion = MCP_SERVER_VERSION;
+  }
+  return result;
+}
 
 export function getHealthTools(bridgeOptions: BridgeOptions) {
   return {
     ping: {
       description:
-        "Health check — verify the CEP plugin is running and connected to Premiere Pro. Call this before other tools to confirm connectivity.",
+        "Health check — verify the CEP plugin is running and connected to Premiere Pro. Call this before other tools to confirm connectivity. " +
+        "Response includes `mcpServerVersion` (MCP server build) and `premiereVersion` so you can verify the host loaded the expected build after a deploy.",
       parameters: {},
       handler: async () => {
         const script = buildToolScript(`
@@ -19,7 +35,7 @@ export function getHealthTools(bridgeOptions: BridgeOptions) {
             activeSequence: activeSeq
           });
         `);
-        return sendCommand(script, { ...bridgeOptions, timeoutMs: 5000 });
+        return withServerVersion(await sendCommand(script, { ...bridgeOptions, timeoutMs: 5000 }));
       },
     },
 
@@ -62,7 +78,7 @@ export function getHealthTools(bridgeOptions: BridgeOptions) {
 
           return __result(diag);
         `);
-        return sendCommand(script, { ...bridgeOptions, timeoutMs: 10000 });
+        return withServerVersion(await sendCommand(script, { ...bridgeOptions, timeoutMs: 10000 }));
       },
     },
 

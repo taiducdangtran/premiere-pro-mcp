@@ -88,6 +88,33 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
             if (!beforeIds[sequences[j].sequenceID]) { newSeq = sequences[j]; break; }
           }
 
+          // Bug #131 / #131b: locate the corresponding ProjectItem so callers
+          // can chain rename_project_item / move_item_to_bin / delete_project_item
+          // without the locale-dependent name fallback.
+          //
+          // Earlier patch walked rootItem.children looking for ProjectItem.getSequence()
+          // — that method does NOT exist on Premiere 26.2.2; the try/catch swallowed
+          // the ReferenceError and walk returned null. Reverse the lookup: every
+          // Sequence carries a back-pointer .projectItem, so scan sequences[] and
+          // grab .projectItem.nodeId directly.
+          var newItemNodeId = null;
+          var newItemName = null;
+          if (newSeq) {
+            for (var pi_i = 0; pi_i < sequences.numSequences; pi_i++) {
+              var __s = sequences[pi_i];
+              if (__s && __s.sequenceID === newSeq.sequenceID) {
+                try {
+                  var pi = __s.projectItem;
+                  if (pi) {
+                    newItemNodeId = pi.nodeId;
+                    newItemName = pi.name;
+                  }
+                } catch (eSP) {}
+                break;
+              }
+            }
+          }
+
           var restored = false;
           if (${restoreOriginal ? "true" : "false"} && newSeq) {
             try { app.project.activeSequence = seq; restored = true; } catch(e) {}
@@ -99,6 +126,8 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
             originalName: originalName,
             newSequenceId: newSeq ? newSeq.sequenceID : null,
             newName: newSeq ? newSeq.name : null,
+            newItemNodeId: newItemNodeId,
+            newItemName: newItemName,
             activeSequenceId: app.project.activeSequence ? app.project.activeSequence.sequenceID : null,
             activeRestored: restored
           });
@@ -108,7 +137,10 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
     },
 
     delete_sequence: {
-      description: "Delete a sequence from the project (works for sequences in bins too)",
+      description:
+        "Delete a sequence from the project (works for sequences in bins too). " +
+        "Bug #135 fix (v1.2.35): now read-back verifies that the sequence actually left app.project.sequences[] (previously returned deleted:true blindly on any non-throw from deleteSequence). " +
+        "Also surfaces `persistedToDisk` — Premiere's deleteSequence is in-memory only; if the project isn't saved before a host/bridge restart, the deletion reverts. Pass `auto_save:true` to call app.project.save() immediately after a successful delete.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -116,18 +148,70 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
             type: "string",
             description: "Sequence name or ID to delete",
           },
+          auto_save: {
+            type: "boolean",
+            description: "If true, call app.project.save() right after delete so the change persists across bridge/host restart. Default false — caller may choose to batch deletes and save once.",
+          },
         },
         required: ["sequence_id"],
       },
-      handler: async (args: { sequence_id: string }) => {
+      handler: async (args: { sequence_id: string; auto_save?: boolean }) => {
+        const autoSave = args.auto_save === true;
         const script = buildToolScript(`
           var seq = __findSequence("${escapeForExtendScript(args.sequence_id)}");
           if (!seq) return __error("Sequence not found: ${escapeForExtendScript(args.sequence_id)}");
 
           var name = seq.name;
           var id = seq.sequenceID;
-          app.project.deleteSequence(seq);
-          return __result({ deleted: true, name: name, sequenceId: id });
+          var sequences = app.project.sequences;
+          var beforeCount = sequences.numSequences;
+
+          try { app.project.deleteSequence(seq); } catch (eDel) {
+            return __error("deleteSequence threw: " + eDel.toString());
+          }
+
+          // Bug #135: deleteSequence returns void and never throws on a no-op,
+          // so the only honest signal is a read-back. Confirm the ID truly left
+          // the collection AND the count dropped by 1.
+          var afterCount = sequences.numSequences;
+          var stillPresent = false;
+          for (var i = 0; i < afterCount; i++) {
+            if (sequences[i].sequenceID === id) { stillPresent = true; break; }
+          }
+          if (stillPresent || afterCount !== beforeCount - 1) {
+            return __error({
+              reason: "delete_sequence: read-back failed — sequence still in project after deleteSequence",
+              sequencesBefore: beforeCount,
+              sequencesAfter: afterCount,
+              stillPresent: stillPresent,
+              sequenceId: id,
+              name: name
+            });
+          }
+
+          // Persistence: deleteSequence is in-memory only. Without save_project,
+          // the deletion can revert when the host/bridge restarts and Premiere
+          // re-reads the .prproj from disk. auto_save flushes immediately.
+          var persistedToDisk = false;
+          var saveError = null;
+          if (${autoSave ? "true" : "false"}) {
+            try { app.project.save(); persistedToDisk = true; }
+            catch (eSv) { saveError = eSv.toString(); }
+          }
+
+          var resp = {
+            deleted: true,
+            name: name,
+            sequenceId: id,
+            sequencesBefore: beforeCount,
+            sequencesAfter: afterCount,
+            persistedToDisk: persistedToDisk
+          };
+          if (!persistedToDisk) {
+            resp.warning = "Delete is in-memory only. Call save_project before any bridge/host restart, or pass auto_save:true, otherwise the sequence will revive on reload.";
+          }
+          if (saveError) resp.saveError = saveError;
+          return __result(resp);
         `);
         return sendCommand(script, bridgeOptions);
       },
