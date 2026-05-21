@@ -471,7 +471,9 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
     },
 
     remove_keyframe_range: {
-      description: "Remove all keyframes in a time range from an effect property",
+      description:
+        "Remove all keyframes in a time range from an effect property. " +
+        "Bug #137 family (v1.2.37): surfaces `persistedToDisk` + optional `auto_save`.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -495,6 +497,10 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
             type: "number",
             description: "End of the range in seconds",
           },
+          auto_save: {
+            type: "boolean",
+            description: "If true, call app.project.save() after removing. Default false.",
+          },
         },
         required: ["node_id", "effect_name", "property_name", "start_seconds", "end_seconds"],
       },
@@ -504,7 +510,9 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
         property_name: string;
         start_seconds: number;
         end_seconds: number;
+        auto_save?: boolean;
       }) => {
+        const autoSave = args.auto_save === true;
         const script = buildToolScript(`
           // Bug #136: refuse cross-seq DOM mutation.
           var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
@@ -535,13 +543,13 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
           var endTime = new Time();
           endTime.ticks = __secondsToTicks(${args.end_seconds}).toString();
           prop.removeKeyRange(startTime, endTime);
-          
-          return __result({
+
+          return __finalizeDestructive({
             removed: true,
             effect: "${escapeForExtendScript(args.effect_name)}",
             property: "${escapeForExtendScript(args.property_name)}",
             range: { start: ${args.start_seconds}, end: ${args.end_seconds} }
-          });
+          }, ${autoSave ? "true" : "false"});
         `);
         return sendCommand(script, bridgeOptions);
       },

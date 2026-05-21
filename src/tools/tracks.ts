@@ -70,7 +70,9 @@ export function getTrackTools(bridgeOptions: BridgeOptions) {
     },
 
     delete_track: {
-      description: "Delete a video or audio track from the active sequence",
+      description:
+        "Delete a video or audio track from the active sequence. " +
+        "Bug #137 family (v1.2.37): now read-back verifies numTracks dropped (previously returned deleted:true blindly on non-throw). Surfaces `persistedToDisk` + optional `auto_save`.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -83,24 +85,41 @@ export function getTrackTools(bridgeOptions: BridgeOptions) {
             type: "number",
             description: "Index of the track to delete (0-based)",
           },
+          auto_save: {
+            type: "boolean",
+            description: "If true, call app.project.save() after delete so the change persists across bridge/host restart. Default false.",
+          },
         },
         required: ["track_type", "track_index"],
       },
-      handler: async (args: { track_type: string; track_index: number }) => {
+      handler: async (args: { track_type: string; track_index: number; auto_save?: boolean }) => {
         const isVideo = args.track_type === "video";
+        const autoSave = args.auto_save === true;
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
 
-          var numTracks = ${isVideo ? "seq.videoTracks.numTracks" : "seq.audioTracks.numTracks"};
-          if (${args.track_index} >= numTracks) return __error("Track index out of range");
+          function __tcount() { return ${isVideo ? "seq.videoTracks.numTracks" : "seq.audioTracks.numTracks"}; }
+          var beforeCount = __tcount();
+          if (${args.track_index} >= beforeCount) return __error("Track index out of range");
+
+          function __finish(method) {
+            var afterCount = __tcount();
+            if (afterCount !== beforeCount - 1) {
+              return __error({ reason: "delete_track: read-back failed — track count did not drop", tracksBefore: beforeCount, tracksAfter: afterCount, method: method });
+            }
+            return __finalizeDestructive({
+              deleted: true, trackType: "${args.track_type}", trackIndex: ${args.track_index},
+              method: method, tracksBefore: beforeCount, tracksAfter: afterCount
+            }, ${autoSave ? "true" : "false"});
+          }
 
           // 25.4 (Bug #50): seq.deleteVideoTrackAt/deleteAudioTrackAt removed.
           var deleteFn = ${isVideo ? "seq.deleteVideoTrackAt" : "seq.deleteAudioTrackAt"};
           if (typeof deleteFn === "function") {
             try {
               ${isVideo ? `seq.deleteVideoTrackAt(${args.track_index});` : `seq.deleteAudioTrackAt(${args.track_index});`}
-              return __result({ deleted: true, trackType: "${args.track_type}", trackIndex: ${args.track_index} });
+              return __finish("DOM");
             } catch(e1) {}
           }
           // QE fallback
@@ -110,7 +129,7 @@ export function getTrackTools(bridgeOptions: BridgeOptions) {
             var qeDeleteFn = ${isVideo ? "qeSeq.deleteVideoTrack" : "qeSeq.deleteAudioTrack"};
             if (typeof qeDeleteFn === "function") {
               ${isVideo ? `qeSeq.deleteVideoTrack(${args.track_index});` : `qeSeq.deleteAudioTrack(${args.track_index});`}
-              return __result({ deleted: true, trackType: "${args.track_type}", trackIndex: ${args.track_index}, method: "QE" });
+              return __finish("QE");
             }
           } catch(e2) {}
 

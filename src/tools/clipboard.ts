@@ -164,8 +164,10 @@ export function getClipboardTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { clip_node_id: string; new_item_id: string }) => {
         const script = buildToolScript(`
-          var clipResult = __findClip("${escapeForExtendScript(args.clip_node_id)}");
-          if (!clipResult) return __error("Clip not found");
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.clip_node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var clipResult = __fc.result;
           var newItem = __findProjectItem("${escapeForExtendScript(args.new_item_id)}");
           if (!newItem) return __error("New project item not found: ${escapeForExtendScript(args.new_item_id)}");
 

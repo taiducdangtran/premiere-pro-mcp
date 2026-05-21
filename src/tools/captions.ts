@@ -53,9 +53,36 @@ export function getCaptionTools(bridgeOptions: BridgeOptions) {
           var item = __findProjectItem("${escapeForExtendScript(args.item_id)}");
           if (!item) return __error("Caption item not found: ${escapeForExtendScript(args.item_id)}");
 
+          // Bug #138 family (v1.2.37): snapshot caption track count so we can
+          // surface the new track index (caption tracks have no nodeId; index
+          // is the chain identifier callers reference via add_caption / get_captions).
+          var beforeTrackCount = 0;
+          try { beforeTrackCount = seq.captionTracks.numTracks; } catch (eBT) {}
+
           var result = seq.createCaptionTrack(item, ${startSeconds}, ${format});
           if (!result) return __error("Failed to create caption track");
-          return __result({ created: true, item: item.name, startSeconds: ${startSeconds}, format: "${args.caption_format || "subtitle"}" });
+
+          var afterTrackCount = 0;
+          var newTrackIndex = null;
+          var newTrackName = null;
+          try {
+            afterTrackCount = seq.captionTracks.numTracks;
+            if (afterTrackCount > beforeTrackCount) {
+              newTrackIndex = afterTrackCount - 1;
+              newTrackName = seq.captionTracks[newTrackIndex].name;
+            }
+          } catch (eAT) {}
+
+          return __result({
+            created: true,
+            item: item.name,
+            startSeconds: ${startSeconds},
+            format: "${args.caption_format || "subtitle"}",
+            captionTracksBefore: beforeTrackCount,
+            captionTracksAfter: afterTrackCount,
+            newCaptionTrackIndex: newTrackIndex,
+            newCaptionTrackName: newTrackName
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -249,16 +276,23 @@ export function getCaptionTools(bridgeOptions: BridgeOptions) {
     },
 
     remove_caption: {
-      description: "Remove a caption from a caption track",
+      description:
+        "Remove a caption from a caption track. " +
+        "Bug #137 family (v1.2.37): read-back verifies the caption count on that track dropped. Surfaces `persistedToDisk` + optional `auto_save`.",
       parameters: {
         type: "object" as const,
         properties: {
           track_index: { type: "number", description: "Caption track index" },
           caption_index: { type: "number", description: "Caption index to remove" },
+          auto_save: {
+            type: "boolean",
+            description: "If true, call app.project.save() after removing. Default false.",
+          },
         },
         required: ["track_index", "caption_index"],
       },
-      handler: async (args: { track_index: number; caption_index: number }) => {
+      handler: async (args: { track_index: number; caption_index: number; auto_save?: boolean }) => {
+        const autoSave = args.auto_save === true;
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
@@ -268,8 +302,13 @@ export function getCaptionTools(bridgeOptions: BridgeOptions) {
             if (!captionTrack) return __error("Caption track not found");
             var clip = captionTrack.clips[${args.caption_index}];
             if (!clip) return __error("Caption not found");
+            var beforeCount = captionTrack.clips.numItems;
             clip.remove(false, false);
-            return __result({ removed: true });
+            var afterCount = captionTrack.clips.numItems;
+            if (afterCount !== beforeCount - 1) {
+              return __error({ reason: "remove_caption: read-back failed — caption count did not drop", trackIndex: ${args.track_index}, captionIndex: ${args.caption_index}, captionsBefore: beforeCount, captionsAfter: afterCount });
+            }
+            return __finalizeDestructive({ removed: true, trackIndex: ${args.track_index}, captionIndex: ${args.caption_index}, captionsBefore: beforeCount, captionsAfter: afterCount }, ${autoSave ? "true" : "false"});
           } catch (ex) {
             return __error("Failed to remove caption: " + ex.toString());
           }

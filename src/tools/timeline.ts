@@ -54,7 +54,9 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
     },
 
     remove_from_timeline: {
-      description: "Remove a clip from the timeline",
+      description:
+        "Remove a clip from the timeline. " +
+        "Bug #137 family (v1.2.37): read-back verifies the clip's nodeId really left the track (previously trusted any non-throw clip.remove). Refuses cross-seq via __findClipForMutation. Surfaces `persistedToDisk` + optional `auto_save`.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -66,17 +68,42 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
             type: "boolean",
             description: "Whether to ripple delete (close the gap). Default: false",
           },
+          auto_save: {
+            type: "boolean",
+            description: "If true, call app.project.save() after removing. Default false.",
+          },
         },
         required: ["node_id"],
       },
-      handler: async (args: { node_id: string; ripple?: boolean }) => {
+      handler: async (args: { node_id: string; ripple?: boolean; auto_save?: boolean }) => {
+        const autoSave = args.auto_save === true;
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found: ${escapeForExtendScript(args.node_id)}");
-          
+          // Bug #136 cross-seq guard.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
+
           var clip = result.clip;
+          var clipName = clip.name;
+          var clipNodeId = clip.nodeId;
+          var track = result.trackType === "video"
+            ? app.project.activeSequence.videoTracks[result.trackIndex]
+            : app.project.activeSequence.audioTracks[result.trackIndex];
+          var beforeCount = track.clips.numItems;
+
           clip.remove(${args.ripple ? "true" : "false"}, ${args.ripple ? "true" : "false"});
-          return __result({ removed: true, clipName: clip.name });
+
+          // Read-back: nodeId must no longer be on the track.
+          var afterCount = track.clips.numItems;
+          var stillPresent = false;
+          for (var i = 0; i < afterCount; i++) {
+            if (track.clips[i].nodeId === clipNodeId) { stillPresent = true; break; }
+          }
+          if (stillPresent || afterCount !== beforeCount - 1) {
+            return __error({ reason: "remove_from_timeline: read-back failed — clip still on track", clipName: clipName, clipNodeId: clipNodeId, clipsBefore: beforeCount, clipsAfter: afterCount, stillPresent: stillPresent });
+          }
+
+          return __finalizeDestructive({ removed: true, clipName: clipName, clipNodeId: clipNodeId, clipsBefore: beforeCount, clipsAfter: afterCount }, ${autoSave ? "true" : "false"});
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -114,8 +141,10 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           // (#93/#102/#103 style): try each known start-set API, read back
           // clip.start.ticks after each, first one that actually moves the
           // clip wins. Every path fails → moved:false + failed:true + attempts[].
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found: ${escapeForExtendScript(args.node_id)}");
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           var origStartTicks = parseFloat(clip.start.ticks);
@@ -250,8 +279,10 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
         const setIn = args.new_in_seconds !== undefined;
         const setOut = args.new_out_seconds !== undefined;
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found: ${escapeForExtendScript(args.node_id)}");
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var clip = result.clip;
           // mediaType for setInPoint/setOutPoint: 1=video, 2=audio, 4=any (most common in 25.4)
@@ -427,21 +458,52 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { node_id: string }) => {
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found: ${escapeForExtendScript(args.node_id)}");
-          
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
+
           var clip = result.clip;
           var seq = app.project.activeSequence;
           var projectItem = clip.projectItem;
-          
+
           if (!projectItem) return __error("Cannot find source project item for clip");
-          
+
           var newTrackIndex = result.trackIndex + 1;
           var startTicks = clip.start.ticks;
-          
+
+          // Bug #138 family: snapshot the destination track so we can identify
+          // the new clip's nodeId after insertClip.
+          var destTrack = seq.videoTracks[newTrackIndex] || seq.audioTracks[newTrackIndex];
+          var beforeIds = {};
+          if (destTrack) {
+            for (var bi = 0; bi < destTrack.clips.numItems; bi++) {
+              beforeIds[destTrack.clips[bi].nodeId] = true;
+            }
+          }
+
           seq.insertClip(projectItem, startTicks, newTrackIndex, newTrackIndex);
-          
-          return __result({ duplicated: true, clipName: clip.name, newTrackIndex: newTrackIndex });
+
+          var newItemNodeId = null;
+          var newItemName = null;
+          if (destTrack) {
+            for (var ai = 0; ai < destTrack.clips.numItems; ai++) {
+              var nc = destTrack.clips[ai];
+              if (!beforeIds[nc.nodeId]) {
+                newItemNodeId = nc.nodeId;
+                newItemName = nc.name;
+                break;
+              }
+            }
+          }
+
+          return __result({
+            duplicated: true,
+            clipName: clip.name,
+            newTrackIndex: newTrackIndex,
+            newItemNodeId: newItemNodeId,
+            newItemName: newItemName
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -646,10 +708,12 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
-          
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found: ${escapeForExtendScript(args.node_id)}");
-          
+
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
+
           var newItem = __findProjectItem("${escapeForExtendScript(args.new_item_id)}");
           if (!newItem) return __error("Replacement project item not found: ${escapeForExtendScript(args.new_item_id)}");
           
@@ -889,10 +953,12 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           app.enableQE();
           var qeSeq = qe.project.getActiveSequence();
           if (!qeSeq) return __error("No active sequence (QE)");
-          
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
-          
+
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
+
           var clip = result.clip;
           // Premiere 25.4: DOM clip.setSpeed removed; use QE clip with 5-arg signature.
           // Reversed flag is the 4th arg (no longer encoded in negative speed string).
@@ -935,8 +1001,10 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           app.enableQE();
           var qeSeq = qe.project.getActiveSequence();
           if (!qeSeq) return __error("No active sequence (QE)");
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
           if (result.trackType !== "video") return __error("Time interpolation applies only to video clips");
 
           var qeTrack = qeSeq.getVideoTrackAt(result.trackIndex);
@@ -1127,8 +1195,10 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
       handler: async (args: { node_id: string; linked?: boolean }) => {
         const linked = args.linked !== false;
         const script = buildToolScript(`
-          var result = __findClip("${args.node_id.replace(/"/g, '\\"')}");
-          if (!result) return __error("Clip not found");
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${args.node_id.replace(/"/g, '\\"')}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
           var clip = result.clip;
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");

@@ -5,7 +5,8 @@ export function getGeneratorTools(bridgeOptions: BridgeOptions) {
   return {
     add_black_video: {
       description:
-        "Create a black video clip in the project panel (matches active sequence resolution). Uses QE DOM. After creation, use add_to_timeline to place it.",
+        "Create a black video clip in the project panel (matches active sequence resolution). Uses QE DOM. After creation, use add_to_timeline to place it. " +
+        "Bug #138 family (v1.2.37): response now carries `newItemNodeId` + `newItemName` of the produced ProjectItem so callers can chain rename/move without re-scanning the bin.",
       parameters: {},
       handler: async () => {
         const script = buildToolScript(`
@@ -29,6 +30,14 @@ export function getGeneratorTools(bridgeOptions: BridgeOptions) {
             catch(e) { attempts.push(label + ": " + e.toString()); return null; }
           }
 
+          // Bug #138 family: snapshot rootItem children to identify the new item afterwards.
+          var beforeIds = {};
+          try {
+            for (var bi = 0; bi < app.project.rootItem.children.numItems; bi++) {
+              beforeIds[app.project.rootItem.children[bi].nodeId] = true;
+            }
+          } catch (eS) {}
+
           var sig = null;
           if (!sig) sig = trySig("2-arg(w,h)", function() {
             qe.project.newBlackVideo(w, h);
@@ -41,8 +50,6 @@ export function getGeneratorTools(bridgeOptions: BridgeOptions) {
           });
 
           if (!sig) {
-            // Sweep #18 fix (v1.2.23): __error → __result({failed:true}) so
-            // attempts[] reaches the tester.
             return __result({
               failed: true,
               tool: "add_black_video",
@@ -51,10 +58,22 @@ export function getGeneratorTools(bridgeOptions: BridgeOptions) {
               attempts: attempts
             });
           }
+
+          var newItemNodeId = null;
+          var newItemName = null;
+          try {
+            for (var ai = 0; ai < app.project.rootItem.children.numItems; ai++) {
+              var c = app.project.rootItem.children[ai];
+              if (!beforeIds[c.nodeId]) { newItemNodeId = c.nodeId; newItemName = c.name; break; }
+            }
+          } catch (eA) {}
+
           return __result({
             created: true,
             signature: sig,
             fnLength: fnLength,
+            newItemNodeId: newItemNodeId,
+            newItemName: newItemName,
             note: "Black video created in project panel. Use add_to_timeline to place it."
           });
         `);
@@ -102,7 +121,8 @@ export function getGeneratorTools(bridgeOptions: BridgeOptions) {
           try {
             if (root && typeof root.createColorMatte === "function") {
               var item1 = root.createColorMatte(w, h, rgb, name);
-              if (item1) return __result({ created: true, name: name, color: "#${hex}", method: "dom:rootItem.createColorMatte" });
+              // Bug #138 family (v1.2.37): surface newItemNodeId.
+              if (item1) return __result({ created: true, name: name, color: "#${hex}", method: "dom:rootItem.createColorMatte", newItemNodeId: item1.nodeId, newItemName: item1.name });
             } else {
               attempts.push("rootItem.createColorMatte: not available");
             }
@@ -112,7 +132,7 @@ export function getGeneratorTools(bridgeOptions: BridgeOptions) {
           try {
             if (typeof app.project.createColorMatte === "function") {
               var item2 = app.project.createColorMatte(w, h, rgb, name);
-              if (item2) return __result({ created: true, name: name, color: "#${hex}", method: "dom:project.createColorMatte" });
+              if (item2) return __result({ created: true, name: name, color: "#${hex}", method: "dom:project.createColorMatte", newItemNodeId: item2.nodeId, newItemName: item2.name });
             } else {
               attempts.push("project.createColorMatte: not available");
             }
@@ -138,7 +158,8 @@ export function getGeneratorTools(bridgeOptions: BridgeOptions) {
 
     add_universal_counting_leader: {
       description:
-        "Create a Universal Counting Leader (8-second SMPTE countdown) in the project panel. Uses QE DOM.",
+        "Create a Universal Counting Leader (8-second SMPTE countdown) in the project panel. Uses QE DOM. " +
+        "Bug #138 family (v1.2.37): response carries `newItemNodeId` + `newItemName` for chain-deterministic refs.",
       parameters: {},
       handler: async () => {
         const script = buildToolScript(`
@@ -162,6 +183,14 @@ export function getGeneratorTools(bridgeOptions: BridgeOptions) {
             catch(e) { attempts.push(label + ": " + e.toString()); return null; }
           }
 
+          // Bug #138 family: snapshot rootItem to identify the new item.
+          var beforeIds = {};
+          try {
+            for (var bi = 0; bi < app.project.rootItem.children.numItems; bi++) {
+              beforeIds[app.project.rootItem.children[bi].nodeId] = true;
+            }
+          } catch (eS) {}
+
           var sig = null;
           if (!sig) sig = trySig("7-arg(w,h,par,timebase,fields,rate,chan)", function() {
             qe.project.newUniversalCountingLeader(w, h, par, timebase, fields, sampleRate, channelType);
@@ -174,9 +203,6 @@ export function getGeneratorTools(bridgeOptions: BridgeOptions) {
           });
 
           if (!sig) {
-            // Sweep #18 fix (v1.2.23): __error swallowed attempts[]. Switch to
-            // __result({failed:true}) so the per-signature error array reaches
-            // the tester for v1.2.24+ signature pinning.
             return __result({
               failed: true,
               tool: "add_universal_counting_leader",
@@ -185,10 +211,22 @@ export function getGeneratorTools(bridgeOptions: BridgeOptions) {
               attempts: attempts
             });
           }
+
+          var newItemNodeId = null;
+          var newItemName = null;
+          try {
+            for (var ai = 0; ai < app.project.rootItem.children.numItems; ai++) {
+              var c = app.project.rootItem.children[ai];
+              if (!beforeIds[c.nodeId]) { newItemNodeId = c.nodeId; newItemName = c.name; break; }
+            }
+          } catch (eA) {}
+
           return __result({
             created: true,
             signature: sig,
             fnLength: fnLength,
+            newItemNodeId: newItemNodeId,
+            newItemName: newItemName,
             note: "Universal counting leader created in project panel. Use add_to_timeline to place it."
           });
         `);

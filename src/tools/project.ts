@@ -613,6 +613,14 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
             catch(e) { attempts.push(label + ": " + e.toString()); return null; }
           }
 
+          // Bug #138 family (v1.2.37): snapshot rootItem so we can identify the new item.
+          var beforeIds = {};
+          try {
+            for (var bi = 0; bi < app.project.rootItem.children.numItems; bi++) {
+              beforeIds[app.project.rootItem.children[bi].nodeId] = true;
+            }
+          } catch (eS) {}
+
           var sig = null;
           // 4-arg (pre-2018): (width, height, timebase, name)
           if (!sig) sig = trySig("4-arg(w,h,timebase,name)", function() {
@@ -628,10 +636,6 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
           });
 
           if (!sig) {
-            // Sweep #18 fix (v1.2.23): switch __error → __result({failed:true})
-            // so the structured attempts[] survives the MCP transport. Caller
-            // checks data.failed instead of response.success. Sweep tester
-            // pastes attempts[] back to dev for v1.2.24+ signature pinning.
             return __result({
               failed: true,
               tool: "create_bars_and_tone",
@@ -640,7 +644,17 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
               attempts: attempts
             });
           }
-          return __result({ created: true, name: name, width: w, height: h, signature: sig, fnLength: fnLength });
+
+          var newItemNodeId = null;
+          var newItemName = null;
+          try {
+            for (var ai = 0; ai < app.project.rootItem.children.numItems; ai++) {
+              var c = app.project.rootItem.children[ai];
+              if (!beforeIds[c.nodeId]) { newItemNodeId = c.nodeId; newItemName = c.name; break; }
+            }
+          } catch (eA) {}
+
+          return __result({ created: true, name: name, width: w, height: h, signature: sig, fnLength: fnLength, newItemNodeId: newItemNodeId, newItemName: newItemName });
         `);
         return sendCommand(script, bridgeOptions);
       },

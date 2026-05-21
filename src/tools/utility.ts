@@ -197,7 +197,9 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
     },
 
     delete_multiple_project_items: {
-      description: "Delete multiple project items at once. Each item is routed by type (sequence/bin/asset) for correct deletion.",
+      description:
+        "Delete multiple project items at once. Each item is routed by type (sequence/bin/asset) for correct deletion. " +
+        "Bug #137 family (v1.2.37): per-item read-back verifies the nodeId actually left the project; `verified` is reported separately from `attempted`. Surfaces `persistedToDisk` + optional `auto_save`.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -205,26 +207,52 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
             type: "array",
             description: "Array of node IDs or names of items to delete",
           },
+          auto_save: {
+            type: "boolean",
+            description: "If true, call app.project.save() once after the batch completes. Default false.",
+          },
         },
         required: ["item_ids"],
       },
-      handler: async (args: { item_ids: string[] }) => {
+      handler: async (args: { item_ids: string[]; auto_save?: boolean }) => {
+        const autoSave = args.auto_save === true;
         const idsJson = JSON.stringify(args.item_ids);
         const script = buildToolScript(`
           var ids = ${idsJson};
-          var deleted = 0;
+          var attempted = 0;
+          var verified = 0;
           var failed = [];
           var names = [];
 
+          function __containsNode(root, id) {
+            if (!root || !root.children) return false;
+            for (var i = 0; i < root.children.numItems; i++) {
+              var c = root.children[i];
+              if (!c) continue;
+              if (c.nodeId === id) return true;
+              if (c.type === 2 && __containsNode(c, id)) return true;
+            }
+            return false;
+          }
+          function __seqStillThere(id) {
+            for (var s = 0; s < app.project.sequences.numSequences; s++) {
+              if (app.project.sequences[s].sequenceID === id) return true;
+            }
+            return false;
+          }
+
           for (var i = 0; i < ids.length; i++) {
             var query = ids[i];
+            attempted++;
 
             var seq = __findSequence(query);
             if (seq) {
+              var sid = seq.sequenceID;
+              names.push(seq.name);
               try {
-                names.push(seq.name);
                 app.project.deleteSequence(seq);
-                deleted++;
+                if (__seqStillThere(sid)) { failed.push({ id: query, error: "read-back: sequence still in project" }); }
+                else { verified++; }
               } catch (ex) { failed.push({ id: query, error: ex.toString() }); }
               continue;
             }
@@ -232,9 +260,15 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
             var item = __findProjectItem(query);
             if (!item) { failed.push({ id: query, error: "not found" }); continue; }
 
+            var nid = item.nodeId;
             names.push(item.name);
+
             if (item.type === 2) {
-              try { item.deleteBin(); deleted++; } catch (ex) { failed.push({ id: query, error: ex.toString() }); }
+              try {
+                item.deleteBin();
+                if (__containsNode(app.project.rootItem, nid)) { failed.push({ id: query, error: "read-back: bin still in tree" }); }
+                else { verified++; }
+              } catch (ex) { failed.push({ id: query, error: ex.toString() }); }
             } else {
               // Bug #82 v2: chain same fallbacks as single delete.
               var ok = false; var via = null;
@@ -255,11 +289,20 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
                   if (cid) { app.executeCommand(cid); ok = true; via = "executeCommand"; }
                 } catch(eEx) {}
               }
-              if (ok) deleted++;
-              else failed.push({ id: query, error: "No working delete path for item type " + item.type + " (Bug #82). See single delete for full probe info." });
+              if (ok) {
+                // Read-back unless it was a soft-delete via moveBin (none of the paths
+                // above are moveBin so a strict check is fine here).
+                if (__containsNode(app.project.rootItem, nid)) {
+                  failed.push({ id: query, error: "read-back: asset still in tree (via " + via + ")" });
+                } else {
+                  verified++;
+                }
+              } else {
+                failed.push({ id: query, error: "No working delete path for item type " + item.type + " (Bug #82). See single delete for full probe info." });
+              }
             }
           }
-          return __result({ deleted: deleted, total: ids.length, names: names, failed: failed });
+          return __finalizeDestructive({ deleted: verified, attempted: attempted, verified: verified, total: ids.length, names: names, failed: failed }, ${autoSave ? "true" : "false"});
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -318,10 +361,24 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
           // (rootItem.createNewAdjustmentLayer or createAdjustmentLayer) and fall back to a
           // graceful failure with workaround.
           var rootItem = app.project.rootItem;
+          // Bug #138 family (v1.2.37): snapshot rootItem so qeSeq.addAdjustmentLayer (no return value) path can identify the new item.
+          var beforeIds = {};
+          try {
+            for (var bi = 0; bi < rootItem.children.numItems; bi++) {
+              beforeIds[rootItem.children[bi].nodeId] = true;
+            }
+          } catch (eS) {}
           if (typeof qeSeq.addAdjustmentLayer === "function") {
             try {
               qeSeq.addAdjustmentLayer(${track});
-              return __result({ added: true, trackIndex: ${track}, method: "qeSeq.addAdjustmentLayer" });
+              var newItemNodeId = null, newItemName = null;
+              try {
+                for (var ai = 0; ai < rootItem.children.numItems; ai++) {
+                  var c = rootItem.children[ai];
+                  if (!beforeIds[c.nodeId]) { newItemNodeId = c.nodeId; newItemName = c.name; break; }
+                }
+              } catch (eA) {}
+              return __result({ added: true, trackIndex: ${track}, method: "qeSeq.addAdjustmentLayer", newItemNodeId: newItemNodeId, newItemName: newItemName });
             } catch(e1) {}
           }
           if (rootItem && typeof rootItem.createNewAdjustmentLayer === "function") {
@@ -331,7 +388,7 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
                 var phTicks = (typeof seq.getPlayerPosition === "function" && seq.getPlayerPosition() != null) ?
                   String(seq.getPlayerPosition()) : "0";
                 seq.overwriteClip(item, phTicks, ${track}, -1);
-                return __result({ added: true, trackIndex: ${track}, method: "rootItem.createNewAdjustmentLayer + overwriteClip" });
+                return __result({ added: true, trackIndex: ${track}, method: "rootItem.createNewAdjustmentLayer + overwriteClip", newItemNodeId: item.nodeId, newItemName: item.name });
               }
             } catch(e2) {}
           }
@@ -1523,6 +1580,17 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
           if (newSeq) {
             try { newSeq.name = "${escapeForExtendScript(args.name)}"; renamed = true; } catch (eR) {}
           }
+          // Bug #138 family (v1.2.37): surface newSequenceId + newItemNodeId of the
+          // ProjectItem so callers can chain rename_project_item / move_item_to_bin.
+          var newSequenceId = newSeq ? newSeq.sequenceID : null;
+          var newItemNodeId = null;
+          var newItemName = null;
+          if (newSeq) {
+            try {
+              var pi = newSeq.projectItem;
+              if (pi) { newItemNodeId = pi.nodeId; newItemName = pi.name; }
+            } catch (eSP) {}
+          }
           return __result({
             nested: true,
             name: "${escapeForExtendScript(args.name)}",
@@ -1531,7 +1599,10 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
             selectedCount: selected.length,
             clipCountBefore: clipsBefore,
             clipCountAfter: clipsAfter,
-            attempts: attempts
+            attempts: attempts,
+            newSequenceId: newSequenceId,
+            newItemNodeId: newItemNodeId,
+            newItemName: newItemName
           });
         `);
         return sendCommand(script, bridgeOptions);

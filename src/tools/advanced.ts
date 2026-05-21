@@ -20,10 +20,12 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           app.enableQE();
           var qeSeq = qe.project.getActiveSequence();
           if (!qeSeq) return __error("No active sequence (QE)");
-          
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found: ${escapeForExtendScript(args.node_id)}");
-          
+
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
+
           var qeTrack = result.trackType === "video"
             ? qeSeq.getVideoTrackAt(result.trackIndex)
             : qeSeq.getAudioTrackAt(result.trackIndex);
@@ -127,8 +129,10 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           var qeSeq = qe.project.getActiveSequence();
           if (!qeSeq) return __error("No active sequence (QE)");
 
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var qeClip = __getQEClip(result);
           if (!qeClip) return __error("QE clip not found");
@@ -186,7 +190,9 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
     },
 
     remove_all_effects: {
-      description: "Remove ALL effects from a clip. Uses QE DOM.",
+      description:
+        "Remove ALL effects from a clip. Uses QE DOM. " +
+        "Bug #137 family (v1.2.37): read-back verifies the component count dropped (to the fixed-effects baseline) and refuses cross-seq via __findClipForMutation. Surfaces `persistedToDisk` + optional `auto_save`.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -194,26 +200,44 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
             type: "string",
             description: "Node ID of the clip",
           },
+          auto_save: {
+            type: "boolean",
+            description: "If true, call app.project.save() after removing effects. Default false.",
+          },
         },
         required: ["node_id"],
       },
-      handler: async (args: { node_id: string }) => {
+      handler: async (args: { node_id: string; auto_save?: boolean }) => {
+        const autoSave = args.auto_save === true;
         const script = buildToolScript(`
           app.enableQE();
           var qeSeq = qe.project.getActiveSequence();
           if (!qeSeq) return __error("No active sequence (QE)");
-          
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
-          
-          var qeTrack = result.trackType === "video"
-            ? qeSeq.getVideoTrackAt(result.trackIndex)
-            : qeSeq.getAudioTrackAt(result.trackIndex);
+
+          // Bug #136 cross-seq guard.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
+
           var qeClip = __getQEClip(result);
           if (!qeClip) return __error("QE clip not found");
-          
+
+          var beforeCount = 0;
+          try { beforeCount = result.clip.components.numItems; } catch (eBC) {}
           qeClip.removeEffects();
-          return __result({ removed: true, clipName: result.clip.name });
+          var afterCount = 0;
+          try { afterCount = result.clip.components.numItems; } catch (eAC) {}
+
+          if (afterCount >= beforeCount) {
+            return __error({ reason: "remove_all_effects: read-back failed — component count did not drop", clipName: result.clip.name, componentCountBefore: beforeCount, componentCountAfter: afterCount });
+          }
+
+          return __finalizeDestructive({
+            removed: true,
+            clipName: result.clip.name,
+            componentCountBefore: beforeCount,
+            componentCountAfter: afterCount
+          }, ${autoSave ? "true" : "false"});
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -248,8 +272,10 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           var qeSeq = qe.project.getActiveSequence();
           if (!qeSeq) return __error({ reason: "No active sequence (QE)", _probe: __probeState });
 
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error({ reason: "Clip not found", _probe: __probeState });
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var qeClip = __getQEClip(result);
           if (!qeClip) return __error({ reason: "QE clip not found", _probe: __probeState });
@@ -332,8 +358,10 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           var qeSeq = qe.project.getActiveSequence();
           if (!qeSeq) return __error({ reason: "No active sequence (QE)", _probe: __probeState });
 
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error({ reason: "Clip not found", _probe: __probeState });
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
 
           var qeClip = __getQEClip(result);
           if (!qeClip) return __error({ reason: "QE clip not found", _probe: __probeState });
@@ -603,9 +631,11 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { node_id: string; selected: boolean }) => {
         const script = buildToolScript(`
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found");
-          
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
+
           result.clip.setSelected(${args.selected ? 1 : 0}, true);
           return __result({ selected: ${args.selected}, clipName: result.clip.name });
         `);
@@ -1389,8 +1419,10 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           var f = new File(filePath);
           if (!f.exists) return __error("File does not exist: " + filePath);
 
-          var clipResult = __findClip("${escapeForExtendScript(args.clip_node_id)}");
-          if (!clipResult) return __error("Clip not found: ${escapeForExtendScript(args.clip_node_id)}");
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.clip_node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var clipResult = __fc.result;
 
           ${binLookup}
 

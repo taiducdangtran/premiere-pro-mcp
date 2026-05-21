@@ -387,6 +387,26 @@ function __result(data) {
   return __jsonStringify({ success: true, data: data });
 }
 
+// Bug #137 family (v1.2.37): every destructive op should call this with the
+// payload it would have returned. The helper appends persistedToDisk + warning
+// + saveError fields, and (when autoSave is true) calls app.project.save()
+// right away so the change survives a host/bridge restart. Returns the
+// __result JSON string directly so callers can: return __finalizeDestructive(...)
+function __finalizeDestructive(payload, autoSave) {
+  var persisted = false;
+  var saveError = null;
+  if (autoSave === true) {
+    try { app.project.save(); persisted = true; }
+    catch (eSv) { saveError = eSv.toString(); }
+  }
+  payload.persistedToDisk = persisted;
+  if (saveError) payload.saveError = saveError;
+  if (!persisted) {
+    payload.warning = "Delete/mutation is in-memory only. Call save_project before any bridge/host restart, or pass auto_save:true, otherwise the change may revive on reload.";
+  }
+  return __result(payload);
+}
+
 // Shared probe-state slot a tool can populate while running. If an exception escapes
 // the inner try/catch and the outer wrapper catches it, this state gets surfaced in
 // the error response so the tester sees what API surface was actually exposed.

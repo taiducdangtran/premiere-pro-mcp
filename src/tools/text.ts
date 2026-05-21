@@ -62,7 +62,8 @@ export function getTextTools(bridgeOptions: BridgeOptions) {
               if (item1) {
                 var startTicks = __secondsToTicks(${startSeconds}).toString();
                 seq.overwriteClip(item1, startTicks, trackIndex, -1);
-                return __result({ added: true, method: "dom:createSupportItem", text: textContent });
+                // Bug #138 family (v1.2.37): surface newItemNodeId.
+                return __result({ added: true, method: "dom:createSupportItem", text: textContent, newItemNodeId: item1.nodeId, newItemName: item1.name });
               }
             } else {
               attempts.push("project.createSupportItem: not available");
@@ -76,7 +77,7 @@ export function getTextTools(bridgeOptions: BridgeOptions) {
               if (item2) {
                 var startTicks2 = __secondsToTicks(${startSeconds}).toString();
                 seq.overwriteClip(item2, startTicks2, trackIndex, -1);
-                return __result({ added: true, method: "dom:rootItem.createTitle", text: textContent });
+                return __result({ added: true, method: "dom:rootItem.createTitle", text: textContent, newItemNodeId: item2.nodeId, newItemName: item2.name });
               }
             } else {
               attempts.push("rootItem.createTitle: not available");
@@ -141,26 +142,51 @@ export function getTextTools(bridgeOptions: BridgeOptions) {
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
-          
+
           var mogrtPath = "${escapeForExtendScript(args.mogrt_path)}";
           var startTicks = __secondsToTicks(${startSeconds}).toString();
           var durationTicks = __secondsToTicks(${durationSeconds}).toString();
-          
+
+          // Bug #138 family (v1.2.37): snapshot track clip nodeIds before import
+          // so we can identify the newly-added MOGRT clip and surface its nodeId.
+          var track = seq.videoTracks[${trackIndex}];
+          var beforeIds = {};
+          if (track) {
+            for (var bi = 0; bi < track.clips.numItems; bi++) {
+              beforeIds[track.clips[bi].nodeId] = true;
+            }
+          }
+
           var success = seq.importMGT(
             mogrtPath,
             startTicks,
             ${trackIndex},
             ${trackIndex}  // audio track index
           );
-          
+
           if (!success) return __error("Failed to import MOGRT");
-          
+
+          var newItemNodeId = null;
+          var newItemName = null;
+          if (track) {
+            for (var ai = 0; ai < track.clips.numItems; ai++) {
+              var c = track.clips[ai];
+              if (!beforeIds[c.nodeId]) {
+                newItemNodeId = c.nodeId;
+                newItemName = c.name;
+                break;
+              }
+            }
+          }
+
           return __result({
             imported: true,
             mogrtPath: mogrtPath,
             trackIndex: ${trackIndex},
             startSeconds: ${startSeconds},
-            durationSeconds: ${durationSeconds}
+            durationSeconds: ${durationSeconds},
+            newItemNodeId: newItemNodeId,
+            newItemName: newItemName
           });
         `);
         return sendCommand(script, bridgeOptions);

@@ -38,7 +38,24 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
           ${presetCode}
           var seq = app.project.activeSequence;
           if (!seq) return __error("Failed to create sequence");
-          return __result({ created: true, name: seq.name, id: seq.sequenceID });
+
+          // Bug #138 family (v1.2.37): also surface newItemNodeId + newItemName
+          // (ProjectItem-level) so callers can chain rename_project_item / move
+          // without the locale-dependent name fallback.
+          var newItemNodeId = null;
+          var newItemName = null;
+          try {
+            var pi = seq.projectItem;
+            if (pi) { newItemNodeId = pi.nodeId; newItemName = pi.name; }
+          } catch (eSP) {}
+
+          return __result({
+            created: true,
+            name: seq.name,
+            id: seq.sequenceID,
+            newItemNodeId: newItemNodeId,
+            newItemName: newItemName
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -478,10 +495,26 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
-          
+
           var newSeq = seq.createSubsequence(${args.ignore_track_targeting ? "true" : "false"});
           if (!newSeq) return __error("Failed to create subsequence");
-          return __result({ created: true, name: newSeq.name, id: newSeq.sequenceID });
+
+          // Bug #138 family (v1.2.37): surface newItemNodeId of the ProjectItem.
+          var newItemNodeId = null;
+          var newItemName = null;
+          try {
+            var pi = newSeq.projectItem;
+            if (pi) { newItemNodeId = pi.nodeId; newItemName = pi.name; }
+          } catch (eSP) {}
+
+          return __result({
+            created: true,
+            name: newSeq.name,
+            id: newSeq.sequenceID,
+            newSequenceId: newSeq.sequenceID,
+            newItemNodeId: newItemNodeId,
+            newItemName: newItemName
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -611,6 +644,16 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
             } catch(eAR) { __probeState.restoreError = eAR.toString(); }
           }
 
+          // Bug #138 family (v1.2.37): surface newItemNodeId of the ProjectItem.
+          var newItemNodeId = null;
+          var newItemName = null;
+          if (newSeq) {
+            try {
+              var pi = newSeq.projectItem;
+              if (pi) { newItemNodeId = pi.nodeId; newItemName = pi.name; }
+            } catch (eSP) {}
+          }
+
           __probeState = null;
           return __result({
             reframed: true,
@@ -618,6 +661,8 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
             sourceSequenceId: sourceId,
             newName: newName,
             newSequenceId: newSeq ? newSeq.sequenceID : null,
+            newItemNodeId: newItemNodeId,
+            newItemName: newItemName,
             activeSequenceId: app.project.activeSequence ? app.project.activeSequence.sequenceID : null,
             activeRestored: activeRestored,
             targetSize: w + "x" + h,
@@ -646,14 +691,16 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
-          
-          var result = __findClip("${escapeForExtendScript(args.node_id)}");
-          if (!result) return __error("Clip not found: ${escapeForExtendScript(args.node_id)}");
-          
+
+          // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
+
           var clip = result.clip;
           var clipName = clip.name;
           var projectItem = clip.projectItem;
-          
+
           if (!projectItem) return __error("Cannot find project item for this clip");
           
           // Check if the project item is a sequence (type 3 = sequence)

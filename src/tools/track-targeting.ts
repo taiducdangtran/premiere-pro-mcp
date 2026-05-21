@@ -405,7 +405,9 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
     },
 
     clear_item_in_out: {
-      description: "Clear in and/or out points on a project item (reset to full duration).",
+      description:
+        "Clear in and/or out points on a project item (reset to full duration). " +
+        "Bug #137 family (v1.2.37): surfaces `persistedToDisk` + optional `auto_save`.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -421,12 +423,17 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
             type: "boolean",
             description: "Clear the out point (default: true)",
           },
+          auto_save: {
+            type: "boolean",
+            description: "If true, call app.project.save() after clearing. Default false.",
+          },
         },
         required: ["item_id"],
       },
-      handler: async (args: { item_id: string; clear_in?: boolean; clear_out?: boolean }) => {
+      handler: async (args: { item_id: string; clear_in?: boolean; clear_out?: boolean; auto_save?: boolean }) => {
         const clearIn = args.clear_in !== false;
         const clearOut = args.clear_out !== false;
+        const autoSave = args.auto_save === true;
         const script = buildToolScript(`
           var item = __findProjectItem("${escapeForExtendScript(args.item_id)}");
           if (!item) return __error("Item not found");
@@ -434,7 +441,7 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
           ${clearIn ? `item.clearInPoint();` : ""}
           ${clearOut ? `item.clearOutPoint();` : ""}
 
-          return __result({ item: item.name, clearedIn: ${clearIn}, clearedOut: ${clearOut} });
+          return __finalizeDestructive({ item: item.name, clearedIn: ${clearIn}, clearedOut: ${clearOut} }, ${autoSave ? "true" : "false"});
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -1162,7 +1169,9 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
     },
 
     remove_selected_clips: {
-      description: "Remove all currently selected clips from the timeline.",
+      description:
+        "Remove all currently selected clips from the timeline. " +
+        "Bug #137 family (v1.2.37): read-back verifies every removed nodeId actually left its track (previously trusted try/catch around clip.remove). Surfaces `persistedToDisk` + optional `auto_save` + `verified` count separate from `attempted`.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -1170,21 +1179,26 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
             type: "boolean",
             description: "If true, close the gap after removing (ripple delete). Default: false",
           },
+          auto_save: {
+            type: "boolean",
+            description: "If true, call app.project.save() after removing. Default false.",
+          },
         },
       },
-      handler: async (args: { ripple?: boolean }) => {
+      handler: async (args: { ripple?: boolean; auto_save?: boolean }) => {
+        const autoSave = args.auto_save === true;
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
 
-          var removed = 0;
+          var attempted = 0;
           var toRemove = [];
 
           function collect(tracks) {
             for (var t = 0; t < tracks.numTracks; t++) {
               for (var c = tracks[t].clips.numItems - 1; c >= 0; c--) {
                 if (tracks[t].clips[c].isSelected()) {
-                  toRemove.push(tracks[t].clips[c]);
+                  toRemove.push({ clip: tracks[t].clips[c], track: tracks[t], nodeId: tracks[t].clips[c].nodeId });
                 }
               }
             }
@@ -1192,21 +1206,36 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
           collect(seq.videoTracks);
           collect(seq.audioTracks);
 
+          var stillPresent = [];
           for (var i = 0; i < toRemove.length; i++) {
-            try {
-              toRemove[i].remove(${args.ripple ? "true" : "false"}, true);
-              removed++;
-            } catch(e) {}
+            attempted++;
+            try { toRemove[i].clip.remove(${args.ripple ? "true" : "false"}, true); } catch(e) {}
+          }
+          // Read-back: scan each track for the recorded nodeIds.
+          for (var j = 0; j < toRemove.length; j++) {
+            var t = toRemove[j].track;
+            var found = false;
+            for (var k = 0; k < t.clips.numItems; k++) {
+              if (t.clips[k].nodeId === toRemove[j].nodeId) { found = true; break; }
+            }
+            if (found) stillPresent.push(toRemove[j].nodeId);
+          }
+          var verified = attempted - stillPresent.length;
+
+          if (stillPresent.length > 0) {
+            return __error({ reason: "remove_selected_clips: read-back failed — some clips still present", attempted: attempted, verified: verified, stillPresentNodeIds: stillPresent, ripple: ${args.ripple ? "true" : "false"} });
           }
 
-          return __result({ removed: removed, ripple: ${args.ripple ? "true" : "false"} });
+          return __finalizeDestructive({ removed: verified, attempted: attempted, verified: verified, ripple: ${args.ripple ? "true" : "false"} }, ${autoSave ? "true" : "false"});
         `);
         return sendCommand(script, bridgeOptions);
       },
     },
 
     clear_sequence_in_out: {
-      description: "Clear the in and/or out points on the active sequence.",
+      description:
+        "Clear the in and/or out points on the active sequence. " +
+        "Bug #137 family (v1.2.37): surfaces `persistedToDisk` + optional `auto_save`.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -1218,11 +1247,16 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
             type: "boolean",
             description: "Clear out point (default: true)",
           },
+          auto_save: {
+            type: "boolean",
+            description: "If true, call app.project.save() after clearing. Default false.",
+          },
         },
       },
-      handler: async (args: { clear_in?: boolean; clear_out?: boolean }) => {
+      handler: async (args: { clear_in?: boolean; clear_out?: boolean; auto_save?: boolean }) => {
         const clearIn = args.clear_in !== false;
         const clearOut = args.clear_out !== false;
+        const autoSave = args.auto_save === true;
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
@@ -1230,7 +1264,7 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
           ${clearIn ? `seq.setInPoint("0");` : ""}
           ${clearOut ? `seq.setOutPoint(seq.end);` : ""}
 
-          return __result({ clearedIn: ${clearIn}, clearedOut: ${clearOut} });
+          return __finalizeDestructive({ clearedIn: ${clearIn}, clearedOut: ${clearOut} }, ${autoSave ? "true" : "false"});
         `);
         return sendCommand(script, bridgeOptions);
       },

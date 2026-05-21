@@ -106,7 +106,9 @@ export function getMarkerTools(bridgeOptions: BridgeOptions) {
     },
 
     delete_marker: {
-      description: "Delete a marker at a specific time position",
+      description:
+        "Delete a marker at a specific time position. " +
+        "Bug #137 family (v1.2.37): now read-back verifies the marker at the target tick is actually gone (previously trusted any non-throw deleteMarker). Surfaces `persistedToDisk` + optional `auto_save`. When `node_id` is passed, uses __findClipForMutation to refuse cross-seq writes.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -118,13 +120,20 @@ export function getMarkerTools(bridgeOptions: BridgeOptions) {
             type: "string",
             description: "Optional clip node ID (deletes from sequence if omitted)",
           },
+          auto_save: {
+            type: "boolean",
+            description: "If true, call app.project.save() after delete. Default false.",
+          },
         },
         required: ["time_seconds"],
       },
-      handler: async (args: { time_seconds: number; node_id?: string }) => {
+      handler: async (args: { time_seconds: number; node_id?: string; auto_save?: boolean }) => {
+        const autoSave = args.auto_save === true;
         const markerTarget = args.node_id
-          ? `var clipResult = __findClip("${escapeForExtendScript(args.node_id)}");
-             if (!clipResult) return __error("Clip not found");
+          ? `// Bug #136 cross-seq guard.
+             var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+             if (!__fc.ok) return __fc.error;
+             var clipResult = __fc.result;
              var markers = clipResult.clip.markers;`
           : `var seq = app.project.activeSequence;
              if (!seq) return __error("No active sequence");
@@ -132,11 +141,11 @@ export function getMarkerTools(bridgeOptions: BridgeOptions) {
 
         const script = buildToolScript(`
           ${markerTarget}
-          
+
           var targetTicks = __secondsToTicks(${args.time_seconds});
           var marker = markers.getFirstMarker();
           var deleted = false;
-          
+
           while (marker) {
             var markerTicks = parseFloat(marker.start.ticks);
             if (Math.abs(markerTicks - targetTicks) < TICKS_PER_SECOND * 0.01) {
@@ -146,9 +155,23 @@ export function getMarkerTools(bridgeOptions: BridgeOptions) {
             }
             marker = markers.getNextMarker(marker);
           }
-          
+
           if (!deleted) return __error("No marker found at " + ${args.time_seconds} + "s");
-          return __result({ deleted: true, timeSeconds: ${args.time_seconds} });
+
+          // Read-back: confirm no marker remains at targetTicks.
+          var stillPresent = false;
+          var m2 = markers.getFirstMarker();
+          while (m2) {
+            if (Math.abs(parseFloat(m2.start.ticks) - targetTicks) < TICKS_PER_SECOND * 0.01) {
+              stillPresent = true; break;
+            }
+            m2 = markers.getNextMarker(m2);
+          }
+          if (stillPresent) {
+            return __error({ reason: "delete_marker: read-back failed — marker still present at target tick", timeSeconds: ${args.time_seconds} });
+          }
+
+          return __finalizeDestructive({ deleted: true, timeSeconds: ${args.time_seconds} }, ${autoSave ? "true" : "false"});
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -240,9 +263,20 @@ export function getMarkerTools(bridgeOptions: BridgeOptions) {
     },
 
     clear_all_markers: {
-      description: "Remove all markers from the active sequence",
-      parameters: {},
-      handler: async () => {
+      description:
+        "Remove all markers from the active sequence. " +
+        "Bug #137 family (v1.2.37): now read-back verifies the marker list is empty after the loop (previously trusted the counter). Surfaces `persistedToDisk` + optional `auto_save`.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          auto_save: {
+            type: "boolean",
+            description: "If true, call app.project.save() after clearing. Default false.",
+          },
+        },
+      },
+      handler: async (args: { auto_save?: boolean }) => {
+        const autoSave = args.auto_save === true;
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
@@ -256,7 +290,16 @@ export function getMarkerTools(bridgeOptions: BridgeOptions) {
             count++;
             marker = next;
           }
-          return __result({ removed: count });
+
+          // Read-back: confirm zero markers remain.
+          var remaining = 0;
+          var m2 = markers.getFirstMarker();
+          while (m2) { remaining++; m2 = markers.getNextMarker(m2); }
+          if (remaining > 0) {
+            return __error({ reason: "clear_all_markers: read-back failed — markers still present", attempted: count, remaining: remaining });
+          }
+
+          return __finalizeDestructive({ removed: count, remaining: 0 }, ${autoSave ? "true" : "false"});
         `);
         return sendCommand(script, bridgeOptions);
       },
