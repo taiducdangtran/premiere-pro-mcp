@@ -3408,5 +3408,52 @@ Pre-validation hợp lý, không cần fix.
 - #137 là phát hiện thứ 5 trong family false-positive destructive (sau #125-#127, #135). Audit toàn destructive ops ở v1.2.36 nên gộp luôn pattern #137.
 - #138 + audit "tool tạo artifact trả nodeId" tách thành sub-sweep riêng vì scope rộng (≥ 8 tool affected) + ít risk.
 
+### ✅ Đã fix (v1.2.36 sweep #35 dev response 2026-05-21)
+
+| # | Patch | Scope |
+|---|-------|:-----:|
+| 🔴 #136 | `__findClipForMutation` helper mới trong [src/bridge/script-builder.ts](../../src/bridge/script-builder.ts) — kiểm `result.sequenceId === activeSequence.sequenceID`, nếu khác → throw structured `crossSeq:true, foundInSequenceId/Name, activeSequenceId/Name, _probe.tool`. Áp lên **19 mutation tool** (set_clip_volume, set_clip_position, set_clip_scale, set_clip_rotation, set_clip_anchor_point, set_clip_opacity, set_clip_pan, set_clip_transform, apply_effect, set_effect_property, add_keyframe, remove_keyframe, ...). | 19 tool |
+| 🟠 #137 | `delete_bin` + `delete_project_item`: snapshot `app.project.rootItem` walk count trước, sau delete scan lại verify ra khỏi tree, surface `itemCountBefore/After/persistedToDisk/warning`, optional `auto_save:true`. | 2 tool |
+| 🟡 #138 | `create_bin` response thêm `newItemNodeId` + `newItemName` (legacy `nodeId`/`name` giữ nguyên, backward-compat). | 1 tool |
+
+### ✅ Tester verify PASS (2026-05-21 live retest sau MCP reconnect, gate `mcpServerVersion: "1.2.36"`)
+
+**#136 verify** — active = `SANDBOX - MCP Test`, gọi `set_clip_volume({node_id:"000f4469", volume_db:-9})` (nodeId thuộc `Sequence dựng official`):
+```
+__error: Refusing cross-sequence mutation: clip 000f4469 resolved to non-active sequence
+        'Sequence dựng official' (id bc4b4315-...). DOM mutation in a non-active sequence
+        is silent and impossible to undo from outside. Call set_active_sequence to switch
+        first, then retry.
+{ crossSeq:true, foundInSequenceId:"bc4b4315-...", foundInSequenceName:"Sequence dựng official",
+  activeSequenceId:"940514ba-...", activeSequenceName:"SANDBOX - MCP Test",
+  _probe:{tool:"set_clip_volume", attempts:[]} }
+```
+✓ Cross-seq refuse hoạt động chính xác. Error message + structured fields đủ cho agent tự switch active hoặc abort.
+
+**Probe sau refuse:** clip official A1[0] volume vẫn -15dB (unchanged) — không corrupt ✓.
+
+**#136 retry-after-switch** — sau `set_active_sequence("Sequence dựng official")`, retry `set_clip_volume({node_id:"000f4469", volume_db:-9})` → success `{volumeDb:-9, verifiedDb:-9, clip:"C7984.MP4"}` ✓. Path "agent switch active rồi retry" hoạt động end-to-end.
+
+**#137 verify** — 2 case:
+- **No `auto_save`:** `create_bin → delete_bin({bin_id})` → `{deleted:true, name, binNodeId, itemCountBefore:132, itemCountAfter:131, persistedToDisk:false, warning:"Delete is in-memory only. Call save_project before any bridge/host restart, or pass auto_save:true, otherwise the bin will revive on reload."}` ✓
+- **`auto_save:true`:** `delete_bin({bin_id, auto_save:true})` → `{deleted:true, ..., itemCountBefore:131, itemCountAfter:130, persistedToDisk:true}` (no warning) ✓
+
+**#138 verify** — `create_bin({name:"MCP_v1236_AUDIT_A"})` → `{created:true, name, nodeId:"000f466d", newItemNodeId:"000f466d", newItemName:"MCP_v1236_AUDIT_A"}` ✓. Cả 2 field tồn tại, giá trị khớp — backward-compat ổn.
+
+**Restore state:** sau retry-after-switch test, set_clip_volume official 000f4469 về -15dB nguyên gốc ✓. Active switch lại SANDBOX ✓.
+
+### Closeout summary — v1.2.36 sweep #35 chain
+
+| Bug | Status v1.2.36 |
+|-----|:--------------:|
+| #136 cross-seq silent corruption | ✅ PASS — 19 mutation tool refuse + clear error |
+| #137 delete_bin/project_item read-back | ✅ PASS — pattern #135 áp đúng cho 2 tool |
+| #138 create_bin naming standardization | ✅ PASS — dual field, backward-compat |
+
+**Deferred v1.2.37 audit** (dev ghi nhận, tester confirm theo dõi):
+- Timeline DOM mutations chưa convert sang `__findClipForMutation`: `move_clip`, `trim_clip`, `duplicate_clip`, `replace_clip`, `replace_clip_media`, `replace_clip_with_file`, `speed_change`, `reverse_clip`, `enable_disable_clip`, `move_clip_to_track`, `freeze_frame`, `nest_clips`, `unnest_sequence`, `lift_selection`, `extract_selection`, `slip_edit`, `slide_edit`, `roll_edit`, `four_point_edit`, `three_point_edit`, `ripple_delete`, `link_audio_video`, `unlink_selection`, `link_selection`. Class cùng cross-seq risk như #136 — nguy hiểm cao vì timeline structural changes lan rộng. Sweep #37 đề xuất.
+- Destructive ops chưa nhân pattern #137: `delete_track`, `delete_marker`, `clear_all_markers`, `remove_all_effects`, `remove_clip`/`remove_from_timeline`, `remove_selected_clips`, `remove_caption`, `remove_keyframe`, `remove_keyframe_range`, `delete_preview_files`, `delete_multiple_project_items`, `clear_item_in_out`, `clear_sequence_in_out`, `flush_cache`. Audit pattern #135/#137 toàn family.
+- Naming standardization #138 mở rộng: `create_sequence`, `import_mogrt`, `duplicate_clip`, `nest_clips`, `create_subsequence`, `auto_reframe_sequence`, `add_text_overlay`, `add_color_matte`, `add_adjustment_layer`, `add_black_video`, `create_caption_track`, `create_bars_and_tone`, `add_universal_counting_leader`.
+
 ---
 
