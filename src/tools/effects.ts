@@ -3037,22 +3037,28 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
 
     apply_noise: {
       description:
-        "Apply Noise effect — add grain/noise to image. Useful for film look, masking compression artifacts, or stylized texture.",
+        "Apply Noise effect — add grain/noise to image. Useful for film look, masking compression artifacts, or stylized texture. " +
+        "⚠️ Premiere 26+ note: Adobe replaced legacy Noise with AE.ADBE_Noise_FX whose main control is 'Intensity' (+ tonal Shadows/Midtones/Highlights) instead of 'Amount of Noise'. amount_of_noise hard-maps to Intensity on 26+; use_color_noise / clip_result_values have no Impact equivalent and honest-skip there (see paramsSkipped).",
       parameters: {
         type: "object" as const,
         properties: {
           node_id: { type: "string", description: "Node ID of the video clip" },
-          amount_of_noise: { type: "number", description: "Noise amount 0-100 percent (default 0)" },
-          use_color_noise: { type: "boolean", description: "Color noise vs monochrome (default true = color)" },
-          clip_result_values: { type: "boolean", description: "Clip noise to legal values (default true)" },
+          amount_of_noise: { type: "number", description: "Noise amount 0-100 percent (default 0). On Premiere 26+ maps to 'Intensity'." },
+          use_color_noise: { type: "boolean", description: "Color noise vs monochrome (default true = color). No equivalent on Premiere 26+ Noise — honest-skipped there." },
+          clip_result_values: { type: "boolean", description: "Clip noise to legal values (default true). No equivalent on Premiere 26+ Noise — honest-skipped there." },
         },
         required: ["node_id"],
       },
       handler: async (args: { node_id: string; amount_of_noise?: number; use_color_noise?: boolean; clip_result_values?: boolean }) => {
-        const setLines: string[] = [];
-        if (args.amount_of_noise !== undefined) setLines.push(`if (n === "Amount of Noise") prop.setValue(${args.amount_of_noise}, true);`);
-        if (args.use_color_noise !== undefined) setLines.push(`if (n === "Use Color Noise") prop.setValue(${args.use_color_noise ? "true" : "false"}, true);`);
-        if (args.clip_result_values !== undefined) setLines.push(`if (n === "Clip Result Values") prop.setValue(${args.clip_result_values ? "true" : "false"}, true);`);
+        // Bug #140 (sweep #39a): on 26.2.2 "Noise" resolves to AE.ADBE_Noise_FX with
+        // props Intensity/Shadows/Midtones/Highlights — wrapper's legacy "Amount of
+        // Noise/Use Color Noise/Clip Result Values" no longer match. Alias-map +
+        // read-back: amount_of_noise → Intensity (legacy "Amount of Noise" kept first
+        // for older builds); the two booleans have no Impact equivalent → honest-skip.
+        const specs: string[] = [];
+        if (args.amount_of_noise !== undefined) specs.push(`{ aliases: ["Amount of Noise","Intensity"], value: ${args.amount_of_noise}, label: "amount_of_noise" }`);
+        if (args.use_color_noise !== undefined) specs.push(`{ aliases: ["Use Color Noise"], value: ${args.use_color_noise ? "true" : "false"}, label: "use_color_noise" }`);
+        if (args.clip_result_values !== undefined) specs.push(`{ aliases: ["Clip Result Values"], value: ${args.clip_result_values ? "true" : "false"}, label: "clip_result_values" }`);
 
         const script = buildToolScript(`
           app.enableQE();
@@ -3076,19 +3082,18 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
             qeClip.addVideoEffect(eff);
           }
 
+          var __specs = [${specs.join(", ")}];
+          var __pres = { paramsApplied: [], paramsSkipped: [] };
           for (var j = 0; j < clip.components.numItems; j++) {
             var comp = clip.components[j];
             if (comp.displayName === "Noise") {
-              for (var p = 0; p < comp.properties.numItems; p++) {
-                var prop = comp.properties[p];
-                var n = prop.displayName;
-                ${setLines.join("\n                ")}
-              }
+              __pres = __setEffectParams(comp, __specs);
+              if (__pres.paramsSkipped.length > 0) __pres.availablePropertyNames = __effectPropNames(comp);
               break;
             }
           }
 
-          return __result({ applied: !already, clipName: clip.name });
+          return __result({ applied: !already, clipName: clip.name, paramsApplied: __pres.paramsApplied, paramsSkipped: __pres.paramsSkipped, availablePropertyNames: __pres.availablePropertyNames });
         `);
         return sendCommand(script, bridgeOptions);
       },

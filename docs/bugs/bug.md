@@ -3617,6 +3617,36 @@ Khuyến nghị **A + C**: hard-map H/V → Num. Tiles để workflow blur-out f
 
 [src/tools/effects.ts `apply_mosaic`](../../src/tools/effects.ts). Emit **cả 3 spec**: legacy `Horizontal Blocks` + `Vertical Blocks` (chạy trên Mosaic legacy nếu build cũ) **VÀ** Impact `Num. Tiles` = `Math.max(horizontal_blocks, vertical_blocks)` (chạy trên Impact Mosaic 26+). Build nào resolve thì spec tương ứng apply; spec không áp được sẽ honest-skip. `sharp_colors` không có tương đương Impact → honest-skip (đúng thiết kế). Description + param docs đã thêm note semantics đổi (Option C). **Cần tester verify 26.2.2**: `apply_mosaic({node_id, horizontal_blocks:30, vertical_blocks:20})` → expect `paramsApplied` chứa `num_tiles`(Num. Tiles)=30; `horizontal_blocks`/`vertical_blocks`/`sharp_colors` trong `paramsSkipped` (không có trên Impact) — lossy nhưng pixelation landed.
 
+### ✅ Sweep #39(a) — Quét VR + generator family (2026-05-22, tester live trên 26.2.2, gate 1.2.38)
+
+**Phương pháp tin cậy:** apply qua MCP `apply_effect` (mỗi call script riêng) → đọc bằng `execute_extendscript` **fresh** (re-find clip). ⚠️ Method note: KHÔNG bulk-apply nhiều effect trong 1 script với 1 DOM clip reference — sau mỗi QE `addVideoEffect`, DOM `clip.components` cũ đọc ra **stale** (mọi component đọc nhầm thành effect đầu). Lần quét đầu sai đồng loạt vì lỗi này.
+
+**Kết quả — KHÔNG có Impact migrant mới trong VR/generator** (Impact giới hạn nhóm blur/mosaic đã fix). Tìm thêm 2 class:
+
+**A) `apply_noise` — silent param drift (class #140/Mosaic), CHƯA fix:**
+- matchName thật `AE.ADBE_Noise_FX` (gạch dưới, effect MỚI); props thật `Intensity, Shadows, Midtones, Highlights, Saturation, Blend Mode, Master`
+- Wrapper kỳ vọng `Amount of Noise, Use Color Noise, Clip Result Values` → trượt hết. Cần hard-map + read-back (chưa trong 5+1 đã convert).
+
+**B) 6 wrapper apply-fail (honest error) — effect không resolve trên 26.2.2:**
+`Grid`, `Checkerboard`, `Cell Pattern`, `Paint Bucket`, `Write-on`, `Noise HLS` → `apply_effect` trả `__error: "Effect not found"`. `getVideoEffectByName(<display name>)` null. Severity thấp (không false-positive) nhưng wrapper vô dụng. Dev cần tên đúng 26.2.2 hoặc mark unavailable.
+
+**C) OK — props khớp wrapper:** Lens Flare (`AE.ADBE Lens Flare`), Lightning (`AE.ADBE Lightning`), Ramp (`AE.ADBE Ramp`), VR Blur (`AE.Mettle SkyBox Blur`), VR Digital Glitch (`AE.Mettle SkyBox Digital Glitch`), VR Projection (`AE.ADBE VR Projection`).
+
+**Backlog #140 mở rộng cho dev:**
+| Nhóm | Effect | Action |
+|---|---|---|
+| Fixed v1.2.38 (Impact) | Gaussian/Directional/Compound/Channel Blur | ✅ |
+| Fixed v1.2.39 (hard-map) | Mosaic | ⏳ chờ tester verify (cần reconnect ≥1.2.39) |
+| Fixed v1.2.40 (hard-map) | **Noise** (amount_of_noise → Intensity, read-back; 2 bool honest-skip) | ⏳ chờ tester verify |
+| Apply-fail (tên đổi/gỡ) | Grid, Checkerboard, Cell Pattern, Paint Bucket, Write-on, Noise HLS | ⏳ tester discovery (xem protocol dưới) |
+| OK | Lens Flare, Lightning, Ramp, VR Blur/Digital Glitch/Projection, Camera/Fast Blur, Sharpen, Tint | none |
+
+**✅ apply_noise fixed (v1.2.40 dev response 2026-05-22):** [src/tools/effects.ts `apply_noise`](../../src/tools/effects.ts) — alias `amount_of_noise → ["Amount of Noise","Intensity"]` + read-back via `__setEffectParams`; `use_color_noise`/`clip_result_values` không có tương đương `AE.ADBE_Noise_FX` → honest-skip. Description + param docs note semantics. Verify 26.2.2: `apply_noise({node_id, amount_of_noise:50})` → `paramsApplied` chứa `amount_of_noise`(Intensity)=50; 2 bool (nếu truyền) trong `paramsSkipped`.
+
+**6 apply-fail — cần tester discovery:** `getVideoEffectByName` null nghĩa là display-name string sai trên 26.2.2 (đổi tên hoặc gỡ). Dev không đoán được. **Protocol:** tester chạy `list_available_effects` → grep tên chứa "Grid"/"Checkerboard"/"Cell"/"Paint"/"Write"/"Noise" → báo display name đúng (hoặc xác nhận đã gỡ). Dev sẽ update `getVideoEffectByName(<tên đúng>)` hoặc mark wrapper `available:false` với note.
+
+Sweep #39(b/c): rollout read-back helper cho ~108 wrapper còn lại (an toàn — chỉ thêm honest paramsSkipped). Verify pattern đã chứng minh.
+
 ### Hoãn / liên quan #140
 
 - Cùng class version-drift với #136/#137 nhưng ở tầng property thay vì sequence/clip resolution. Đây là lý do Phase 4 "runtime-verified on 25.4.1" KHÔNG carry sang 26.2.2 cho các effect bị Adobe migrate GPU.
