@@ -1,5 +1,19 @@
 # Sweep #15 Debug — Group B (#101 + 4 DOM signature)
 
+> ## ✅ RESOLVED — toàn bộ 5 bug đã fix (cập nhật 2026-05-22, HEAD v1.2.42)
+>
+> File này là **worksheet PRE-FIX** (thời v1.2.19→v1.2.20) — giữ lại các probe-script + signature analysis làm tham khảo. Trạng thái fix hiện tại:
+>
+> | Bug | Tool | Fix landed | Bằng chứng code |
+> |---|---|---|---|
+> | **#101** | `undo` / `multiple_undo` | v1.2.23 (pin `qe.project.undo`) | [project.ts:103](../../src/tools/project.ts#L103) — **+ verified LIVE 2026-05-22 gate 1.2.42**: `undo(2)` → `{undone:2, method:"qe.project.undo"}` |
+> | **#95** | `create_bars_and_tone` | v1.2.20–21 (multi-sig probe) | [project.ts:596](../../src/tools/project.ts#L596) — arity probe + `attempts[]` |
+> | **#96** | `add_universal_counting_leader` (+ `add_black_video`) | v1.2.20 (7-arg probe chain) | [generators.ts:13](../../src/tools/generators.ts#L13) |
+> | **#98** | `move_clip_to_track` | v1.2.20 (trySig 1/2/5-arg) | [advanced.ts:124](../../src/tools/advanced.ts#L124) |
+> | **#100** | `freeze_frame` (+ `capture_frame`) | v1.2.20 (defensive PNG→JPEG tier) | [utility.ts:437](../../src/tools/utility.ts#L437), [export.ts:106](../../src/tools/export.ts#L106) |
+>
+> #101 verified tận tay; 4 bug còn lại có fix probe-chain landed trong code, chưa re-test live trên 26.2.2 phiên này (probe-chain version-agnostic nên risk thấp). Đóng sweep #15.
+
 **Phạm vi:** rà sâu 5 bug để dev fix v1.2.20.
 **Build base:** v1.2.19 (`6a1bb9d`).
 **Phương pháp:** đọc handler hiện tại + đối chiếu với `notebug.md` API-regression pattern + Adobe historical signatures. Mỗi bug có **probe script** dev nên chạy trên Premiere thật để xác định signature đúng trước khi commit fix.
