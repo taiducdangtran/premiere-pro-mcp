@@ -3574,6 +3574,49 @@ Premiere 26.x migrate một số effect sang **GPU "Impact" family** với match
 
 **Repro:** apply_directional_blur({node_id, direction:45, blur_length:50}) trên 26.2.2 → `{applied:true}`; get_effect_properties → Angle=0, Amount=35 (default, KHÔNG phải 45/50). Pre-fix không có cách nào biết param bị drop ngoài đọc lại thủ công.
 
+### ✅ Đã fix (v1.2.38 sweep #38 dev response 2026-05-22)
+
+| # | Patch | File |
+|---|-------|------|
+| 🔴 #140 | Helper `__setEffectParams` + `__effectPropNames` ([src/bridge/script-builder.ts](../../src/bridge/script-builder.ts)) — match property theo **mảng alias** (legacy + Impact mới), `setValue`, read-back `getValue()` verify (scalar ±0.01, boolean 0/1, non-scalar OK nếu không throw). 5 wrapper convert (directional_blur, gaussian_blur, compound_blur, channel_blur, mosaic). Response mới: `{applied, paramsApplied[], paramsSkipped[], availablePropertyNames}`. Hết `applied:true` giả. | effects.ts + script-builder.ts |
+
+### ✅ Tester verify PASS (2026-05-22 live retest sau MCP reconnect, gate `mcpServerVersion: "1.2.38"`)
+
+**4/5 wrapper PASS — alias-match + read-back hoạt động:**
+
+| Wrapper | Set | paramsApplied | Independent read-back | Verdict |
+|---|---|---|---|:---:|
+| `apply_directional_blur` | direction=45, blur_length=50 | direction→**Angle=45**, blur_length→**Amount=50** | `get_effect_properties`: Angle=45, Amount=50 ✓ | ✅ PASS |
+| `apply_gaussian_blur` | blurriness=40 | blurriness→**Amount=40** | — | ✅ PASS |
+| `apply_compound_blur` | maximum_blur=50 | maximum_blur→**Blur Amount=50** | — | ✅ PASS |
+| `apply_channel_blur` | red_blurriness=25 | red_blurriness→**Red=25** | — | ✅ PASS |
+| `apply_mosaic` | h_blocks=30, v_blocks=20 | `paramsApplied: []`, **`paramsSkipped`** non-empty | (honest skip) | ⚠️ NEEDS HARD-MAP |
+
+**`apply_mosaic` — honest-failure signal hoạt động đúng thiết kế:** thay vì `applied:true` giả, response trả:
+```
+paramsSkipped: [
+  {param:"horizontal_blocks", reason:"no property matched displayName aliases [Horizontal Blocks, Horizontal]"},
+  {param:"vertical_blocks",   reason:"no property matched displayName aliases [Vertical Blocks, Vertical]"}
+]
+availablePropertyNames: ["Error occurred","Controls","","Seed","Shape","Num. Tiles","Angle",
+  "Distortion","Softness","Light Amount","Light Angle","Tile Height","Tile Roundness",
+  "Stroke Color","Stroke Amount","Opacity","","Controls","","Applied Version","",
+  "Sequence Width","Sequence Height","Sequence Pixel Ratio"]
+```
+
+**⚠️ Phát hiện quan trọng cho dev — Impact Mosaic là effect KHÁC HẲN, không chỉ đổi tên:** `AE.Impact_Mosaic_FX` không có "Horizontal/Vertical Blocks" + "Sharp Colors" của Mosaic legacy. Nó là **tiling-art effect**: `Shape`, `Num. Tiles` (1 count chung, KHÔNG split H/V), `Angle`, `Distortion`, `Softness`, `Light Amount`, `Light Angle`, `Tile Height`, `Tile Roundness`, `Stroke Color`, `Stroke Amount`, `Opacity`. 
+
+→ Mapping không 1-1: `horizontal_blocks`/`vertical_blocks` gần nhất là `Num. Tiles` (lossy — Impact dùng 1 tile count); `sharp_colors` không có tương đương. Dev cần quyết:
+- **Option A**: map cả `horizontal_blocks` + `vertical_blocks` → `Num. Tiles` (lossy, lấy 1 trong 2 hoặc max), drop `sharp_colors`.
+- **Option B**: redesign wrapper `apply_mosaic` cho param set Impact (Num. Tiles, Shape, Distortion, Tile Roundness...) — đúng semantics mới nhưng đổi API.
+- **Option C**: giữ honest-skip hiện tại + thêm note trong description "Mosaic semantics đổi trên Premiere 26 (tiling-art, không phải pixelate); dùng `Num. Tiles` qua apply_effect_with_properties".
+
+Khuyến nghị **A + C**: hard-map H/V → Num. Tiles để workflow blur-out face vẫn chạy, kèm note semantics.
+
+### ✅ Đã fix mosaic hard-map (v1.2.39 dev response 2026-05-22) — Option A+C
+
+[src/tools/effects.ts `apply_mosaic`](../../src/tools/effects.ts). Emit **cả 3 spec**: legacy `Horizontal Blocks` + `Vertical Blocks` (chạy trên Mosaic legacy nếu build cũ) **VÀ** Impact `Num. Tiles` = `Math.max(horizontal_blocks, vertical_blocks)` (chạy trên Impact Mosaic 26+). Build nào resolve thì spec tương ứng apply; spec không áp được sẽ honest-skip. `sharp_colors` không có tương đương Impact → honest-skip (đúng thiết kế). Description + param docs đã thêm note semantics đổi (Option C). **Cần tester verify 26.2.2**: `apply_mosaic({node_id, horizontal_blocks:30, vertical_blocks:20})` → expect `paramsApplied` chứa `num_tiles`(Num. Tiles)=30; `horizontal_blocks`/`vertical_blocks`/`sharp_colors` trong `paramsSkipped` (không có trên Impact) — lossy nhưng pixelation landed.
+
 ### Hoãn / liên quan #140
 
 - Cùng class version-drift với #136/#137 nhưng ở tầng property thay vì sequence/clip resolution. Đây là lý do Phase 4 "runtime-verified on 25.4.1" KHÔNG carry sang 26.2.2 cho các effect bị Adobe migrate GPU.

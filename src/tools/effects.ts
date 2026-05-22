@@ -929,25 +929,34 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
     apply_mosaic: {
       description:
         "Apply Mosaic (pixelate) effect — useful for blurring out faces, license plates, sensitive info, or for stylistic chunky-pixel look. " +
-        "Higher block count = finer pixels (less obscured).",
+        "Higher block count = finer pixels (less obscured). " +
+        "⚠️ Premiere 26+ note: Adobe replaced legacy Mosaic with the GPU 'Impact Mosaic', a tiling-art effect with a SINGLE tile count (no separate H/V) and no sharp-colors toggle. On 26+, horizontal_blocks/vertical_blocks map (lossy) to 'Num. Tiles' using the larger of the two so face/plate blur-out still works; sharp_colors has no equivalent and is honest-skipped (see paramsSkipped). For full Impact-Mosaic styling (Shape, Distortion, Tile Roundness, …) use apply_effect_with_properties.",
       parameters: {
         type: "object" as const,
         properties: {
           node_id: { type: "string", description: "Node ID of the video clip" },
-          horizontal_blocks: { type: "number", description: "Horizontal block count 1-1000 (lower = chunkier; default 10)" },
-          vertical_blocks: { type: "number", description: "Vertical block count 1-1000 (default 10)" },
-          sharp_colors: { type: "boolean", description: "Sharp colors (no anti-aliasing between blocks) (default false)" },
+          horizontal_blocks: { type: "number", description: "Horizontal block count 1-1000 (lower = chunkier; default 10). On Premiere 26+ Impact Mosaic this maps to 'Num. Tiles'." },
+          vertical_blocks: { type: "number", description: "Vertical block count 1-1000 (default 10). On Premiere 26+ Impact Mosaic there is no separate vertical count; the larger of horizontal/vertical drives 'Num. Tiles'." },
+          sharp_colors: { type: "boolean", description: "Sharp colors (no anti-aliasing between blocks) (default false). No equivalent on Premiere 26+ Impact Mosaic — honest-skipped there." },
         },
         required: ["node_id"],
       },
       handler: async (args: { node_id: string; horizontal_blocks?: number; vertical_blocks?: number; sharp_colors?: boolean }) => {
-        // Bug #140: Mosaic → AE.Impact_Mosaic_FX. Exact Impact prop names not yet
-        // captured by tester; legacy names first + likely aliases, read-back surfaces
-        // availablePropertyNames if Impact renamed them so the hard-map can be filled.
+        // Bug #140 (v1.2.38 → mosaic hard-map): legacy Mosaic has separate H/V block
+        // counts; Premiere 26's AE.Impact_Mosaic_FX is a different (tiling-art) effect
+        // with a single "Num. Tiles". Emit BOTH legacy specs AND an Impact "Num. Tiles"
+        // spec (= max of provided H/V, lossy) so whichever variant the build resolved
+        // gets the right value; the non-applicable specs honest-skip. sharp_colors has
+        // no Impact equivalent.
         const specs: string[] = [];
-        if (args.horizontal_blocks !== undefined) specs.push(`{ aliases: ["Horizontal Blocks","Horizontal"], value: ${args.horizontal_blocks}, label: "horizontal_blocks" }`);
-        if (args.vertical_blocks !== undefined) specs.push(`{ aliases: ["Vertical Blocks","Vertical"], value: ${args.vertical_blocks}, label: "vertical_blocks" }`);
-        if (args.sharp_colors !== undefined) specs.push(`{ aliases: ["Sharp Colors","Sharp Color"], value: ${args.sharp_colors ? "true" : "false"}, label: "sharp_colors" }`);
+        if (args.horizontal_blocks !== undefined) specs.push(`{ aliases: ["Horizontal Blocks"], value: ${args.horizontal_blocks}, label: "horizontal_blocks" }`);
+        if (args.vertical_blocks !== undefined) specs.push(`{ aliases: ["Vertical Blocks"], value: ${args.vertical_blocks}, label: "vertical_blocks" }`);
+        const tileVals = [args.horizontal_blocks, args.vertical_blocks].filter((v): v is number => v !== undefined);
+        if (tileVals.length > 0) {
+          const tiles = Math.max(...tileVals);
+          specs.push(`{ aliases: ["Num. Tiles"], value: ${tiles}, label: "num_tiles" }`);
+        }
+        if (args.sharp_colors !== undefined) specs.push(`{ aliases: ["Sharp Colors"], value: ${args.sharp_colors ? "true" : "false"}, label: "sharp_colors" }`);
 
         const script = buildToolScript(`
           app.enableQE();
