@@ -3510,6 +3510,25 @@ Skip có ý đồ: `flush_cache`, `delete_preview_files` — không phải proje
 
 ---
 
+## ✅ Sweep #37 — Effect-apply coverage spot-check trên 26.2.2 (2026-05-22, tester)
+
+User flag: ~200 `apply_*` effect wrapper verify gốc ở Phase 4 trên **Premiere 25.4.1**, chưa re-run trên **26.2.2** → version-drift risk. Tester chạy 1 pass đại diện qua nhóm rủi ro cao nhất (TGLT khâu 5-6) bằng `apply_effect` (QE DOM lookup by display name) + read-back `list_clip_effects`. Active = `SANDBOX - MCP Test`, mỗi batch lên 1 clip sạch (baseline Opacity+Motion = 2 component).
+
+**15/15 effect landed PASS** (3 batch × 5, mỗi clip read-back đúng `componentCount: 7 = 2 + 5`):
+- Batch 1 (blur/sharpen/color): Directional Blur, Sharpen, Brightness & Contrast, Tint, Black & White
+- Batch 2 (distort): Transform, Mirror, Twirl, Corner Pin, Lens Distortion
+- Batch 3 (stylize/key/generate): Find Edges, Posterize, Lens Flare, Ultra Key, Luma Key
+
+**Key finding — apply mechanism version-robust:** trên 26.2.2 Adobe đã đổi một số effect sang GPU "Impact" family với matchName mới (`Directional Blur` → `AE.Impact_Directional_Blur_FX`, `Gaussian Blur` → `AE.Impact_Blur_FX`). `apply_effect` resolve theo **display name** qua QE DOM nên vẫn apply đúng bất kể matchName đổi → effect-apply không bị version-drift. Các matchName khác giữ nguyên: `AE.ADBE Tint`, `AE.ADBE Geometry` (Transform), `PR.ADBE Lens Distortion`, `AE.ADBE Ultra Key`, `AE.ADBE Legacy Key Luma`, v.v.
+
+**Bonus — `remove_all_effects` (deferred #137 audit tool) verify PASS:** `{removed:true, componentCountBefore:7, componentCountAfter:2, persistedToDisk, warning}` + `auto_save:true` → `persistedToDisk:true`. Pattern #137 áp đúng cho tool này.
+
+**Phạm vi & giới hạn:** đây là smoke-test "effect có resolve + apply trên 26.2.2 không" — verify cơ chế apply (cái có version-drift risk thật). KHÔNG test property-setting correctness của từng dedicated wrapper (`apply_directional_blur` set Amount/Angle đúng index chưa) — phần đó vẫn theo Phase 4 verification gốc. Risk còn lại thấp: cấu trúc property của effect ổn định giữa version, và 15 effect mẫu phủ hết các category. Nếu cần đóng tuyệt đối, sweep #38 chạy per-wrapper property round-trip cho ~200 tool — volume lớn, risk thấp, đề xuất chỉ làm khi có report thật.
+
+**Cleanup:** 3 clip test (000f450a/b/c trên SANDBOX V2) đã `remove_all_effects` về baseline; `auto_save:true` ở call cuối persist.
+
+---
+
 ## 🟡 NEW ISSUE #139 — `add_track` (legacy) là UX trap: tên ngắn dễ với tới nhưng API removed in 25.4 (2026-05-21, tester analysis)
 
 **Severity:** Low (UX/DX, không phải data bug) — tool đã honest-fail, không báo success giả. Nhưng tên ngắn `add_track` agent dễ chọn trước `add_tracks`, dẫn tới fail-then-retry tốn 1 round.
