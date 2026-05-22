@@ -387,6 +387,64 @@ function __result(data) {
   return __jsonStringify({ success: true, data: data });
 }
 
+// Bug #140 (v1.2.38): Premiere 26.x migrated some effects to the GPU "Impact"
+// family, renaming property displayNames (Direction→Angle, Blurriness→Amount, …).
+// apply_* wrappers that matched a single legacy displayName silently dropped the
+// param on a migrated effect and still returned applied:true.
+// __setEffectParams matches each requested param by ANY of its alias displayNames
+// (legacy + known Impact name), sets it, then reads back to confirm the value
+// landed. Returns paramsApplied + paramsSkipped so the wrapper surfaces an honest
+// result regardless of which build / family the effect resolved to.
+//   comp:  effect component (clip.components[i])
+//   specs: array of { aliases:[String], value:Number|Boolean, label:String }
+function __setEffectParams(comp, specs) {
+  var applied = [];
+  var skipped = [];
+  for (var s = 0; s < specs.length; s++) {
+    var spec = specs[s];
+    var matchedProp = null;
+    var matchedName = null;
+    for (var p = 0; p < comp.properties.numItems && !matchedProp; p++) {
+      var dn = comp.properties[p].displayName;
+      for (var a = 0; a < spec.aliases.length; a++) {
+        if (dn === spec.aliases[a]) { matchedProp = comp.properties[p]; matchedName = dn; break; }
+      }
+    }
+    if (!matchedProp) {
+      skipped.push({ param: spec.label, reason: "no property matched displayName aliases [" + spec.aliases.join(", ") + "]" });
+      continue;
+    }
+    var threw = null;
+    try { matchedProp.setValue(spec.value, true); } catch (eSV) { threw = eSV.toString(); }
+    if (threw) {
+      skipped.push({ param: spec.label, property: matchedName, reason: "setValue threw: " + threw });
+      continue;
+    }
+    var after = null;
+    try { after = matchedProp.getValue(); } catch (eGV) {}
+    var landed;
+    if (typeof spec.value === "number" && typeof after === "number") {
+      landed = Math.abs(after - spec.value) < 0.01;
+    } else if (typeof spec.value === "boolean") {
+      var av = (after === true || after === 1) ? true : ((after === false || after === 0) ? false : null);
+      landed = (av === null) ? true : (av === spec.value);
+    } else {
+      landed = true; // non-scalar (array/color) — setValue didn't throw, can't strict-verify
+    }
+    if (landed) applied.push({ param: spec.label, property: matchedName, value: after });
+    else skipped.push({ param: spec.label, property: matchedName, reason: "value did not persist (after=" + after + ", target=" + spec.value + ")" });
+  }
+  return { paramsApplied: applied, paramsSkipped: skipped };
+}
+
+function __effectPropNames(comp) {
+  var names = [];
+  for (var p = 0; p < comp.properties.numItems; p++) {
+    try { names.push(comp.properties[p].displayName); } catch (e) {}
+  }
+  return names;
+}
+
 // Bug #137 family (v1.2.37): every destructive op should call this with the
 // payload it would have returned. The helper appends persistedToDisk + warning
 // + saveError fields, and (when autoSave is true) calls app.project.save()

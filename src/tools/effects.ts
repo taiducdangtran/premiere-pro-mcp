@@ -702,9 +702,11 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
         required: ["node_id"],
       },
       handler: async (args: { node_id: string; direction?: number; blur_length?: number }) => {
-        const setLines: string[] = [];
-        if (args.direction !== undefined) setLines.push(`if (n === "Direction") prop.setValue(${args.direction}, true);`);
-        if (args.blur_length !== undefined) setLines.push(`if (n === "Blur Length") prop.setValue(${args.blur_length}, true);`);
+        // Bug #140: GPU "Impact" migration renamed props (Direction→Angle, Blur Length→Amount).
+        // Match by alias + read-back verify via __setEffectParams.
+        const specs: string[] = [];
+        if (args.direction !== undefined) specs.push(`{ aliases: ["Direction","Angle"], value: ${args.direction}, label: "direction" }`);
+        if (args.blur_length !== undefined) specs.push(`{ aliases: ["Blur Length","Amount"], value: ${args.blur_length}, label: "blur_length" }`);
 
         const script = buildToolScript(`
           app.enableQE();
@@ -728,19 +730,18 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
             qeClip.addVideoEffect(eff);
           }
 
+          var __specs = [${specs.join(", ")}];
+          var __pres = { paramsApplied: [], paramsSkipped: [] };
           for (var j = 0; j < clip.components.numItems; j++) {
             var comp = clip.components[j];
             if (comp.displayName === "Directional Blur") {
-              for (var p = 0; p < comp.properties.numItems; p++) {
-                var prop = comp.properties[p];
-                var n = prop.displayName;
-                ${setLines.join("\n                ")}
-              }
+              __pres = __setEffectParams(comp, __specs);
+              if (__pres.paramsSkipped.length > 0) __pres.availablePropertyNames = __effectPropNames(comp);
               break;
             }
           }
 
-          return __result({ applied: !already, clipName: clip.name });
+          return __result({ applied: !already, clipName: clip.name, paramsApplied: __pres.paramsApplied, paramsSkipped: __pres.paramsSkipped, availablePropertyNames: __pres.availablePropertyNames });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -877,13 +878,14 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { node_id: string; blurriness?: number; blur_dimensions?: string; repeat_edge_pixels?: boolean }) => {
         const dirMap: Record<string, number> = { "Horizontal and Vertical": 1, "Horizontal": 2, "Vertical": 3 };
-        const setLines: string[] = [];
-        if (args.blurriness !== undefined) setLines.push(`if (n === "Blurriness") prop.setValue(${args.blurriness}, true);`);
+        // Bug #140: Gaussian Blur → AE.Impact_Blur_FX renames "Blurriness"→"Amount".
+        const specs: string[] = [];
+        if (args.blurriness !== undefined) specs.push(`{ aliases: ["Blurriness","Amount"], value: ${args.blurriness}, label: "blurriness" }`);
         if (args.blur_dimensions !== undefined) {
           const d = dirMap[args.blur_dimensions];
-          if (d) setLines.push(`if (n === "Blur Dimensions") prop.setValue(${d}, true);`);
+          if (d) specs.push(`{ aliases: ["Blur Dimensions","Dimensions"], value: ${d}, label: "blur_dimensions" }`);
         }
-        if (args.repeat_edge_pixels !== undefined) setLines.push(`if (n === "Repeat Edge Pixels") prop.setValue(${args.repeat_edge_pixels}, true);`);
+        if (args.repeat_edge_pixels !== undefined) specs.push(`{ aliases: ["Repeat Edge Pixels"], value: ${args.repeat_edge_pixels ? "true" : "false"}, label: "repeat_edge_pixels" }`);
 
         const script = buildToolScript(`
           app.enableQE();
@@ -907,19 +909,18 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
             qeClip.addVideoEffect(eff);
           }
 
+          var __specs = [${specs.join(", ")}];
+          var __pres = { paramsApplied: [], paramsSkipped: [] };
           for (var j = 0; j < clip.components.numItems; j++) {
             var comp = clip.components[j];
             if (comp.displayName === "Gaussian Blur") {
-              for (var p = 0; p < comp.properties.numItems; p++) {
-                var prop = comp.properties[p];
-                var n = prop.displayName;
-                ${setLines.join("\n                ")}
-              }
+              __pres = __setEffectParams(comp, __specs);
+              if (__pres.paramsSkipped.length > 0) __pres.availablePropertyNames = __effectPropNames(comp);
               break;
             }
           }
 
-          return __result({ applied: !already, clipName: clip.name });
+          return __result({ applied: !already, clipName: clip.name, paramsApplied: __pres.paramsApplied, paramsSkipped: __pres.paramsSkipped, availablePropertyNames: __pres.availablePropertyNames });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -940,10 +941,13 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
         required: ["node_id"],
       },
       handler: async (args: { node_id: string; horizontal_blocks?: number; vertical_blocks?: number; sharp_colors?: boolean }) => {
-        const setLines: string[] = [];
-        if (args.horizontal_blocks !== undefined) setLines.push(`if (n === "Horizontal Blocks") prop.setValue(${args.horizontal_blocks}, true);`);
-        if (args.vertical_blocks !== undefined) setLines.push(`if (n === "Vertical Blocks") prop.setValue(${args.vertical_blocks}, true);`);
-        if (args.sharp_colors !== undefined) setLines.push(`if (n === "Sharp Colors") prop.setValue(${args.sharp_colors}, true);`);
+        // Bug #140: Mosaic → AE.Impact_Mosaic_FX. Exact Impact prop names not yet
+        // captured by tester; legacy names first + likely aliases, read-back surfaces
+        // availablePropertyNames if Impact renamed them so the hard-map can be filled.
+        const specs: string[] = [];
+        if (args.horizontal_blocks !== undefined) specs.push(`{ aliases: ["Horizontal Blocks","Horizontal"], value: ${args.horizontal_blocks}, label: "horizontal_blocks" }`);
+        if (args.vertical_blocks !== undefined) specs.push(`{ aliases: ["Vertical Blocks","Vertical"], value: ${args.vertical_blocks}, label: "vertical_blocks" }`);
+        if (args.sharp_colors !== undefined) specs.push(`{ aliases: ["Sharp Colors","Sharp Color"], value: ${args.sharp_colors ? "true" : "false"}, label: "sharp_colors" }`);
 
         const script = buildToolScript(`
           app.enableQE();
@@ -967,19 +971,18 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
             qeClip.addVideoEffect(eff);
           }
 
+          var __specs = [${specs.join(", ")}];
+          var __pres = { paramsApplied: [], paramsSkipped: [] };
           for (var j = 0; j < clip.components.numItems; j++) {
             var comp = clip.components[j];
             if (comp.displayName === "Mosaic") {
-              for (var p = 0; p < comp.properties.numItems; p++) {
-                var prop = comp.properties[p];
-                var n = prop.displayName;
-                ${setLines.join("\n                ")}
-              }
+              __pres = __setEffectParams(comp, __specs);
+              if (__pres.paramsSkipped.length > 0) __pres.availablePropertyNames = __effectPropNames(comp);
               break;
             }
           }
 
-          return __result({ applied: !already, clipName: clip.name });
+          return __result({ applied: !already, clipName: clip.name, paramsApplied: __pres.paramsApplied, paramsSkipped: __pres.paramsSkipped, availablePropertyNames: __pres.availablePropertyNames });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -8458,10 +8461,11 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
         stretch_map_to_fit?: boolean;
         invert_blur?: boolean;
       }) => {
-        const setLines: string[] = [];
-        if (args.maximum_blur !== undefined) setLines.push(`if (n === "Maximum Blur") prop.setValue(${args.maximum_blur}, true);`);
-        if (args.stretch_map_to_fit !== undefined) setLines.push(`if (n === "Stretch Map to Fit") prop.setValue(${args.stretch_map_to_fit ? "true" : "false"}, true);`);
-        if (args.invert_blur !== undefined) setLines.push(`if (n === "Invert Blur") prop.setValue(${args.invert_blur ? "true" : "false"}, true);`);
+        // Bug #140: Compound Blur → AE.Impact_Compound_Blur_FX renames "Maximum Blur"→"Blur Amount".
+        const specs: string[] = [];
+        if (args.maximum_blur !== undefined) specs.push(`{ aliases: ["Maximum Blur","Blur Amount"], value: ${args.maximum_blur}, label: "maximum_blur" }`);
+        if (args.stretch_map_to_fit !== undefined) specs.push(`{ aliases: ["Stretch Map to Fit"], value: ${args.stretch_map_to_fit ? "true" : "false"}, label: "stretch_map_to_fit" }`);
+        if (args.invert_blur !== undefined) specs.push(`{ aliases: ["Invert Blur"], value: ${args.invert_blur ? "true" : "false"}, label: "invert_blur" }`);
 
         const script = buildToolScript(`
           app.enableQE();
@@ -8485,19 +8489,18 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
             qeClip.addVideoEffect(eff);
           }
 
+          var __specs = [${specs.join(", ")}];
+          var __pres = { paramsApplied: [], paramsSkipped: [] };
           for (var j = 0; j < clip.components.numItems; j++) {
             var comp = clip.components[j];
             if (comp.displayName === "Compound Blur") {
-              for (var p = 0; p < comp.properties.numItems; p++) {
-                var prop = comp.properties[p];
-                var n = prop.displayName;
-                ${setLines.join("\n                ")}
-              }
+              __pres = __setEffectParams(comp, __specs);
+              if (__pres.paramsSkipped.length > 0) __pres.availablePropertyNames = __effectPropNames(comp);
               break;
             }
           }
 
-          return __result({ applied: !already, clipName: clip.name });
+          return __result({ applied: !already, clipName: clip.name, paramsApplied: __pres.paramsApplied, paramsSkipped: __pres.paramsSkipped, availablePropertyNames: __pres.availablePropertyNames });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -8733,13 +8736,15 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
         repeat_edge_pixels?: boolean;
         blur_dimensions?: number;
       }) => {
-        const setLines: string[] = [];
-        if (args.red_blurriness !== undefined) setLines.push(`if (n === "Red Blurriness") prop.setValue(${args.red_blurriness}, true);`);
-        if (args.green_blurriness !== undefined) setLines.push(`if (n === "Green Blurriness") prop.setValue(${args.green_blurriness}, true);`);
-        if (args.blue_blurriness !== undefined) setLines.push(`if (n === "Blue Blurriness") prop.setValue(${args.blue_blurriness}, true);`);
-        if (args.alpha_blurriness !== undefined) setLines.push(`if (n === "Alpha Blurriness") prop.setValue(${args.alpha_blurriness}, true);`);
-        if (args.repeat_edge_pixels !== undefined) setLines.push(`if (n === "Repeat Edge Pixels") prop.setValue(${args.repeat_edge_pixels ? "true" : "false"}, true);`);
-        if (args.blur_dimensions !== undefined) setLines.push(`if (n === "Blur Dimensions") prop.setValue(${Math.round(args.blur_dimensions)}, true);`);
+        // Bug #140: Channel Blur → AE.Impact_Channel_Blur_FX renames
+        // "Red/Green/Blue Blurriness"→"Red/Green/Blue".
+        const specs: string[] = [];
+        if (args.red_blurriness !== undefined) specs.push(`{ aliases: ["Red Blurriness","Red"], value: ${args.red_blurriness}, label: "red_blurriness" }`);
+        if (args.green_blurriness !== undefined) specs.push(`{ aliases: ["Green Blurriness","Green"], value: ${args.green_blurriness}, label: "green_blurriness" }`);
+        if (args.blue_blurriness !== undefined) specs.push(`{ aliases: ["Blue Blurriness","Blue"], value: ${args.blue_blurriness}, label: "blue_blurriness" }`);
+        if (args.alpha_blurriness !== undefined) specs.push(`{ aliases: ["Alpha Blurriness","Alpha"], value: ${args.alpha_blurriness}, label: "alpha_blurriness" }`);
+        if (args.repeat_edge_pixels !== undefined) specs.push(`{ aliases: ["Repeat Edge Pixels"], value: ${args.repeat_edge_pixels ? "true" : "false"}, label: "repeat_edge_pixels" }`);
+        if (args.blur_dimensions !== undefined) specs.push(`{ aliases: ["Blur Dimensions","Dimensions"], value: ${Math.round(args.blur_dimensions)}, label: "blur_dimensions" }`);
 
         const script = buildToolScript(`
           app.enableQE();
@@ -8763,19 +8768,18 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
             qeClip.addVideoEffect(eff);
           }
 
+          var __specs = [${specs.join(", ")}];
+          var __pres = { paramsApplied: [], paramsSkipped: [] };
           for (var j = 0; j < clip.components.numItems; j++) {
             var comp = clip.components[j];
             if (comp.displayName === "Channel Blur") {
-              for (var p = 0; p < comp.properties.numItems; p++) {
-                var prop = comp.properties[p];
-                var n = prop.displayName;
-                ${setLines.join("\n                ")}
-              }
+              __pres = __setEffectParams(comp, __specs);
+              if (__pres.paramsSkipped.length > 0) __pres.availablePropertyNames = __effectPropNames(comp);
               break;
             }
           }
 
-          return __result({ applied: !already, clipName: clip.name });
+          return __result({ applied: !already, clipName: clip.name, paramsApplied: __pres.paramsApplied, paramsSkipped: __pres.paramsSkipped, availablePropertyNames: __pres.availablePropertyNames });
         `);
         return sendCommand(script, bridgeOptions);
       },

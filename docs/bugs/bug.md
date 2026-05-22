@@ -3529,6 +3529,69 @@ User flag: ~200 `apply_*` effect wrapper verify gốc ở Phase 4 trên **Premie
 
 ---
 
+## 🔴 NEW BUG #140 — GPU "Impact" migration breaks per-wrapper property-setting (silent param drop) (2026-05-22, sweep #38 tester)
+
+**Severity:** High — false-positive class. Affected `apply_*` wrapper land effect (component xuất hiện) nhưng **mọi property value bị drop im lặng**, wrapper vẫn trả `{applied:true}`. Editor/agent tưởng đã set blur=50 nhưng clip giữ default → sai visual mà không có signal.
+
+**Root cause:** Phase 4 wrapper match property theo **displayName string** rồi `setValue`:
+```js
+// apply_directional_blur handler (src/tools/effects.ts)
+if (n === "Direction") prop.setValue(direction, true);
+if (n === "Blur Length") prop.setValue(blur_length, true);
+...
+return __result({ applied: !already, clipName: clip.name });  // KHÔNG read-back giá trị
+```
+Premiere 26.x migrate một số effect sang **GPU "Impact" family** với matchName mới VÀ **property displayName đổi**. DOM component (cái wrapper iterate) phơi tên Impact mới → `if (n === "Direction")` không bao giờ khớp → `setValue` không chạy → param giữ default. Wrapper không read-back nên trả `applied:true` giả.
+
+**Đã xác nhận live (Premiere 26.2.2 build 3, gate mcpServerVersion 1.2.37):**
+
+| Wrapper | Set | matchName 26.2.2 | Property thật | Read-back | Verdict |
+|---|---|---|---|---|:---:|
+| `apply_directional_blur` | direction=45, blur_length=50 | `AE.Impact_Directional_Blur_FX` | "Angle"/"Amount" | Angle=0, Amount=35 (default) | ❌ FAIL |
+| `apply_gaussian_blur` | blurriness=40 | `AE.Impact_Blur_FX` | "Amount" | Amount=20 (default) | ❌ FAIL |
+| `apply_compound_blur` | maximum_blur=50 | `AE.Impact_Compound_Blur_FX` | "Blur Amount" | Blur Amount=10 (default) | ❌ FAIL |
+| `apply_channel_blur` | red_blurriness=25 | `AE.Impact_Channel_Blur_FX` | "Red"/"Green"/"Blue" | Red=0 (default) | ❌ FAIL |
+| `apply_camera_blur` | percent_blur=40 | `AE.ADBE Camera Blur` (legacy) | "Percent Blur" | Percent Blur=40 | ✅ PASS |
+| `apply_fast_blur` | blurriness=30 | `AE.ADBE Fast Blur` (legacy) | "Blurriness" | Blurriness=30 | ✅ PASS |
+| `apply_sharpen` | sharpen_amount=30 | `AE.ADBE Sharpen` (legacy) | "Sharpen Amount" | Sharpen Amount=30 | ✅ PASS |
+| `apply_tint` | amount_to_tint=60 | `AE.ADBE Tint` (legacy) | "Amount to Tint" | Amount to Tint=60 | ✅ PASS |
+
+**Impact-migrated subset đã định danh (broken)** — quét 52 high-use effect, DOM matchName sau khi apply:
+- `Gaussian Blur` → `AE.Impact_Blur_FX`
+- `Directional Blur` → `AE.Impact_Directional_Blur_FX`
+- `Compound Blur` → `AE.Impact_Compound_Blur_FX`
+- `Channel Blur` → `AE.Impact_Channel_Blur_FX`
+- `Mosaic` → `AE.Impact_Mosaic_FX`
+
+**Lưu ý phương pháp:** matchName chỉ swap sang Impact **khi apply** — `qe.project.getVideoEffectByName(name).matchName` (registry-query) VÀ QE `component.matchName` đều báo legacy name; chỉ **DOM `clip.components[i].matchName`** (path wrapper dùng để set property) mới phơi `AE.Impact_*`. Migration **selective** (Camera/Fast Blur KHÔNG migrate, Gaussian/Directional/Compound/Channel/Mosaic CÓ) → không đoán được, phải apply + đọc DOM.
+
+**Scope chưa quét hết:** 52/114 effect đã quét (nhóm high-use color/distort/blur/key/stylize). Chưa quét: VR family (VR Blur/Sharpen/Glow/De-Noise — khả năng cao GPU Impact), một số generator. Nhưng **fix generic không phụ thuộc danh sách** (xem dưới) nên enumeration đầy đủ là thứ yếu.
+
+**Hướng fix (generic, khuyến nghị):** sửa template wrapper để **read-back-verify sau setValue** — không phụ thuộc biết trước effect nào Impact:
+1. Sau khi `setValue`, đọc lại `prop.getValue()` so với target. Nếu KHÔNG có property nào khớp displayName được set (param bị drop), surface `paramsApplied: [...]` + `paramsSkipped: [{param, reason:"no matching property displayName on this build"}]` + danh sách `availablePropertyNames` thực tế.
+2. Đổi `applied:true` thành phản ánh đúng: `{applied:true, paramsApplied:[...], paramsSkipped:[...]}` — effect land nhưng param drop thì agent thấy `paramsSkipped` non-empty → biết cần fix.
+3. **Tốt hơn:** map cả displayName cũ LẪN mới cho các Impact effect đã biết (Direction→Angle, Blur Length→Amount, Blurriness→Amount, Maximum Blur→Blur Amount, Red Blurriness→Red, ...). Kết hợp với (1) làm safety net cho effect Impact chưa biết.
+
+**Repro:** apply_directional_blur({node_id, direction:45, blur_length:50}) trên 26.2.2 → `{applied:true}`; get_effect_properties → Angle=0, Amount=35 (default, KHÔNG phải 45/50). Pre-fix không có cách nào biết param bị drop ngoài đọc lại thủ công.
+
+### Hoãn / liên quan #140
+
+- Cùng class version-drift với #136/#137 nhưng ở tầng property thay vì sequence/clip resolution. Đây là lý do Phase 4 "runtime-verified on 25.4.1" KHÔNG carry sang 26.2.2 cho các effect bị Adobe migrate GPU.
+- Sweep #39 đề xuất: (a) quét nốt VR + generator family tìm thêm Impact migrant; (b) áp fix generic read-back cho toàn bộ ~114 wrapper template; (c) hard-map displayName cũ→mới cho 5 (+ effect mới tìm) đã biết.
+- `remove_all_effects` xử lý 52 effect stacked trong 1 call (54→2 component) — robust, verify PASS phụ.
+
+### ✅ Đã fix (v1.2.38 sweep #38 dev response 2026-05-22)
+
+Generic helper + alias hard-map cho 5 effect Impact-migrated confirmed-broken.
+
+- **Helper `__setEffectParams(comp, specs)` + `__effectPropNames(comp)`** ([src/bridge/script-builder.ts](../../src/bridge/script-builder.ts)): match property theo **mảng alias displayName** (legacy + Impact mới), `setValue`, rồi **read-back `getValue()` verify** giá trị landed (scalar so sánh ±0.01; boolean so 0/1; non-scalar coi như OK nếu setValue không throw). Trả `paramsApplied[]` + `paramsSkipped[]`.
+- **5 wrapper convert** ([src/tools/effects.ts](../../src/tools/effects.ts)): `apply_directional_blur` (Direction→Angle, Blur Length→Amount), `apply_gaussian_blur` (Blurriness→Amount), `apply_compound_blur` (Maximum Blur→Blur Amount), `apply_channel_blur` (Red/Green/Blue Blurriness→Red/Green/Blue), `apply_mosaic` (legacy + guess alias, read-back surface nếu Impact đổi tên).
+- **Response shape mới**: `{applied, clipName, paramsApplied:[{param,property,value}], paramsSkipped:[{param,reason}], availablePropertyNames}` — `paramsSkipped` non-empty + `availablePropertyNames` = signal trung thực cho agent (hết false `applied:true`). Đây là fix recommendation (1)+(3) gộp.
+- **Scope v1.2.38**: chỉ 5 effect confirmed-broken + helper. Rollout read-back cho toàn bộ ~114 wrapper là **sweep #39** (theo cadence: verify pattern trên 5 trước, rồi mới blind-rollout). `apply_mosaic` Impact prop name chưa rõ → read-back sẽ surface `availablePropertyNames` để tester báo lại cho hard-map chính xác.
+- **Cần tester verify trên 26.2.2**: `apply_directional_blur({node_id, direction:45, blur_length:50})` → expect `paramsApplied` chứa direction(Angle)=45 + blur_length(Amount)=50, `paramsSkipped` empty. Repeat cho 4 effect còn lại.
+
+---
+
 ## 🟡 NEW ISSUE #139 — `add_track` (legacy) là UX trap: tên ngắn dễ với tới nhưng API removed in 25.4 (2026-05-21, tester analysis)
 
 **Severity:** Low (UX/DX, không phải data bug) — tool đã honest-fail, không báo success giả. Nhưng tên ngắn `add_track` agent dễ chọn trước `add_tracks`, dẫn tới fail-then-retry tốn 1 round.
