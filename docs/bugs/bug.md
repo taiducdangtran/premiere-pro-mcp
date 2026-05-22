@@ -3703,7 +3703,9 @@ Thay vì blind-rollout read-back cho ~108 wrapper (polish, rủi ro cơ học), 
 
 ### ✅ Đã fix (v1.2.42 dev response 2026-05-22)
 
-[src/tools/advanced.ts `remove_all_effects`](../../src/tools/advanced.ts) — sau `qeClip.removeEffects()`, fallback loop per-component (đúng path `remove_effect_by_name` dùng thành công): iterate components ngược, gọi `qeClip.getComponentAt(i).remove()` cho mọi component KHÔNG nội tại (giữ lại intrinsic: Motion, Opacity, Time Remapping, Volume, Channel Volume, Panner), read-back verify từng lần remove làm count tụt. Response thêm `fallbackRemoved` (số component fallback gỡ được) + `fallbackStuck` (displayName không gỡ nổi); honest-fail `__error` cũng surface `fallbackStuck`. Read-back semantics giữ nguyên — vẫn không claim success nếu count không tụt dưới baseline. **Cần tester verify gate 1.2.42:** clip chỉ có Lumetri Color → `remove_all_effects` → expect `{removed:true, fallbackRemoved:1, componentCountAfter < before}`.
+[src/tools/advanced.ts `remove_all_effects`](../../src/tools/advanced.ts) — sau `qeClip.removeEffects()`, fallback loop per-component (đúng path `remove_effect_by_name` dùng thành công): iterate components ngược, gọi `qeClip.getComponentAt(i).remove()` cho mọi component KHÔNG nội tại (giữ lại intrinsic: Motion, Opacity, Time Remapping, Volume, Channel Volume, Panner), read-back verify từng lần remove làm count tụt. Response thêm `fallbackRemoved` (số component fallback gỡ được) + `fallbackStuck` (displayName không gỡ nổi); honest-fail `__error` cũng surface `fallbackStuck`. Read-back semantics giữ nguyên — vẫn không claim success nếu count không tụt dưới baseline.
+
+**✅ Tester verify PASS (2026-05-22 live, gate `mcpServerVersion: 1.2.42`, Premiere 26.2.2 build 3, SANDBOX - MCP Test):** clip C7984.MP4 (baseline Opacity+Motion) → `apply_effect("Lumetri Color")` → 3 component (`AE.ADBE Lumetri` xác nhận qua `list_clip_effects`) → `remove_all_effects` → `{removed:true, componentCountBefore:3, componentCountAfter:2, fallbackRemoved:1, fallbackStuck:[]}` (Lumetri gỡ qua fallback, Opacity+Motion giữ nguyên). `undo(2)` trả clip về baseline 2 component. Fix đóng #141.
 
 ### Hoãn / liên quan #140
 
