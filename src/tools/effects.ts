@@ -8069,20 +8069,30 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
           var qeClip = __getQEClip(result);
           if (!qeClip) return __error("QE clip not found");
 
+          // Sweep #39a fix: Premiere 26+ renamed legacy "Linear Wipe" → "Linear Wipe (Legacy)"
+          // (the bare name now belongs to a GPU effect). Resolve against both names so the
+          // wrapper works on 25.4.1 and 26.2.2.
+          var __names = ["Linear Wipe (Legacy)", "Linear Wipe"];
+          function __hasName(dn) { for (var x = 0; x < __names.length; x++) { if (dn === __names[x]) return true; } return false; }
+
           var clip = result.clip;
           var already = false;
           for (var i = 0; i < clip.components.numItems; i++) {
-            if (clip.components[i].displayName === "Linear Wipe") { already = true; break; }
+            if (__hasName(clip.components[i].displayName)) { already = true; break; }
           }
           if (!already) {
-            var eff = qe.project.getVideoEffectByName("Linear Wipe");
-            if (!eff || !eff.name) return __error("Linear Wipe effect not found");
+            var eff = null;
+            for (var e = 0; e < __names.length; e++) {
+              eff = qe.project.getVideoEffectByName(__names[e]);
+              if (eff && eff.name) break;
+            }
+            if (!eff || !eff.name) return __error("Linear Wipe effect not found (tried: " + __names.join(", ") + ")");
             qeClip.addVideoEffect(eff);
           }
 
           for (var j = 0; j < clip.components.numItems; j++) {
             var comp = clip.components[j];
-            if (comp.displayName === "Linear Wipe") {
+            if (__hasName(comp.displayName)) {
               for (var p = 0; p < comp.properties.numItems; p++) {
                 var prop = comp.properties[p];
                 var n = prop.displayName;
@@ -8427,20 +8437,29 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
           var qeClip = __getQEClip(result);
           if (!qeClip) return __error("QE clip not found");
 
+          // Sweep #39a fix: Premiere 26+ renamed legacy "Magnify" → "Magnify (Legacy)".
+          // Resolve against both names so the wrapper works on 25.4.1 and 26.2.2.
+          var __names = ["Magnify (Legacy)", "Magnify"];
+          function __hasName(dn) { for (var x = 0; x < __names.length; x++) { if (dn === __names[x]) return true; } return false; }
+
           var clip = result.clip;
           var already = false;
           for (var i = 0; i < clip.components.numItems; i++) {
-            if (clip.components[i].displayName === "Magnify") { already = true; break; }
+            if (__hasName(clip.components[i].displayName)) { already = true; break; }
           }
           if (!already) {
-            var eff = qe.project.getVideoEffectByName("Magnify");
-            if (!eff || !eff.name) return __error("Magnify effect not found");
+            var eff = null;
+            for (var e = 0; e < __names.length; e++) {
+              eff = qe.project.getVideoEffectByName(__names[e]);
+              if (eff && eff.name) break;
+            }
+            if (!eff || !eff.name) return __error("Magnify effect not found (tried: " + __names.join(", ") + ")");
             qeClip.addVideoEffect(eff);
           }
 
           for (var j = 0; j < clip.components.numItems; j++) {
             var comp = clip.components[j];
-            if (comp.displayName === "Magnify") {
+            if (__hasName(comp.displayName)) {
               for (var p = 0; p < comp.properties.numItems; p++) {
                 var prop = comp.properties[p];
                 var n = prop.displayName;

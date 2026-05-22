@@ -3615,7 +3615,13 @@ Khuyến nghị **A + C**: hard-map H/V → Num. Tiles để workflow blur-out f
 
 ### ✅ Đã fix mosaic hard-map (v1.2.39 dev response 2026-05-22) — Option A+C
 
-[src/tools/effects.ts `apply_mosaic`](../../src/tools/effects.ts). Emit **cả 3 spec**: legacy `Horizontal Blocks` + `Vertical Blocks` (chạy trên Mosaic legacy nếu build cũ) **VÀ** Impact `Num. Tiles` = `Math.max(horizontal_blocks, vertical_blocks)` (chạy trên Impact Mosaic 26+). Build nào resolve thì spec tương ứng apply; spec không áp được sẽ honest-skip. `sharp_colors` không có tương đương Impact → honest-skip (đúng thiết kế). Description + param docs đã thêm note semantics đổi (Option C). **Cần tester verify 26.2.2**: `apply_mosaic({node_id, horizontal_blocks:30, vertical_blocks:20})` → expect `paramsApplied` chứa `num_tiles`(Num. Tiles)=30; `horizontal_blocks`/`vertical_blocks`/`sharp_colors` trong `paramsSkipped` (không có trên Impact) — lossy nhưng pixelation landed.
+[src/tools/effects.ts `apply_mosaic`](../../src/tools/effects.ts). Emit **cả 3 spec**: legacy `Horizontal Blocks` + `Vertical Blocks` (chạy trên Mosaic legacy nếu build cũ) **VÀ** Impact `Num. Tiles` = `Math.max(horizontal_blocks, vertical_blocks)` (chạy trên Impact Mosaic 26+). Build nào resolve thì spec tương ứng apply; spec không áp được sẽ honest-skip. `sharp_colors` không có tương đương Impact → honest-skip (đúng thiết kế). Description + param docs đã thêm note semantics đổi (Option C).
+
+**✅ Tester verify PASS (2026-05-22, gate 1.2.40):** `apply_mosaic({horizontal_blocks:30, vertical_blocks:20})` → `paramsApplied:[{num_tiles → Num. Tiles = 30}]` (= max(30,20)), `paramsSkipped:[horizontal_blocks, vertical_blocks]` (không có trên Impact). Pixelation landed, lossy đúng như thiết kế.
+
+### ✅ Đã fix + verify apply_noise (v1.2.40) — hard-map Intensity
+
+`apply_noise` alias `amount_of_noise → ["Amount of Noise","Intensity"]` + read-back; `use_color_noise`/`clip_result_values` honest-skip trên `AE.ADBE_Noise_FX`. **✅ Tester verify PASS (gate 1.2.40):** `apply_noise({amount_of_noise:50})` → `paramsApplied:[{amount_of_noise → Intensity = 50}]`, no skip.
 
 ### ✅ Sweep #39(a) — Quét VR + generator family (2026-05-22, tester live trên 26.2.2, gate 1.2.38)
 
@@ -3627,8 +3633,18 @@ Khuyến nghị **A + C**: hard-map H/V → Num. Tiles để workflow blur-out f
 - matchName thật `AE.ADBE_Noise_FX` (gạch dưới, effect MỚI); props thật `Intensity, Shadows, Midtones, Highlights, Saturation, Blend Mode, Master`
 - Wrapper kỳ vọng `Amount of Noise, Use Color Noise, Clip Result Values` → trượt hết. Cần hard-map + read-back (chưa trong 5+1 đã convert).
 
-**B) 6 wrapper apply-fail (honest error) — effect không resolve trên 26.2.2:**
-`Grid`, `Checkerboard`, `Cell Pattern`, `Paint Bucket`, `Write-on`, `Noise HLS` → `apply_effect` trả `__error: "Effect not found"`. `getVideoEffectByName(<display name>)` null. Severity thấp (không false-positive) nhưng wrapper vô dụng. Dev cần tên đúng 26.2.2 hoặc mark unavailable.
+**B) Apply-fail (honest error) — MỞ RỘNG 6 → 31 qua registry cross-ref:**
+`list_available_effects()` trên 26.2.2 trả 134 effect (authoritative QE registry). Cross-ref 114 tên wrapper target → **31 không exact-match**. Phát hiện then chốt: Adobe **đổi tên legacy effect thêm hậu tố "(Legacy)"** và nhường tên trống cho GPU mới ("Gaussian Blur (Legacy)" #73 ↔ "Gaussian Blur" #104 = Impact, etc).
+
+Chia 2 nhóm:
+- **🟢 Easy-fix — chỉ cần đổi tên trong `getVideoEffectByName` (effect VẪN CÓ dưới hậu tố "(Legacy)"):** verify live PASS:
+  - `apply_magnify`: "Magnify" → **"Magnify (Legacy)"** (apply_effect xác nhận resolve ✓)
+  - `apply_linear_wipe`: "Linear Wipe" → **"Linear Wipe (Legacy)"** (✓)
+  - **✅ Đã fix (v1.2.41 dev response 2026-05-22):** cả 2 wrapper resolve theo **mảng tên** `["X (Legacy)", "X"]` (try Legacy trước, fallback tên cũ) cho cả `getVideoEffectByName` lẫn component displayName match → robust trên 25.4.1 lẫn 26.2.2. Props không đổi. Cần tester re-verify gate 1.2.41.
+- **🟠 Genuinely absent — không có trong QE registry 26.2.2 (29 effect):** `apply_effect("Solarize")` xác nhận "Effect not found". Danh sách: Arithmetic, Bevel Alpha, Bevel Edges, Calculations, Cell Pattern, Checkerboard, Circle, Compound Arithmetic, Convolution Kernel, Dust & Scratches, Ellipse, Emboss, Eyedropper Fill, Grid, Median (Legacy), Noise Alpha, Noise HLS, Noise HLS Auto, Non Red Key, Paint Bucket, Radial Shadow, Radial Wipe, Remove Matte, Solarize, Solid Composite, Texturize, Threshold, Venetian Blinds, Write-on.
+  - **Caveat:** `list_available_effects` dùng QE DOM — có thể không liệt kê category "Obsolete" (PP 2024+ ẩn legacy effects mặc định). Effect có thể vẫn applicable qua **matchName** thay vì displayName. Dev nên thử apply-by-matchName cho nhóm này trước khi mark unavailable; nếu matchName cũng fail → `available:false` + note workaround (dùng UI hoặc effect thay thế GPU mới).
+
+**Bonus — 27 effect GPU MỚI chưa có wrapper** (cơ hội feature, không phải bug): Bokeh Blur, Camera Shake, Channel Mix, Clone, Echo Glow, Edge Glow, Focus Blur, Glint, Gradient, Grow, Light Leaks, Logo Cutout, Long Shadow, Move, RGB Split, Rounded Crop, 3D Rotate, Shrink, Spacer, Spin, Stroke, Vignette, Volumetric Rays, Wiggle, Wonder Glow, Auto Align, Track Matte Key. Nhiều cái (Vignette, Stroke, RGB Split, Long Shadow, Light Leaks) cực hợp workflow TGLT — đề xuất wrap ở sweep riêng.
 
 **C) OK — props khớp wrapper:** Lens Flare (`AE.ADBE Lens Flare`), Lightning (`AE.ADBE Lightning`), Ramp (`AE.ADBE Ramp`), VR Blur (`AE.Mettle SkyBox Blur`), VR Digital Glitch (`AE.Mettle SkyBox Digital Glitch`), VR Projection (`AE.ADBE VR Projection`).
 
