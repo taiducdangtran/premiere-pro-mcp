@@ -192,7 +192,8 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
     remove_all_effects: {
       description:
         "Remove ALL effects from a clip. Uses QE DOM. " +
-        "Bug #137 family (v1.2.37): read-back verifies the component count dropped (to the fixed-effects baseline) and refuses cross-seq via __findClipForMutation. Surfaces `persistedToDisk` + optional `auto_save`.",
+        "Bug #137 family (v1.2.37): read-back verifies the component count dropped (to the fixed-effects baseline) and refuses cross-seq via __findClipForMutation. Surfaces `persistedToDisk` + optional `auto_save`. " +
+        "Bug #141 (v1.2.42): `qeClip.removeEffects()` leaves Lumetri Color (and some GPU components) behind — handler now falls back to per-component QE removal for any non-intrinsic component still present, mirroring `remove_effect_by_name`.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -228,15 +229,48 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           var afterCount = 0;
           try { afterCount = result.clip.components.numItems; } catch (eAC) {}
 
-          if (afterCount >= beforeCount) {
-            return __error({ reason: "remove_all_effects: read-back failed — component count did not drop", clipName: result.clip.name, componentCountBefore: beforeCount, componentCountAfter: afterCount });
+          // Bug #141: qeClip.removeEffects() leaves some components behind (confirmed:
+          // Lumetri Color [AE.ADBE Lumetri]). Fall back to the per-component QE removal
+          // mechanism (same path remove_effect_by_name uses successfully) for every
+          // non-intrinsic component still present. Intrinsic/fixed effects (Motion,
+          // Opacity, Time Remapping, Volume, ...) are not removable and must be kept.
+          var INTRINSIC = {
+            "Motion": 1, "Opacity": 1, "Time Remapping": 1,
+            "Volume": 1, "Channel Volume": 1, "Panner": 1
+          };
+          var fallbackRemoved = 0;
+          var fallbackStuck = [];
+          for (var i = afterCount - 1; i >= 0; i--) {
+            var dn = "";
+            try { dn = result.clip.components[i].displayName; } catch (eDN) {}
+            if (!dn || INTRINSIC[dn]) continue;
+            try {
+              var qeComp = qeClip.getComponentAt(i);
+              if (qeComp) {
+                var cBefore = result.clip.components.numItems;
+                qeComp.remove();
+                if (result.clip.components.numItems < cBefore) {
+                  fallbackRemoved++;
+                } else {
+                  fallbackStuck.push(dn);
+                }
+              }
+            } catch (eRm) { fallbackStuck.push(dn); }
+          }
+          var finalCount = afterCount;
+          try { finalCount = result.clip.components.numItems; } catch (eFC) {}
+
+          if (finalCount >= beforeCount) {
+            return __error({ reason: "remove_all_effects: read-back failed — component count did not drop", clipName: result.clip.name, componentCountBefore: beforeCount, componentCountAfter: finalCount, fallbackStuck: fallbackStuck });
           }
 
           return __finalizeDestructive({
             removed: true,
             clipName: result.clip.name,
             componentCountBefore: beforeCount,
-            componentCountAfter: afterCount
+            componentCountAfter: finalCount,
+            fallbackRemoved: fallbackRemoved,
+            fallbackStuck: fallbackStuck
           }, ${autoSave ? "true" : "false"});
         `);
         return sendCommand(script, bridgeOptions);

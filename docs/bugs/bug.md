@@ -3681,6 +3681,30 @@ Chia 2 nhóm:
 
 **(4) 27 GPU effect mới — feature, sweep riêng:** Vignette, Stroke, RGB Split, Long Shadow, Light Leaks… (hợp TGLT). Không phải bug.
 
+### ✅ Sweep #39(b) — Read-only param-drop verify 56 untested wrapper (2026-05-22, tester live 1.2.40)
+
+Thay vì blind-rollout read-back cho ~108 wrapper (polish, rủi ro cơ học), tester chạy **read-only sweep** xác minh premise "các wrapper còn lại không silent-drop": apply 56 untested-present effect (qua `apply_effect`) → đọc DOM matchName bằng script fresh → flag `Impact_*`/`_FX`.
+
+**Kết quả: 56/56 đều legacy** (`AE.ADBE *` / `PR.ADBE *` / `AE.Mettle SkyBox *`). **ZERO Impact/replaced.** → Premise được **xác nhận bằng dữ liệu**, không còn suy luận. Silent-param-drop class (#140) chốt giới hạn đúng 6 effect: Gaussian/Directional/Compound/Channel Blur + Mosaic + Noise — tất cả đã fix (v1.2.38–40).
+
+**Kết luận:** quyết định dừng blind-rollout #39(b) của dev là **đúng + verified**. Read-back rollout cho 108 wrapper còn lại = polish thuần (không vá bug sống), để dành làm theo nhu cầu thật. Effect-suite khâu 5-6 sạch param-drift trên 26.2.2.
+
+(Method note: bulk-apply nhiều effect trong 1 execute_extendscript với 1 DOM clip reference → stale read; phải apply per-MCP-call rồi đọc script fresh. Lặp lại bài học sweep #39a.)
+
+## 🟠 NEW BUG #141 — `remove_all_effects` không gỡ được Lumetri Color (capability gap, honest-fail)
+
+**Severity:** Medium — honest-fail (read-back verify đúng, trả `__error: "component count did not drop"`, KHÔNG false-positive), nhưng tool không hoàn thành chức năng "remove ALL" khi clip có Lumetri Color.
+
+**Repro (26.2.2, gate 1.2.40):** clip có `Lumetri Color [AE.ADBE Lumetri]` → `remove_all_effects` → `{__error, componentCountBefore:3, componentCountAfter:3}` (Lumetri kẹt lại). Nhưng `remove_effect_by_name({effect_name:"Lumetri Color"})` trên CÙNG clip → `{removed:1, componentsBefore:3, componentsAfter:2}` ✓.
+
+**Root cause:** 2 tool dùng QE removal mechanism khác nhau. `remove_effect_by_name` xử lý Lumetri đúng; `remove_all_effects` loop QE removeVideoEffect bỏ sót/không gỡ được Lumetri Color (có thể Lumetri add qua path khác, hoặc QE bulk-remove skip nó). 
+
+**Hướng fix:** `remove_all_effects` nên dùng cùng mechanism với `remove_effect_by_name` (gỡ theo tên/component lặp lại tới khi count về baseline), hoặc fallback sang per-name removal cho component QE bulk bỏ sót. Read-back đã đúng (honest-fail) nên không nguy hiểm — chỉ là gap chức năng. Phát hiện trong lúc cleanup 48 clip của sweep #39b (chỉ 2 clip có Lumetri kẹt; còn lại 46 sạch bình thường).
+
+### ✅ Đã fix (v1.2.42 dev response 2026-05-22)
+
+[src/tools/advanced.ts `remove_all_effects`](../../src/tools/advanced.ts) — sau `qeClip.removeEffects()`, fallback loop per-component (đúng path `remove_effect_by_name` dùng thành công): iterate components ngược, gọi `qeClip.getComponentAt(i).remove()` cho mọi component KHÔNG nội tại (giữ lại intrinsic: Motion, Opacity, Time Remapping, Volume, Channel Volume, Panner), read-back verify từng lần remove làm count tụt. Response thêm `fallbackRemoved` (số component fallback gỡ được) + `fallbackStuck` (displayName không gỡ nổi); honest-fail `__error` cũng surface `fallbackStuck`. Read-back semantics giữ nguyên — vẫn không claim success nếu count không tụt dưới baseline. **Cần tester verify gate 1.2.42:** clip chỉ có Lumetri Color → `remove_all_effects` → expect `{removed:true, fallbackRemoved:1, componentCountAfter < before}`.
+
 ### Hoãn / liên quan #140
 
 - Cùng class version-drift với #136/#137 nhưng ở tầng property thay vì sequence/clip resolution. Đây là lý do Phase 4 "runtime-verified on 25.4.1" KHÔNG carry sang 26.2.2 cho các effect bị Adobe migrate GPU.
@@ -3721,6 +3745,10 @@ Generic helper + alias hard-map cho 5 effect Impact-migrated confirmed-broken.
 - Cân nhắc tìm QE DOM path khác cho delete_track (giống cách `add_tracks` dùng QE thành công) — có thể `qeSeq.removeVideoTrack`/variant nào đó chưa probe. Sweep #38 đề xuất investigate.
 
 **Repro:** 2026-05-21, Premiere 26.2.2 build 3. `add_track({track_type:"video", count:1})` → `{available:false, added:0, totalTracks:4, note:"add_track API removed in 25.4 — both insertVideoTrackAt/insertAudioTrackAt and seq.addTracks unavailable. Workaround: use the add_tracks tool (variant) or right-click the track header in UI."}`. `add_tracks({video_tracks:1})` → `{added:true, videoTracks:1}`.
+
+### ✅ Đã fix — Option 1 soft-deprecate (v1.2.42 dev response 2026-05-22)
+
+[src/tools/tracks.ts `add_track`](../../src/tools/tracks.ts) — description giờ mở đầu bằng banner `⚠️ DEPRECATED on Premiere 25.4+ (#139)` + trỏ sang `add_tracks` (QE DOM path verified). Runtime behavior KHÔNG đổi (vẫn honest-fail `{available:false, added:0}`) → zero-risk. Agent đọc description sẽ né `add_track` trước khi gọi, cắt round-trip fail-then-retry. `delete_track` là symmetric case (API removed) — track delete qua MCP vẫn chỉ làm được trong UI.
 
 ---
 

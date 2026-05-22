@@ -4,6 +4,57 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.42] - 2026-05-22 — Sweep #39 closeout: `remove_all_effects` Lumetri gap (#141) + `add_track` soft-deprecate (#139)
+
+The #140 effect-migration class (silent param-drop on Premiere 26 GPU "Impact" effects) is closed and verified: sweep #39(b) applied all 56 untested `apply_*` wrappers and read DOM `matchName` fresh — 56/56 resolved to legacy effects (`AE.ADBE *` / `PR.ADBE *` / `AE.Mettle SkyBox *`), zero Impact/replaced. The silent-param-drop premise is now confirmed by data, not inference; the class is bounded to exactly 6 effects (Gaussian/Directional/Compound/Channel Blur + Mosaic + Noise), all fixed in 1.2.38–1.2.40. This release ships the two remaining open findings from the sweep.
+
+### Fixed
+
+- **`remove_all_effects` cannot remove Lumetri Color (#141)** — `qeClip.removeEffects()` leaves Lumetri Color (`AE.ADBE Lumetri`, and possibly other GPU components) behind, so a clip carrying only Lumetri returned `__error` with the component count never dropping, while `remove_effect_by_name("Lumetri Color")` on the same clip removed it fine. The handler now falls back to the same per-component QE removal path `remove_effect_by_name` uses: after `removeEffects()` it iterates the remaining components backwards and calls `qeClip.getComponentAt(i).remove()` for every non-intrinsic component (intrinsic/fixed effects — Motion, Opacity, Time Remapping, Volume, Channel Volume, Panner — are kept), read-back verifying each removal actually dropped the count. The success response adds `fallbackRemoved` (count cleared by the fallback) and `fallbackStuck` (display names that resisted removal); the honest-fail `__error` path now also surfaces `fallbackStuck`. Read-back semantics unchanged — still refuses to claim success unless the count genuinely drops below baseline.
+
+### Changed
+
+- **`add_track` soft-deprecated (#139)** — the legacy single-track tool's underlying API (`insertVideoTrackAt`/`insertAudioTrackAt` + `seq.addTracks`) was removed in Premiere 25.4+, so the tool honest-fails with `{available:false, added:0}` on 25.4.1/26.2.2. Its short name made agents reach for it before the working `add_tracks`, wasting a fail-then-retry round-trip. The description now leads with a `⚠️ DEPRECATED on Premiere 25.4+` banner pointing at `add_tracks`; runtime behavior is unchanged (zero risk) — agents reading the description avoid the trap up front. (`delete_track` is the symmetric removed-API case; track delete via MCP remains UI-only.)
+
+## [1.2.41] - 2026-05-22 — Sweep #39(a) easy-fix: `apply_magnify` / `apply_linear_wipe` "(Legacy)" rename (#140 family)
+
+Premiere 26 renamed several legacy effects with a `(Legacy)` suffix and gave the bare name to a new GPU effect (e.g. "Gaussian Blur (Legacy)" vs. "Gaussian Blur" = Impact). `apply_magnify` and `apply_linear_wipe` resolved by the old bare name and so failed `getVideoEffectByName` on 26.2.2.
+
+### Fixed
+
+- **`apply_magnify` / `apply_linear_wipe` name resolution (#140 family)** — both wrappers now resolve against an array of names `["X (Legacy)", "X"]` (try the `(Legacy)` form first, fall back to the legacy bare name) for both `getVideoEffectByName` and component displayName matching, so they work on 25.4.1 and 26.2.2. Effect properties unchanged.
+
+## [1.2.40] - 2026-05-22 — Sweep #39 response: `apply_noise` hard-map Intensity (#140 family)
+
+### Fixed
+
+- **`apply_noise` silent param drop (#140 family)** — on 26.2.2 Noise migrated to a new effect (`AE.ADBE_Noise_FX`) whose properties are `Intensity, Shadows, Midtones, Highlights, Saturation, Blend Mode, Master` — the wrapper's expected `Amount of Noise / Use Color Noise / Clip Result Values` displayNames all missed, dropping every value while still returning `applied:true`. Now aliases `amount_of_noise → ["Amount of Noise", "Intensity"]` and read-back-verifies via the `__setEffectParams` helper; `use_color_noise` / `clip_result_values` have no equivalent on the new effect and honest-skip into `paramsSkipped`. Verified 26.2.2: `apply_noise({amount_of_noise:50})` → `paramsApplied` Intensity=50.
+
+## [1.2.39] - 2026-05-22 — Sweep #38 response: `apply_mosaic` Impact hard-map (#140 family)
+
+### Fixed
+
+- **`apply_mosaic` silent param drop (#140 family)** — `Mosaic` migrated to `AE.Impact_Mosaic_FX`, a tiling-art effect with no `Horizontal/Vertical Blocks` (its properties are `Shape, Num. Tiles, Angle, Distortion, Softness, …`). The wrapper now emits three specs: legacy `Horizontal Blocks` + `Vertical Blocks` (for older builds) **and** Impact `Num. Tiles = max(horizontal_blocks, vertical_blocks)` (for 26+, lossy — Impact uses a single tile count). Whichever spec resolves applies; the rest honest-skip. `sharp_colors` has no Impact equivalent and honest-skips. Description/param docs note the changed semantics. Verified 26.2.2: `apply_mosaic({horizontal_blocks:30, vertical_blocks:20})` → `Num. Tiles=30`.
+
+## [1.2.38] - 2026-05-22 — NEW BUG #140: GPU "Impact" migration silent param drop — generic read-back fix
+
+Premiere 26.x silently swaps some effects to a GPU "Impact" family with a new `matchName` **and** renamed property displayNames, visible only via DOM `clip.components[i].matchName` (QE/registry still report the legacy name). Phase-4 wrappers matched a single legacy displayName then `setValue` with no read-back, so on 26.2.2 the property match missed, the value was dropped, and the wrapper still returned `applied:true` — a false-positive class affecting blur/mosaic-family wrappers.
+
+### Fixed
+
+- **`__setEffectParams` + `__effectPropNames` helpers** ([src/bridge/script-builder.ts](src/bridge/script-builder.ts)) — match each property against an **array of alias displayNames** (legacy + Impact), `setValue`, then read-back `getValue()` verify the landed value (scalar ±0.01, boolean 0/1, non-scalar OK if no throw). Returns `paramsApplied[]` / `paramsSkipped[]` so a dropped param surfaces honestly instead of a fake `applied:true`.
+- **5 wrappers converted** ([src/tools/effects.ts](src/tools/effects.ts)) — `apply_directional_blur` (Direction→Angle, Blur Length→Amount), `apply_gaussian_blur` (Blurriness→Amount), `apply_compound_blur` (Maximum Blur→Blur Amount), `apply_channel_blur` (Red/Green/Blue Blurriness→Red/Green/Blue), `apply_mosaic`. New response shape `{applied, clipName, paramsApplied[], paramsSkipped[], availablePropertyNames}`. Verified PASS on 26.2.2.
+
+## [1.2.35] - 2026-05-21 — Sweep #31–#33 response: cross-seq + destructive read-back hardening (#136–#138)
+
+Consolidated entry (per-tool detail in [docs/bugs/bug.md](docs/bugs/bug.md) sweeps #34–#37).
+
+### Fixed
+
+- **#136 cross-seq refusal** — timeline-mutation tools now refuse operations against a clip in a non-active sequence via `__findClipForMutation` instead of silently acting on the wrong sequence.
+- **#137 destructive read-back** — destructive tools (`delete_marker`, `remove_all_effects`, …) read back the change and surface `persistedToDisk` + a warning when the mutation is in-memory only, with optional `auto_save`.
+- **#138 `newItemNodeId` standardization** — create-artifact tools return a consistent `newItemNodeId` / `newItemName` shape.
+
 ## [1.2.34] - 2026-05-20 — Sweep #30 response: `remove_transition` false-negative — per-track DOM bypass (#130)
 
 Tester-discovered bypass. The handler was giving up after `qeClip.removeTransition` / `qeClip.removeTransitionAt` / per-clip `clip.transitionIn/Out.remove()` all returned unavailable, and reported `removed:false, available:false` with a note pinning the breakage on Premiere 25.4. The tester verified a working DOM path the probe-chain never tried: `track.transitions[i].remove(false, false)` (per-track array, not per-clip property). Symmetric counterpart of the false-positive sweep (#125-#129) — same root cause class (probe-chain coverage gap), but instead of fake success it produced a false failure that blocked the tool entirely.

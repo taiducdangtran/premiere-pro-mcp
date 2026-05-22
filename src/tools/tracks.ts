@@ -4,7 +4,9 @@ import { sendCommand, BridgeOptions } from "../bridge/file-bridge.js";
 export function getTrackTools(bridgeOptions: BridgeOptions) {
   return {
     add_track: {
-      description: "Add a new video or audio track to the active sequence",
+      description:
+        "⚠️ DEPRECATED on Premiere 25.4+ (#139): the underlying API (insertVideoTrackAt/insertAudioTrackAt + seq.addTracks) was removed — this tool honest-fails with `{available:false, added:0}` on 25.4.1/26.2.2. Use `add_tracks` instead (QE DOM path, verified working). Kept only as a legacy alias for older hosts. " +
+        "Add a new video or audio track to the active sequence.",
       parameters: {
         type: "object" as const,
         properties: {
