@@ -3510,3 +3510,28 @@ Skip có ý đồ: `flush_cache`, `delete_preview_files` — không phải proje
 
 ---
 
+## 🟡 NEW ISSUE #139 — `add_track` (legacy) là UX trap: tên ngắn dễ với tới nhưng API removed in 25.4 (2026-05-21, tester analysis)
+
+**Severity:** Low (UX/DX, không phải data bug) — tool đã honest-fail, không báo success giả. Nhưng tên ngắn `add_track` agent dễ chọn trước `add_tracks`, dẫn tới fail-then-retry tốn 1 round.
+
+**Bối cảnh:** có 2 tool tạo track trong sequence:
+- **`add_track`** (cũ) — thêm 1 track. Trên Premiere 25.4+ Adobe gỡ API tool này gọi (`insertVideoTrackAt`/`insertAudioTrackAt` + `seq.addTracks`) → luôn trả `{available:false, added:0, note:"add_track API removed in 25.4..."}`. Vô dụng trên 25.4+/26.2.2.
+- **`add_tracks`** (mới hơn) — thêm nhiều track đa loại (video/audio/mono/5.1) cùng lúc qua QE DOM. Tester verify chạy bình thường trên 26.2.2: `add_tracks({video_tracks:1})` → `{added:true, videoTracks:1, ...}`.
+
+**Nghịch lý UX:** agent gọi `add_track` (tên ngắn, match intent "add a track" trực tiếp hơn) → fail; phải tự đọc note rồi chuyển sang `add_tracks`. Bẫy này tốn 1 round-trip + thought-token mỗi lần agent mới gặp.
+
+**3 hướng xử lý (chờ tester-driven quyết):**
+1. **Soft-deprecate** (an toàn nhất, khuyến nghị mặc định): chỉ sửa tool description của `add_track` — thêm `"⚠️ DEPRECATED on Premiere 25.4+: API removed. Use add_tracks instead."` lên ĐẦU description. Không đổi code chạy. Agent đọc description sẽ tự né trước khi gọi → tiết kiệm round-trip mà zero risk. Có thể kèm prefix tên hiển thị hoặc giữ honest-fail note như fallback.
+2. **Hard redirect**: làm `add_track` ngầm gọi `add_tracks({video_tracks:1})` hoặc `{audio_tracks:1}` tùy `track_type`, để nó "sống lại". Đổi hành vi thật → cần test mapping param (`track_type:"video"` → `video_tracks:1`, `"audio"` → `audio_tracks:1`; còn `count` → số tương ứng). Rủi ro phá flow cũ nếu có caller dựa vào honest-fail.
+3. **Để nguyên**: honest-fail đã rõ ràng (không false-positive), agent gặp fail tự đọc note chuyển. Chi phí: 1 round-trip mỗi agent mới.
+
+**Khuyến nghị:** **option 1 (soft-deprecate)** — rẻ nhất, zero-risk, cắt được round-trip lãng phí. Nâng cấp option 2 chỉ khi tester thực sự vướng nhiều lần.
+
+**Liên quan:** `delete_track` cũng API-removed trên 25.4+ (honest-fail `{available:false, deleted:false, note:"...right-click track header in UI"}` — verify sweep #36). Tức là **round-trip add/delete track qua MCP không khả thi** trên 26.2.2; chỉ `add_tracks` (add) hoạt động, không có tool delete tương ứng chạy được. Cần:
+- Ghi note "track add/delete via MCP limited — add via add_tracks, delete via Premiere UI" vào skill `tglt-project-setup` cho editor.
+- Cân nhắc tìm QE DOM path khác cho delete_track (giống cách `add_tracks` dùng QE thành công) — có thể `qeSeq.removeVideoTrack`/variant nào đó chưa probe. Sweep #38 đề xuất investigate.
+
+**Repro:** 2026-05-21, Premiere 26.2.2 build 3. `add_track({track_type:"video", count:1})` → `{available:false, added:0, totalTracks:4, note:"add_track API removed in 25.4 — both insertVideoTrackAt/insertAudioTrackAt and seq.addTracks unavailable. Workaround: use the add_tracks tool (variant) or right-click the track header in UI."}`. `add_tracks({video_tracks:1})` → `{added:true, videoTracks:1}`.
+
+---
+
