@@ -3661,7 +3661,25 @@ Chia 2 nhóm:
 
 **6 apply-fail — cần tester discovery:** `getVideoEffectByName` null nghĩa là display-name string sai trên 26.2.2 (đổi tên hoặc gỡ). Dev không đoán được. **Protocol:** tester chạy `list_available_effects` → grep tên chứa "Grid"/"Checkerboard"/"Cell"/"Paint"/"Write"/"Noise" → báo display name đúng (hoặc xác nhận đã gỡ). Dev sẽ update `getVideoEffectByName(<tên đúng>)` hoặc mark wrapper `available:false` với note.
 
-Sweep #39(b/c): rollout read-back helper cho ~108 wrapper còn lại (an toàn — chỉ thêm honest paramsSkipped). Verify pattern đã chứng minh.
+### 🔜 Sweep #39 — NEXT STEPS (open, 2026-05-22)
+
+**Quyết định:** KHÔNG blind-rollout read-back cho 108 wrapper (polish, không phải bug-fix — diminishing returns + rủi ro cơ học vào lõi khâu 5-6). NHƯNG premise "108 còn lại đang chạy đúng" là **suy luận chưa verify** — Noise là phản ví dụ (không Impact, không thuộc cluster blur/mosaic, vẫn bị thay-thầm). Mới verify property-setting ~10/108. → Trước khi đóng #39, **chạy read-only param-drop sweep để biến inferred-clean → verified-clean** (chi phí ~0: không hand-edit, không ship, không retest cycle).
+
+**(1) Read-only param-drop sweep — 60 wrapper chưa verify** (tester-driven):
+- Method: re-find clip **fresh** sau mỗi apply (tránh stale `clip.components`). Apply giá trị đặc trưng (42/77) → read lại → giữ default/lệch = FAIL (silent drop). Ưu tiên scalar; non-scalar (color/point) đánh dấu riêng.
+- **Ưu tiên 1 (color grading khâu 6):** apply_brightness_contrast, apply_levels, apply_gamma_correction, apply_proc_amp, apply_asc_cdl, apply_cineon_converter, apply_color_pass, apply_color_replace, apply_invert, apply_color_space_transform, apply_sdr_conform, apply_video_limiter, apply_color_emboss
+- **Ưu tiên 1 (distort/transform khâu 5):** apply_transform, apply_corner_pin, apply_mirror, apply_twirl, apply_spherize, apply_wave_warp, apply_turbulent_displace, apply_offset, apply_lens_distortion, apply_basic_3d, apply_vector_motion, apply_replicate, apply_crop_mask, apply_edge_feather
+- **Ưu tiên 2 (key/matte):** apply_color_key, apply_luma_key, apply_extract, apply_drop_shadow
+- **Ưu tiên 2 (stylize/generate):** apply_find_edges, apply_posterize, apply_posterize_time, apply_brush_strokes, apply_roughen_edges, apply_strobe_light, apply_alpha_glow, apply_block_dissolve, apply_gradient_wipe, apply_4color_gradient, apply_alpha_adjust, apply_lighting_effects
+- **Ưu tiên 2 (blur/time/utility):** apply_unsharp_mask, apply_pixel_motion_blur, apply_echo, apply_timewarp, apply_reduce_interlace_flicker, apply_rolling_shutter_repair, apply_auto_reframe, apply_clip_name_burn_in, apply_timecode_burn_in
+- **Ưu tiên 3 (VR — #39a mới verify apply, chưa verify set-param):** apply_vr_chromatic_aberrations, apply_vr_color_gradients, apply_vr_de_noise, apply_vr_fractal_noise, apply_vr_glow, apply_vr_plane_to_sphere, apply_vr_rotate_sphere, apply_vr_sharpen
+- **Decision tree:** 0 FAIL → premise verified, đóng #39 sạch, defer rollout với confidence. Có FAIL → Noise-class ẩn, dev hard-map **targeted** từng cái (alias + read-back, cadence Mosaic/Noise) — vẫn KHÔNG blind-rollout 108.
+
+**(2) Verify v1.2.41 easy-fix** (gate 1.2.41): apply_magnify + apply_linear_wipe resolve "(Legacy)" name + param landed.
+
+**(3) 29 genuinely-absent — theo nhu cầu, không quét mù:** khi workflow cần effect cụ thể (vd Checkerboard/Write-on), thử apply-by-matchName cho riêng nó; fail → `available:false` + note.
+
+**(4) 27 GPU effect mới — feature, sweep riêng:** Vignette, Stroke, RGB Split, Long Shadow, Light Leaks… (hợp TGLT). Không phải bug.
 
 ### Hoãn / liên quan #140
 
