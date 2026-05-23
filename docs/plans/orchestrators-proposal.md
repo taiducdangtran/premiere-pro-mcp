@@ -1,6 +1,18 @@
-# Orchestrator Wrappers — Proposal (Phase 3, "senior producer" tier)
+# Orchestrator Wrappers — Phase 3, "senior producer" tier
 
-> **Trạng thái:** PROPOSAL — chờ editor (ĐỨC / HUY DƯƠNG / PVH) validate trước khi code.
+> **Trạng thái:** ✅ **ALL 4 SHIPPED + VERIFY-LIVE PASS v1.2.49 (2026-05-23, Premiere 26.2.2)**.
+> Build cả 4 theo decision của user: "Build cả 4" (defaults accepted, no editor interview pre-approval).
+> Verify-live trên sequence sandbox "SANDBOX - MCP Test" (clone của production):
+>
+> | # | Orchestrator | Verify result |
+> |---|---|---|
+> | 2 | `apply_chapter_transition` | ✅ PASS — Cross Dissolve fallback (Impact C-Push không cài), BGM duck 3 key (102.94→0dB, 103.24→-3dB, 103.54→0dB) đúng V-shape |
+> | 4 | `finalize_audio_chain` | ✅ PASS — 5/5 effect resolved bare name (no rename needed), 10 effects áp 2 dialogue clip, 4/5 critical params set (denoise Amount/dereverb Amount/deesser Threshold/limiter Maximum Amplitude), BGM duck 7 keyframe (1 skip vì clip start=0 → pre-ramp -0.3s ngoài BGM range — correct edge-case handling) |
+> | 1 | `build_intro_sequence` | ✅ PASS (error-path) — invalid title path → title step `placed:false, error:"importMGT returned null"`, 4 other steps skip clean; best-effort architecture verified |
+> | 3 | `split_for_vertical_delivery` | ✅ PASS — Auto Reframe tạo "SANDBOX - MCP Test - 9:16 VERIFY" tại 1080×1920, motion=slower; master sequence preserved (active không bị switch); cleanup `delete_project_item` 4→3 sequences |
+>
+> **Cleanup status:** vertical sequence verify-residue đã xoá. Effects/transitions/keyframes thêm vào sandbox để lại (sandbox = testing surface, user re-clone từ production khi cần). "Bars and Tone" item từ Sweep #40 vẫn còn (zombie deleteBin) — user xoá tay trong Project panel UI.
+>
 > **Ngày tạo:** 2026-05-23 (after editor-feedback Sprint 1+2 closed, v1.2.48)
 > **Bối cảnh:** Tầng wrapper hiện tại = "1 ý đồ → 1 call" (callout, cut-to-beat, MC look...). Tầng tiếp theo: "1 cảnh/sequence → 1 call" — gom các pattern editor LẶP LẠI từ dữ liệu thật.
 > **Source data:** [catalog/style-profile.json](/Volumes/Hi/#EDITOR/Premiere%20Pro/Premiere%20MCP%20Video%20Editor/MOGRT%20and%20Library/catalog/style-profile.json) (411 project analyzed) + tglt-* skills (pain points from interviews) + 9 wrapper đã ship.
