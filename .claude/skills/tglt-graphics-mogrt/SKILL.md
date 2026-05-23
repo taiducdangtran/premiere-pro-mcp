@@ -308,5 +308,5 @@ ae-mcp: render_composition(
 - `~/after-effects-mcp/plans.md` — full pipeline status (Phase 0–3), lessons,
   production-flow records.
 - `~/after-effects-mcp/bugs.md` — bug history.
-- 11 tool MCP mới (3 P0 + 4 P1 + 3 P2 + 4 P3 = 14 tổng) — discoverable qua
+- 14 tool MCP mới (3 P0 + 4 P1 + 3 P2 + 4 P3) — discoverable qua
   `mcp__ae-mcp__*` prefix khi MCP server reconnect.
