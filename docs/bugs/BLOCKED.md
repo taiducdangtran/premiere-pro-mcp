@@ -15,8 +15,26 @@
 - **Workaround:** Wrapper honest-fail với hint. Editor dùng Premiere UI: File → New → Universal Counting Leader.
 - **Reference:** [archive/bug.md](archive/bug.md) sweep #40.
 
-### Time Remapping keyframe API gone (Premiere 25.4+, re-verified 26.2.2 spike 2026-05-23)
-- **Probe status:** spike 2026-05-23 trên Premiere 26.2.2 confirm Adobe đã gỡ Time Remap component khỏi clip components list (chỉ Motion + Opacity intrinsic còn lại). DOM `clip.timeRemapEnabled` / `clip.enableTimeRemap` / `clip.timeRemap` đều undefined. QE `qeClip.enableTimeRemap` / `qeClip.setTimeRemap` đều undefined. `qe.project.getVideoEffectByName("Time Remapping")` resolve được nhưng đó chỉ là effect lookup, không phải toggle time-remap mode.
+### Multicam editing API gone — verified Premiere 26.2.2 spike 2026-05-23
+- **Premiere version probed:** `app.version` returned `"26.2.2"` (host hiện tại của user, không phải 25.4). Regression này theo log codebase có từ 25.4 (xem [archive/notebug.md](archive/notebug.md)) — spike 2026-05-23 confirm 26.2.2 KHÔNG restore.
+- **Probe output:** Adobe đã gỡ TOÀN BỘ multicam ExtendScript API:
+  - DOM: `app.project.createNewMulticamSource` / `newMulticamSource` / `createMulticam` / `multicamCreate` / `syncClipsByAudio` / `syncByAudio` / `autoSyncClips` → ALL undefined
+  - QE: same names → ALL undefined; scan 11 candidate names (`createNewMulticam`, `mergeClipsByAudio`, `alignByAudio`, etc.) → ZERO match
+  - Clip-level: `clip.multicamCamera` / `setMulticamCamera` / `flatten` / `isMulticam` → ALL undefined
+  - QE clip-level: `qeClip.setMulticamCamera` / `flattenMulticam` → ALL undefined
+  - Root item: `rootItem.createMulticamClip` / `newMulticamClip` → undefined
+  - UI command fallback: `app.executeCommand` + `app.findMenuCommandId` → undefined trên 26.2.2 (đã document từ Phase 3.1)
+- **Tools không khả thi:**
+  - ❌ `create_multicam_source` — không có API tạo multicam source sequence
+  - ❌ `set_multicam_camera` — không có API đổi active camera
+  - ❌ `flatten_multicam` — không có API flatten
+  - ❌ `sync_clips_by_audio` — không có API audio sync
+- **Resolution path:** cần Adobe restore multicam API hoặc expose qua menu command. Hiện tại workflow multicam phải làm 100% trong Premiere UI.
+- **Reference:** Spike output 2026-05-23, commit pending.
+
+### Time Remapping keyframe API gone — verified Premiere 26.2.2 spike 2026-05-23
+- **Premiere version probed:** `app.version` returned `"26.2.2"` (host hiện tại, không phải 25.4). Regression có từ 25.4 (warning ở [src/tools/timeline.ts:1167](../../src/tools/timeline.ts#L1167)) — spike 2026-05-23 confirm 26.2.2 KHÔNG restore.
+- **Probe output:** Adobe đã gỡ Time Remap component khỏi clip components list (chỉ Motion + Opacity intrinsic còn lại). DOM `clip.timeRemapEnabled` / `clip.enableTimeRemap` / `clip.timeRemap` đều undefined. QE `qeClip.enableTimeRemap` / `qeClip.setTimeRemap` đều undefined. `qe.project.getVideoEffectByName("Time Remapping")` resolve được nhưng đó chỉ là effect lookup, không phải toggle time-remap mode.
 - **Tools không khả thi:**
   - ❌ `enable_time_remapping` — không có API toggle
   - ❌ `add_speed_keyframe` — Time Remap component không tồn tại như keyframeable property

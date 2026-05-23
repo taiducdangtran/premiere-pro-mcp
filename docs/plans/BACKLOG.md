@@ -10,17 +10,9 @@
 
 Mỗi suite gồm 4-6 tool. Khi build cần spike API trước trên Premiere 26.2.2 (1-2h) để xác định khả thi.
 
-### B0-1. Multicam editing — 4 tool
+### ~~B0-1. Multicam editing~~ → MOVED to [../bugs/BLOCKED.md](../bugs/BLOCKED.md)
 
-| Tool | Mô tả ngắn |
-|---|---|
-| `create_multicam_source` | Build multicam source sequence từ N project items |
-| `set_multicam_camera` | Đổi camera active tại playhead |
-| `flatten_multicam` | Convert multicam clip → standard clip với edits |
-| `sync_clips_by_audio` | Audio waveform sync N clip cùng audio track |
-
-**Risk:** API multicam ExtendScript chưa verify trên 26.2.2. Audio-sync có thể chỉ Premiere UI-only.
-**Effort estimate:** spike 1-2h + 1.5-2 ngày build nếu API có. Đọc [archive/plan.md](archive/plan.md) §Nhóm 1 chi tiết.
+**Spike 2026-05-23 trên Premiere 26.2.2** (host hiện tại của user, `app.version` confirm): Adobe đã gỡ TOÀN BỘ multicam ExtendScript API — `createNewMulticamSource` / `syncClipsByAudio` / `clip.flatten` / `qeClip.setMulticamCamera` đều undefined. Scan 11 candidate names ở qe.project trả ZERO match. `app.executeCommand` cũng undefined nên không có UI command fallback. 4/4 tool không khả thi. Multicam workflow phải 100% trong Premiere UI. Xem [BLOCKED.md](../bugs/BLOCKED.md) §"Multicam editing API gone".
 
 ### B0-2. Masking + Track Mattes — 6 tool
 
@@ -76,7 +68,7 @@ Mỗi suite gồm 4-6 tool. Khi build cần spike API trước trên Premiere 26
 
 ### ~~B0-6. Time Remapping~~ → MOVED to [../bugs/BLOCKED.md](../bugs/BLOCKED.md)
 
-**Spike 2026-05-23 trên Premiere 26.2.2:** Adobe đã ẩn Time Remap component khỏi `clip.components`, cả DOM lẫn QE đều không có `enableTimeRemap` / `timeRemapEnabled` / `setTimeRemap`. 4/5 tool không khả thi. Tool còn lại (`enable_optical_flow`) đã tồn tại ở [`set_clip_time_interpolation`](../../src/tools/timeline.ts#L1163) với enum `"Optical Flow"`. Xem [BLOCKED.md](../bugs/BLOCKED.md) §"Time Remapping keyframe API gone (Premiere 25.4+)".
+**Spike 2026-05-23 trên Premiere 26.2.2** (host hiện tại của user, `app.version` confirm): Adobe đã ẩn Time Remap component khỏi `clip.components`, cả DOM lẫn QE đều không có `enableTimeRemap` / `timeRemapEnabled` / `setTimeRemap`. 4/5 tool không khả thi. Tool còn lại (`enable_optical_flow`) đã tồn tại ở [`set_clip_time_interpolation`](../../src/tools/timeline.ts#L1163) với enum `"Optical Flow"`. Xem [BLOCKED.md](../bugs/BLOCKED.md) §"Time Remapping keyframe API gone".
 
 ---
 
