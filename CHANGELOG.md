@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.52] - 2026-05-23 — Sprint 4 / B0-5: 3 caption orchestrator wrappers (text-based editing)
+
+Plan source: [docs/plans/BACKLOG.md](docs/plans/BACKLOG.md) §B0-5 after batch spike 2026-05-23 confirmed the caption framework in [captions.ts](src/tools/captions.ts) is already shipped (`get_captions` / `create_caption_track` / `add/update/remove_caption` / `transcribe_sequence` / `import/export_captions`). The remaining "text-based editing" workflow items become orchestrators on top of that framework — read caption clips, filter by predicate, call `remove(false, false)` back-to-front, optionally razor+ripple matching timeline clips.
+
+### Added
+
+- **`find_in_captions`** ([src/tools/captions.ts](src/tools/captions.ts)) — read-only search across `track.clips[].name`. Substring by default, regex when `regex:true`, case-insensitive by default. Returns `[{captionIndex, text, startSeconds, endSeconds}, ...]` plus `count` and `totalCaptions`. Use case: editor wants every spot where MC says a brand/keyword → chain with `set_playhead_position` to jump.
+- **`delete_caption_range`** ([src/tools/captions.ts](src/tools/captions.ts)) — delete every caption fully contained in `[start_seconds, end_seconds]` (or set `partial_overlap=true` to also delete edge-overlapping captions). Iterates back-to-front so caption indices stay valid during removal. Optionally `also_remove_timeline_clips=true` razors V1/A1 at the range boundaries and removes timeline clips fully inside the range — the text-based "delete a sentence and lift its video" workflow. Read-back verifies `captionsAfter === captionsBefore - removedCount`.
+- **`delete_filler_words`** ([src/tools/captions.ts](src/tools/captions.ts)) — delete caption clips whose text is purely a filler word. Default Vietnamese+English set: `["ơ","ờ","ừm","ừ","à","uhm","uh","um","er","ah","hmm","eh"]` (override via `filler_patterns`). `match_mode='exact'` (default; trim+case-fold then equality) or `'contains'` (substring search, more aggressive). Optionally razor+remove the matching timeline clips on V1/A1 to lift video at every filler point.
+
+### Notes
+
+- Tool count: 456 → 459 (test assertion bumped). All three tools use `__finalizeDestructive` so `auto_save` + `persistedToDisk` surface fields behave consistently with the rest of the destructive captions API.
+- Caveat: caption tracks must exist before calling these tools. If `seq.captionTracks` is undefined (no caption track), returns honest error directing to `create_caption_track` or `import_captions` first.
+- `cut_at_word_boundary` from the B0-5 plan NOT shipped — caption clips are sentence-level not word-level. Caller needs to import word-level transcript (Whisper JSON or similar) for true word-boundary cuts; separate workflow, separate ship.
+- Tests 308/308 PASS.
+- Spike-first lesson applied: 4-suite probe done 2026-05-23 (B0-1 multicam / B0-4 audio mixer / B0-6 time remapping all BLOCKED on 26.2.2; B0-2 masking mostly BLOCKED; B0-3 chroma key already DONE; B0-5 text-based actionable) before committing build effort. Saved ~3 days of dead-end code on Adobe-gutted API surfaces.
+
 ## [1.2.51] - 2026-05-23 — Sweep #41: `move_clip_to_track` rewrite — snapshot + remove + insertClip workaround for confirmed-broken `qeClip.moveToTrack`
 
 Sweep #40 (v1.2.48) confirmed `qeClip.moveToTrack` on Premiere 26.2.2 is genuinely broken — every probed signature (1-arg, 2-arg(target,isAudio), 5-arg-legacy, plus 1-3 int variants, string + bool, path + ints) returns "Not Enough Parameters" or "Illegal Parameter type" from Premiere's ExtendScript engine. Adobe SDK reference unavailable; signature undiscoverable via probe. Open-items table in [docs/plans/archive/session-journal-2026-05-23.md](docs/plans/archive/session-journal-2026-05-23.md) called for a Sweep #41+ rewrite using the alternative pattern already proven elsewhere in the codebase: snapshot the projectItem reference, `clip.remove(false, false)`, `seq.insertClip(projItem, startTicks, vTrackIdx, aTrackIdx)` on the target track, then restore the timeline trim. This release ships that rewrite.

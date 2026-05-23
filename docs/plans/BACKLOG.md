@@ -49,7 +49,13 @@ Mỗi suite gồm 4-6 tool. Khi build cần spike API trước trên Premiere 26
 
 **Workaround đã có sẵn:** auto-ducking use case ĐÃ COVER bởi [`finalize_audio_chain`](../../src/tools/audio.ts) (v1.2.49) — dùng CLIP-level Volume keyframe thay vì track mixer. Clip-level audio (`set_clip_volume`, keyframes) vẫn full work. Xem [BLOCKED.md](../bugs/BLOCKED.md) §"Audio Mixer + Essential Sound API gone".
 
-### B0-5. Text-based Editing — caption framework đã có, 3 orchestrator còn actionable
+### ~~B0-5. Text-based Editing~~ → 3/3 orchestrator SHIPPED v1.2.52 (2026-05-23)
+
+3 orchestrator shipped trên caption framework: `find_in_captions`, `delete_caption_range`, `delete_filler_words`. Tool count 456 → 459. `cut_at_word_boundary` defer (caption clips là sentence-level, không phải word-level — cần caller import Whisper JSON với word timing).
+
+Chi tiết [DONE.md](DONE.md) v1.2.52.
+
+### ~~B0-5 historical plan~~ (đã ship)
 
 **Spike 2026-05-23 trên Premiere 26.2.2:**
 
