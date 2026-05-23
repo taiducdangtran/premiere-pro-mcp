@@ -1,6 +1,6 @@
 # RESOLVED BUGS — Tổng index (cập nhật 2026-05-23 sau v1.2.51)
 
-> **Cách đọc:** mỗi dòng = 1 bug đã đóng. Cột "Fix" pin commit + version. Chi tiết kỹ thuật mỗi sweep ở [archive/bug.md](archive/bug.md). Bugs còn open xem [OPEN.md](OPEN.md); upstream-zombie xem [../plans/RESEARCH-BLOCKED.md](../plans/RESEARCH-BLOCKED.md).
+> **Cách đọc:** mỗi dòng = 1 bug đã đóng. Cột "Fix" pin commit + version. Chi tiết kỹ thuật mỗi sweep ở [archive/bug.md](archive/bug.md). Bugs còn open xem [OPEN.md](OPEN.md); upstream-zombie xem [BLOCKED.md](BLOCKED.md).
 
 **Tổng:** ~145 bug đã fix qua 41 sweep từ v1.2.13 đến v1.2.51.
 
@@ -99,7 +99,7 @@ Bugs nhóm probe-chain (#93/#95/#96/#98/#102/#103/`add_black_video`) đều surf
 
 ## Cross-references
 
-- **Disabled tools** (Bug #39 data-corruption family — roll/slide/slip): xem [../plans/RESEARCH-BLOCKED.md](../plans/RESEARCH-BLOCKED.md) §"Disabled tools"
-- **Upstream-zombie bugs** (#96, #100): xem [../plans/RESEARCH-BLOCKED.md](../plans/RESEARCH-BLOCKED.md) §"Confirmed upstream-zombie"
+- **Disabled tools** (Bug #39 data-corruption family — roll/slide/slip): xem [BLOCKED.md](BLOCKED.md) §"Disabled tools"
+- **Upstream-zombie bugs** (#96, #100): xem [BLOCKED.md](BLOCKED.md) §"Confirmed upstream-zombie"
 - **CHANGELOG** (authoritative version log): [CHANGELOG.md](../../CHANGELOG.md)
 - **Detail mỗi sweep** (đầy đủ probe transcripts + decisions): [archive/bug.md](archive/bug.md), [archive/notebug.md](archive/notebug.md), [archive/sweep15-debug.md](archive/sweep15-debug.md)

@@ -1,6 +1,6 @@
 # OPEN BUGS — Bug chưa fix (cập nhật 2026-05-23 sau v1.2.51)
 
-> **Cách đọc:** đây là bug ACTIONABLE — có thể fix với code-only effort. KHÔNG bao gồm research-blocked (xem [../plans/RESEARCH-BLOCKED.md](../plans/RESEARCH-BLOCKED.md)).
+> **Cách đọc:** đây là bug ACTIONABLE — có thể fix với code-only effort. KHÔNG bao gồm research-blocked (xem [BLOCKED.md](BLOCKED.md)).
 >
 > Mỗi bug có (a) reproduction, (b) symptom, (c) suspected root cause, (d) priority (P0/P1/P2).
 

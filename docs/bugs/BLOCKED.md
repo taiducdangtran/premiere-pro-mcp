@@ -1,8 +1,8 @@
-# RESEARCH-BLOCKED — Việc KHÔNG actionable (cập nhật 2026-05-23)
+# BLOCKED — Bug & API limit KHÔNG fix được (cập nhật 2026-05-23)
 
 > Items đã probe + xác nhận Adobe API gone hoặc signature undiscoverable. KHÔNG fix bằng code-only effort. Cần (a) Adobe SDK reference, (b) Adobe bug-fix release, hoặc (c) rewrite tool với alternative pattern (như Sweep #41 đã làm cho #98).
 >
-> Khi Adobe release SDK doc mới hoặc fix upstream → item chuyển sang [BACKLOG.md](BACKLOG.md).
+> Khi Adobe release SDK doc mới hoặc fix upstream → item chuyển sang [../plans/BACKLOG.md](../plans/BACKLOG.md).
 
 ---
 
@@ -13,14 +13,14 @@
 - **Sweep:** #40 (v1.2.48).
 - **Resolution path:** cần Adobe ExtendScript SDK reference cho Premiere 26.x.
 - **Workaround:** Wrapper honest-fail với hint. Editor dùng Premiere UI: File → New → Universal Counting Leader.
-- **Reference:** [docs/bugs/archive/bug.md](../bugs/archive/bug.md) sweep #40.
+- **Reference:** [archive/bug.md](archive/bug.md) sweep #40.
 
 ### #100 `freeze_frame`
 - **Probe status:** `qeSeq.exportFramePNG/JPEG/TIFF` exist QE side, return `true` với `(timecode, path)` args. **BUT NO FILE WRITTEN** — Adobe gutted implementation, kept API surface back-compat. Verified `/tmp`, system temp folder, 3s sleep wait — file không bao giờ xuất hiện.
 - **Sweep:** #40 confirmed (v1.2.48).
 - **Resolution path:** không có code-side fix. Adobe phải restore implementation hoặc expose alternative API.
 - **Workaround:** wrapper honest-fail với UI tip (drag clip vào export queue + render single frame).
-- **Reference:** [docs/bugs/archive/bug.md](../bugs/archive/bug.md) sweep #40.
+- **Reference:** [archive/bug.md](archive/bug.md) sweep #40.
 
 ---
 
@@ -36,7 +36,7 @@
 
 **Resolution path:** controlled test environment để probe correct ticks/seconds signature without risking production data. Yêu cầu sandbox sequence + automated revert hook. Defer cho đến khi có Adobe doc.
 
-**Reference:** [docs/bugs/archive/notebug.md](../bugs/archive/notebug.md) Bug #39.
+**Reference:** [archive/notebug.md](archive/notebug.md) Bug #39.
 
 ---
 
@@ -46,13 +46,13 @@ Các API Premiere đã rút hoặc thay đổi behavior — workaround đã ship
 
 | Limitation | Pattern wrapper áp dụng | Reference |
 |---|---|---|
-| Title Designer API removed (25.4+) | MOGRT-based text (importMGT + setValue) thay vì code keyframe | [archive/editor-feedback-2026-05.md](archive/editor-feedback-2026-05.md) §#3 pivot |
-| HSL Secondary key-range picker không expose ES | Lumetri Creative + Tint Balance only; editor phải pick hue range manual UI | [archive/editor-feedback-2026-05.md](archive/editor-feedback-2026-05.md) §#1 limitation |
-| `qeClip.moveToTrack` broken (26.2.2) | ✅ RESOLVED v1.2.51 (Sweep #41) — snapshot+remove+insertClip alternative impl | [docs/bugs/RESOLVED.md](../bugs/RESOLVED.md) #98 |
-| `item.deleteBin()` zombie cho non-bin items | ✅ RESOLVED v1.2.50 — per-path read-back + moveBin cascade | [docs/bugs/RESOLVED.md](../bugs/RESOLVED.md) #142 |
+| Title Designer API removed (25.4+) | MOGRT-based text (importMGT + setValue) thay vì code keyframe | [../plans/archive/editor-feedback-2026-05.md](../plans/archive/editor-feedback-2026-05.md) §#3 pivot |
+| HSL Secondary key-range picker không expose ES | Lumetri Creative + Tint Balance only; editor phải pick hue range manual UI | [../plans/archive/editor-feedback-2026-05.md](../plans/archive/editor-feedback-2026-05.md) §#1 limitation |
+| `qeClip.moveToTrack` broken (26.2.2) | ✅ RESOLVED v1.2.51 (Sweep #41) — snapshot+remove+insertClip alternative impl | [RESOLVED.md](RESOLVED.md) #98 |
+| `item.deleteBin()` zombie cho non-bin items | ✅ RESOLVED v1.2.50 — per-path read-back + moveBin cascade | [RESOLVED.md](RESOLVED.md) #142 |
 | `clear_sequence_in_out` ticks-string bug | ✅ RESOLVED v1.1.5 (Phase 4 batch 5 latent fix) — pass `seq.zeroPoint.ticks` thay vì string | CHANGELOG v1.1.5 |
 | `clip.inPoint` / `clip.outPoint` read-only on assignment (25.4+) | Dùng `setInPoint(ticks, mediaType)` / `setOutPoint` method thay vì assign | sweep #15 |
 | `clip.setDisabled` undefined on some 25.x builds | Probe: DOM property assignment → `setDisabled` fn → QE fallback | sweep #18 |
-| `app.executeCommand`, `findMenuCommandId` undefined (25.4+) | "Replace With After Effects Composition" UI command không probe được | [archive/plan.md](archive/plan.md) §Phase 3.1 |
-| Dynamic Link AE — `replaceWithAEComp` / `createReplacementComp` gone | Chỉ `app.project.importAEComps` còn — wrapper `import_ae_comps` đã có | [archive/plan.md](archive/plan.md) §Phase 3.1 |
-| Pan/Surround track API missing | Phase 3.6 `set_track_surround_pan` NOT FEASIBLE — track không expose pan | [archive/plan.md](archive/plan.md) §Phase 3.6 |
+| `app.executeCommand`, `findMenuCommandId` undefined (25.4+) | "Replace With After Effects Composition" UI command không probe được | [../plans/archive/plan.md](../plans/archive/plan.md) §Phase 3.1 |
+| Dynamic Link AE — `replaceWithAEComp` / `createReplacementComp` gone | Chỉ `app.project.importAEComps` còn — wrapper `import_ae_comps` đã có | [../plans/archive/plan.md](../plans/archive/plan.md) §Phase 3.1 |
+| Pan/Surround track API missing | Phase 3.6 `set_track_surround_pan` NOT FEASIBLE — track không expose pan | [../plans/archive/plan.md](../plans/archive/plan.md) §Phase 3.6 |

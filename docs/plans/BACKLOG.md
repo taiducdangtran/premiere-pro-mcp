@@ -1,6 +1,6 @@
 # BACKLOG — Actionable feature work (cập nhật 2026-05-23, sau v1.2.51)
 
-> **Cách đọc:** đây là DANH MỤC việc CHƯA làm. Item nào ship thì xoá khỏi đây + thêm vào [SHIPPED.md](SHIPPED.md). Item bị Adobe API chặn thì chuyển sang [RESEARCH-BLOCKED.md](RESEARCH-BLOCKED.md). Lịch sử chi tiết của từng plan gốc nằm trong [`archive/`](archive/).
+> **Cách đọc:** đây là DANH MỤC việc CHƯA làm. Item nào ship thì xoá khỏi đây + thêm vào [DONE.md](DONE.md). Item bị Adobe API chặn thì chuyển sang [../bugs/BLOCKED.md](../bugs/BLOCKED.md). Lịch sử chi tiết của từng plan gốc nằm trong [`archive/`](archive/).
 
 **Tool count hiện tại:** 456 (sau v1.2.51).
 
