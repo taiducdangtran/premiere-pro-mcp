@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.48] - 2026-05-23 — Sweep #40: Adobe 26.2.2 signature research — `create_bars_and_tone` FIXED; #96/#98/#100 documented upstream
+
+Probe campaign on Premiere 26.2.2 to find new Adobe API signatures for the four bugs that have been honest-failing since sweep #15 (#95 create_bars_and_tone, #96 add_universal_counting_leader, #98 move_clip_to_track, #100 freeze_frame). One bug fixed; three confirmed as upstream-zombie or undiscoverable via probe-only approach.
+
+### Fixed
+
+- **`create_bars_and_tone` — new 0-arg signature on Premiere 26.2.2 ([src/tools/project.ts:567](src/tools/project.ts#L567))** — Sweep #40 probe verified `app.project.newBarsAndTone()` (0 args, drops both "create" and "New" prefix) creates a "Bars and Tone" project item and returns true. The legacy 4/7/8-arg signatures the wrapper had been chaining since v1.2.20 are all rejected on 26.2.2 ("Illegal Parameter type"). The wrapper now attempts the 0-arg modern path FIRST, falls back to the three legacy arities for older builds. The 0-arg path picks up width/height/timebase/sampleRate from the active sequence preset (the `width`/`height`/`timebase` params on the wrapper are ignored on this path; a `note` field surfaces this). If the caller passes a custom `name`, the wrapper renames the created item post-hoc since 0-arg defaults to "Bars and Tone". Response surfaces `signature` (which arity won), `fnLength`, `attempts[]` (every rejected signature with its error), `renamed`, `newItemNodeId`, and `note` so the caller can verify exactly what landed.
+
+### Documented (research-blocked, no fix yet)
+
+- **`add_universal_counting_leader` (#96) — `qe.project.newUniversalCountingLeader` exists, signature undiscoverable via probe.** The function is present on the QE-side project (length=0, variadic), but every probed signature combination (0-arg, 1 string, 1 int, 2 ints, 3 ints, 4 ints, 5 ints, string+ints, path+bool, path+5 ints) returns "Not Enough Parameters" or "Illegal Parameter type". Adobe SDK reference required; out of scope for probe-only research. Wrapper continues to honest-fail.
+- **`move_clip_to_track` (#98) — `qeClip.moveToTrack` exists, signature undiscoverable via probe.** Same situation as #96. The function is present on the QE TrackItem (length=0). Probed signatures: 0-arg, 1 number, 2 numbers, 2 strings, 2 track-objects, (number, Time), (number, ticksString), 3 numbers, 4 numbers, 5 numbers — all rejected. DOM-side `clip.move(ticks)` exists and works (1-arg = horizontal time shift on same track) but does NOT change track. An alternative implementation strategy exists (snapshot projectItem + in/out + start, call `clip.remove()`, then `seq.insertClip(projectItem, startTime, newVideoTrack, newAudioTrack)` to recreate on the target track) — that's a Sweep #41+ rewrite, not a signature fix.
+- **`freeze_frame` (#100) — `qeSeq.exportFramePNG`/`exportFrameJPEG`/`exportFrameTIFF` are confirmed zombie APIs on 26.2.2.** Probe found these functions on the QE side (DOM `seq.exportFramePNG` is gone per the original bug), and `qeSeq.exportFramePNG(timecodeString, filePath)` returns `true` for every probed timecode format. But no file is ever written to disk — verified across multiple paths (`/tmp/`, `Folder.temp.fsName`, post-call 3-second sleep wait). Adobe kept the API surface for back-compat but gutted the implementation. The wrapper's honest-fail is correct on this build; no signature fix is possible. (Side note: `delete_project_item` shows the same zombie pattern for non-bin items — `deleteBin()` returns true but the item remains in the project tree; bug #137 read-back-verify surfaces this honestly.)
+
+### Notes
+
+- Probe approach: dump method surface via `typeof obj[name]`, then invoke with progressive arg counts and types, watching error messages ("Not Enough Parameters" = need more args, "Illegal Parameter type" = wrong type for one of the args). Effective at finding new signatures when Adobe just renamed (#95: `createNewBarsAndTone` → `newBarsAndTone`) but stuck when Adobe gutted the implementation (#100) or used an undocumented internal object type (#96 / #98).
+- Tool count unchanged (452); this is a signature fix, not a new wrapper.
+- Probe pollution: one residual "Bars and Tone" project item left in the test project — the zombie `deleteBin` API meant cleanup via MCP failed; user can right-click → Clear in the Project panel UI.
+
 ## [1.2.47] - 2026-05-23 — Editor-feedback Sprint 2 Batch C (P1 #5 + #6): `build_rough_cut_from_script` + `stabilize_with_freeze_fallback`
 
 Plan source: [docs/plans/editor-feedback-2026-05.md](docs/plans/editor-feedback-2026-05.md) §P1 #5 + #6. Decisions locked in per plan recommendations: `auto_duration=true` default for #5 (matches editor ĐỨC's VO-sentence pacing), `force_freeze` user-override option (c) for #6 (no auto residual-motion measurement — Premiere exposes no API for that, so user decides visually).

@@ -592,19 +592,24 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
         const h = args.height ?? 1080;
         const name = args.name ?? "Bars and Tone";
         const script = buildToolScript(`
-          // Bug #95 fix (v1.2.20): "Illegal Parameter type" in 25.4 — Adobe changed
-          // newBarsAndTone signature across versions. Probe arity then attempt the
-          // documented signature chains; surface every rejection so the tester can
-          // pin down which arity 25.4 accepts.
+          // Bug #95 fix history:
+          // - v1.2.20: legacy signatures 4-arg / 7-arg / 8-arg — all rejected on 25.4 and 26.2.2.
+          // - v1.2.48 (Sweep #40): probe found Premiere 26.2.2 ships a NEW 0-arg signature
+          //   \`app.project.newBarsAndTone()\` that pulls width/height/timebase/sampleRate
+          //   from the active sequence preset. width/height/timebase params on this wrapper
+          //   are honored only via post-create rename when supported; for full control
+          //   the user must build a custom sequence preset.
+          // Wrapper now attempts 0-arg first (modern path), falls back to legacy arities
+          // for builds where the new signature is rejected.
           var seq = app.project.activeSequence;
-          var name = "${escapeForExtendScript(name)}";
+          var wantedName = "${escapeForExtendScript(name)}";
           var w = ${w};
           var h = ${h};
           var timebase = ${args.timebase ? `"${escapeForExtendScript(args.timebase)}"` : `(seq && seq.timebase) ? seq.timebase : "254016000000"`};
           var par = 1.0;
-          var fields = 0;        // 0 = progressive
+          var fields = 0;
           var sampleRate = 48000;
-          var channelType = 1;   // 1 = stereo
+          var channelType = 1;
           var fnLength = (typeof app.project.newBarsAndTone === "function") ? app.project.newBarsAndTone.length : null;
           var attempts = [];
 
@@ -613,7 +618,6 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
             catch(e) { attempts.push(label + ": " + e.toString()); return null; }
           }
 
-          // Bug #138 family (v1.2.37): snapshot rootItem so we can identify the new item.
           var beforeIds = {};
           try {
             for (var bi = 0; bi < app.project.rootItem.children.numItems; bi++) {
@@ -622,39 +626,66 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
           } catch (eS) {}
 
           var sig = null;
+          // 0-arg (Premiere 26.2.2 — verified working via Sweep #40 probe):
+          //   uses active sequence preset for resolution/timebase/audio; ignores w/h/timebase args.
+          if (!sig) sig = trySig("0-arg() [modern, uses active seq preset]", function() {
+            app.project.newBarsAndTone();
+          });
           // 4-arg (pre-2018): (width, height, timebase, name)
           if (!sig) sig = trySig("4-arg(w,h,timebase,name)", function() {
-            app.project.newBarsAndTone(w, h, timebase, name);
+            app.project.newBarsAndTone(w, h, timebase, wantedName);
           });
           // 8-arg (2020+): (width, height, par, timebase, fields, sampleRate, channelType, name)
           if (!sig) sig = trySig("8-arg(w,h,par,timebase,fields,rate,chan,name)", function() {
-            app.project.newBarsAndTone(w, h, par, timebase, fields, sampleRate, channelType, name);
+            app.project.newBarsAndTone(w, h, par, timebase, fields, sampleRate, channelType, wantedName);
           });
           // 7-arg (2018+): (width, height, par, fields, timebase, sampleRate, name)
           if (!sig) sig = trySig("7-arg(w,h,par,fields,timebase,rate,name)", function() {
-            app.project.newBarsAndTone(w, h, par, fields, timebase, sampleRate, name);
+            app.project.newBarsAndTone(w, h, par, fields, timebase, sampleRate, wantedName);
           });
 
           if (!sig) {
             return __result({
               failed: true,
               tool: "create_bars_and_tone",
-              error: "every known newBarsAndTone signature was rejected by Premiere 25.4.",
+              error: "every known newBarsAndTone signature was rejected by this Premiere build.",
               fnLength: fnLength,
               attempts: attempts
             });
           }
 
+          // Identify the new item (added since snapshot).
           var newItemNodeId = null;
           var newItemName = null;
+          var newItemRef = null;
           try {
             for (var ai = 0; ai < app.project.rootItem.children.numItems; ai++) {
               var c = app.project.rootItem.children[ai];
-              if (!beforeIds[c.nodeId]) { newItemNodeId = c.nodeId; newItemName = c.name; break; }
+              if (!beforeIds[c.nodeId]) { newItemNodeId = c.nodeId; newItemName = c.name; newItemRef = c; break; }
             }
           } catch (eA) {}
 
-          return __result({ created: true, name: name, width: w, height: h, signature: sig, fnLength: fnLength, newItemNodeId: newItemNodeId, newItemName: newItemName });
+          // Rename if 0-arg path was used (Adobe defaulted to "Bars and Tone")
+          // and caller asked for a custom name.
+          var renamed = false;
+          if (newItemRef && wantedName !== "Bars and Tone" && newItemName !== wantedName) {
+            try { newItemRef.name = wantedName; newItemName = newItemRef.name; renamed = true; }
+            catch(eR) { /* keep default name */ }
+          }
+
+          return __result({
+            created: true,
+            name: newItemName,
+            requestedName: wantedName,
+            renamed: renamed,
+            width: w,
+            height: h,
+            signature: sig,
+            fnLength: fnLength,
+            newItemNodeId: newItemNodeId,
+            newItemName: newItemName,
+            note: (sig && sig.indexOf("0-arg") === 0) ? "0-arg path: width/height/timebase come from active sequence preset, not from these args." : null
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },

@@ -6,7 +6,21 @@
 >
 > Re-tested cả 4 bug tài liệu trước nói "chưa re-test live trên 26.2.2 phiên đó". **Kết quả tinh tế:** probe-chain fix v1.2.20–23 hoạt động đúng (zero false-positive), NHƯNG underlying Adobe API vẫn broken trên 26.2.2 — tool vẫn không thực hiện được chức năng gốc, chỉ surface honest-fail trung thực.
 >
-> | Bug | Wrapper behavior 26.2.2 | API trạng thái |
+> ### Sweep #40 update 2026-05-23 (HEAD v1.2.48) — 1 FIXED, 3 confirmed upstream
+>
+> Probe campaign trên 26.2.2 dump method surface qua `typeof obj[name]` + invoke với progressive arg counts/types để tìm signature MỚI Adobe đổi. **Kết quả 1/4 FIXED**, 3 confirmed upstream-blocked.
+>
+> | Bug | Sweep #40 finding | Status |
+> |---|---|---|
+> | **#95** `create_bars_and_tone` | ✅ FIXED v1.2.48 — `app.project.newBarsAndTone()` (0-arg, drops "create"+"New" prefix) tạo project item từ active sequence preset. Wrapper now tries 0-arg FIRST, fallback legacy 4/7/8-arg cho older builds. Custom name applied post-rename. | FIXED |
+> | **#96** `add_universal_counting_leader` | ❌ research blocked — `qe.project.newUniversalCountingLeader` tồn tại (length=0) nhưng signature undiscoverable: 0-arg = "Not Enough Parameters", 1-int/2-int/3-int/4-int/5-int = "Not Enough", 1-string/path+bool/int+bool/string+5int = "Illegal Parameter type". Cần Adobe SDK reference. | UPSTREAM |
+> | **#98** `move_clip_to_track` | ❌ research blocked — `qeClip.moveToTrack` tồn tại nhưng signature undiscoverable: 0-arg/1-num/2-num = "Not Enough", 3-5 numbers / 2 strings / 2 track-objects / (num,Time) / (num,ticksString) = "Illegal type". DOM-side `clip.move(ticks)` works for time-shift same track, KHÔNG đổi track. Alternative implementation strategy: snapshot projItem+in/out+start → `clip.remove()` → `seq.insertClip(projectItem, startTime, vTrack, aTrack)` — đó là rewrite chứ không phải signature fix. | UPSTREAM |
+> | **#100** `freeze_frame` | ❌ CONFIRMED ZOMBIE API — `qeSeq.exportFramePNG/JPEG/TIFF` exist on QE side (DOM gỡ rồi), callable với `(timecode, filePath)`, return `true` BUT no file written. Verified across `/tmp/`, `Folder.temp.fsName`, 3-second sleep wait. Adobe giữ surface back-compat nhưng gutted implementation. Honest-fail hiện tại đúng — không có signature fix nào khả thi. Pattern này cũng xảy ra với `deleteBin()` cho non-bin items (zombie delete confirms via `delete_project_item` read-back-verify). | ZOMBIE |
+> | **#101** `undo`/`multiple_undo` | ✅ functional (PASS): `qe.project.undo` chạy, `undone:N, partial:false` | ✅ API hoạt động |
+>
+> #### Original sweep #15 worksheet (kept for reference)
+>
+> | Bug | Wrapper behavior 26.2.2 (pre-sweep #40) | API trạng thái |
 > |---|---|---|
 > | **#95** `create_bars_and_tone` | ✅ honest-fail: 4-arg + 8-arg + 7-arg đều "Illegal Parameter type", `fnLength:0` | ❌ Adobe API broken (signature mới chưa rõ) |
 > | **#96** `add_universal_counting_leader` | ✅ honest-fail: 2-arg "Not Enough Parameters", 4-arg + 7-arg "Illegal Parameter type" | ❌ Adobe API broken |
