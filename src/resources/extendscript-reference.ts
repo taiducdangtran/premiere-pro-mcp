@@ -216,7 +216,7 @@ export const EXTENDSCRIPT_REFERENCE = [
   "qeClip.setFrameBlend(bool)",
   "qeClip.setTimeInterpolationType(type) - 0=sampling, 1=blending, 2=optical flow",
   "qeClip.setName(name)",
-  "qeClip.moveToTrack(trackIndex)  // Arity uncertain in 25.4 — 1-arg often rejected with 'Not Enough Parameters'. Live QE may need 2-arg (target, isAudio) or 5-arg legacy (vT, a1, a2, a3, a4) for linked V+A. See Bug #98.",
+  "qeClip.moveToTrack(...) — ⚠️ CONFIRMED BROKEN on Premiere 26.2.2 (Sweep #40). Every probed signature (1-arg, 2-arg(target,isAudio), 5-arg-legacy, plus 1-3 int / string+bool / path+ints) returns 'Not Enough Parameters' or 'Illegal Parameter type'. Adobe SDK reference unavailable. The `move_clip_to_track` wrapper uses the snapshot+remove+insertClip workaround (Sweep #41, v1.2.51) — see src/tools/advanced.ts. Bug #98 RESOLVED via alternative impl, not by fixing QE.",
   "",
   "## Constants",
   "TICKS_PER_SECOND = 254016000000",

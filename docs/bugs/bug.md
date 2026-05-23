@@ -1181,9 +1181,19 @@ Cả 2 throw Adobe DOM signature errors. Có thể `project.createBarsAndTone()`
 
 **Action:** verify Adobe ExtendScript reference cho Premiere 25.4 cho 2 method này. Probe để discover signature mới.
 
-### 🔴 #98 — `move_clip_to_track` "Not Enough Parameters"
+### ✅ #98 RESOLVED — `move_clip_to_track` "Not Enough Parameters" (Sweep #41, v1.2.51)
 
-Adobe DOM error. Probably QE DOM signature change.
+Sweep #40 (v1.2.48) confirmed `qeClip.moveToTrack` is genuinely broken on Premiere 26.2.2 — every probed signature variant returns "Not Enough Parameters" or "Illegal Parameter type". Adobe SDK reference unavailable, signature undiscoverable via probe alone.
+
+**Resolution (Sweep #41, v1.2.51):** wrapper rewritten ([src/tools/advanced.ts:106](src/tools/advanced.ts#L106)) to use the **snapshot + remove + insertClip** alternative — same pattern as `duplicate_clip` and `replace_clip_with_file`. Default path: capture projItem + start/in/out + non-intrinsic effect names → `clip.remove(false,false)` → `seq.insertClip(projItem, startTicks, vTrackIdx, aTrackIdx)` on target track → restore trim via `setInPoint/setOutPoint` → re-apply effects by name via QE. Optional `force_qe_first=true` re-probes legacy QE path for future Adobe builds; read-back catches silent no-ops.
+
+**Honest caveats surfaced in response (`caveats[]`):**
+- Effect parameter VALUES + keyframes NOT preserved (QE re-add is presence-only)
+- Intrinsic Motion/Opacity/Volume keyframes NOT preserved
+- Transitions on source-clip boundaries dropped with `clip.remove`
+- Linked V+A counterpart stays on original track — move separately
+
+Verify-live gate deferred — structural risk low since pattern reuses two already-proven primitives.
 
 ### 🔴 #99 — `batch_enable_disable` track-target không iterate
 

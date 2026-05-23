@@ -104,27 +104,44 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
     },
 
     move_clip_to_track: {
-      description: "Move a clip to a different track. Uses QE DOM.",
+      description:
+        "Move a clip to a different track on the same sequence, preserving start time and trim. " +
+        "Sweep #41 rewrite (v1.2.51): the legacy `qeClip.moveToTrack` is broken on Premiere 26.2.2 (every known signature returns 'Illegal type' or 'Not Enough Parameters' — confirmed by Sweep #40). Replaced with a snapshot-and-reinsert workaround: snapshot the projectItem + start/inPoint/outPoint + non-intrinsic effect names, `clip.remove(false,false)`, `seq.insertClip(projItem, startTicks, vTrackIdx, aTrackIdx)` on the target track, restore the timeline trim, then re-add the listed effects by name via QE. " +
+        "CAVEATS surfaced in the response so callers know what was lost: " +
+        "(a) `effectsPreserved` is presence-only — effect parameter VALUES and keyframes are NOT cloned (QE addVideoEffect/addAudioEffect re-adds at defaults); " +
+        "(b) intrinsic Motion/Opacity/Volume keyframes are NOT preserved; " +
+        "(c) transitions on the source clip's boundaries are dropped with the clip removal; " +
+        "(d) only the targeted track is moved — a linked V+A counterpart stays on its original track (caller can unlink first or call this tool twice). " +
+        "If `force_qe_first=true`, the tool still probes `qeClip.moveToTrack` first (in case a future Adobe build restores it) and only falls back to snapshot+insert when QE genuinely fails — default is false (snapshot path direct, faster).",
       parameters: {
         type: "object" as const,
         properties: {
           node_id: {
             type: "string",
-            description: "Node ID of the clip",
+            description: "Node ID of the clip to move",
           },
           target_track_index: {
             type: "number",
-            description: "Target track index (0-based)",
+            description: "Target track index (0-based) — same track-type as the source clip (audio→audio, video→video)",
+          },
+          force_qe_first: {
+            type: "boolean",
+            description: "If true, try legacy qeClip.moveToTrack first and only fall back to snapshot+insert on failure. Default false (snapshot path used directly because moveToTrack is confirmed broken on 26.2.2).",
           },
         },
         required: ["node_id", "target_track_index"],
       },
-      handler: async (args: { node_id: string; target_track_index: number }) => {
+      handler: async (args: { node_id: string; target_track_index: number; force_qe_first?: boolean }) => {
+        const forceQeFirst = args.force_qe_first === true;
         const script = buildToolScript(`
-          // Bug #98 fix (v1.2.20): qeClip.moveToTrack 1-arg rejected with
-          // "Not Enough Parameters" in 25.4. Reference docs claim 1-arg, but live
-          // QE seems to need 2-arg (target, isAudio) or the 5-arg legacy form
-          // (vT, a1, a2, a3, a4) for linked V+A clips. Probe in order.
+          // Sweep #41 rewrite (v1.2.51).
+          // Legacy path (qeClip.moveToTrack) confirmed broken on Premiere 26.2.2 by Sweep #40:
+          //   - 0-arg / 1-arg(target):       "Not Enough Parameters"
+          //   - 2-arg(target,isAudio):       "Illegal type"
+          //   - 5-arg-legacy(vT,a1...):      "Illegal type"
+          // Adobe SDK signature undiscoverable via runtime probing. Replaced with
+          // snapshot+remove+insertClip workaround, mirroring the pattern from
+          // duplicate_clip and replace_clip_with_file (timeline.ts).
           app.enableQE();
           var qeSeq = qe.project.getActiveSequence();
           if (!qeSeq) return __error("No active sequence (QE)");
@@ -134,55 +151,250 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           if (!__fc.ok) return __fc.error;
           var result = __fc.result;
 
-          var qeClip = __getQEClip(result);
-          if (!qeClip) return __error("QE clip not found");
-
+          var clip = result.clip;
+          var seq = app.project.activeSequence;
           var target = ${args.target_track_index};
           var isAudio = (result.trackType === "audio");
-          var fnLength = (typeof qeClip.moveToTrack === "function") ? qeClip.moveToTrack.length : null;
-          var attempts = [];
-
-          function trySig(label, fn) {
-            try { fn(); attempts.push(label + ": OK"); return label; }
-            catch(e) { attempts.push(label + ": " + e.toString()); return null; }
-          }
-
-          var sig = null;
-          if (!sig) sig = trySig("1-arg(target)", function() {
-            qeClip.moveToTrack(target);
-          });
-          if (!sig) sig = trySig("2-arg(target,isAudio)", function() {
-            qeClip.moveToTrack(target, isAudio ? 1 : 0);
-          });
-          if (!sig) sig = trySig("5-arg-legacy(vT,a1,a2,a3,a4)", function() {
-            if (isAudio) {
-              qeClip.moveToTrack(-1, target, -1, -1, -1);
-            } else {
-              qeClip.moveToTrack(target, -1, -1, -1, -1);
-            }
-          });
-
-          if (!sig) {
-            // Sweep #18 fix (v1.2.23): __error → __result({failed:true}) so
-            // attempts[] reaches the tester.
+          var tracks = isAudio ? seq.audioTracks : seq.videoTracks;
+          if (target < 0 || target >= tracks.numTracks) {
             return __result({
               failed: true,
               tool: "move_clip_to_track",
-              error: "every known qeClip.moveToTrack signature was rejected by Premiere 25.4.",
-              fnLength: fnLength,
-              attempts: attempts,
-              clipName: result.clip.name,
-              targetTrackIndex: target,
+              error: "target_track_index out of range (numTracks=" + tracks.numTracks + ", trackType=" + result.trackType + ")"
+            });
+          }
+          if (target === result.trackIndex) {
+            return __result({
+              moved: false,
+              noop: true,
+              note: "Clip is already on the target track (index " + target + "). Nothing to do.",
+              clipName: clip.name,
+              trackIndex: result.trackIndex,
               trackType: result.trackType
             });
           }
+
+          var attempts = [];
+          var forceQeFirst = ${forceQeFirst ? "true" : "false"};
+          var sig = null;
+          var fnLength = null;
+
+          // Path 1 (optional, default OFF): legacy qeClip.moveToTrack — only attempted
+          // if caller sets force_qe_first=true, in case a future Adobe build restores it.
+          if (forceQeFirst) {
+            var qeClipLegacy = __getQEClip(result);
+            if (qeClipLegacy) {
+              fnLength = (typeof qeClipLegacy.moveToTrack === "function") ? qeClipLegacy.moveToTrack.length : null;
+              function trySig(label, fn) {
+                try { fn(); attempts.push("qe " + label + ": OK"); return label; }
+                catch(e) { attempts.push("qe " + label + ": " + e.toString()); return null; }
+              }
+              if (!sig) sig = trySig("1-arg(target)", function() { qeClipLegacy.moveToTrack(target); });
+              if (!sig) sig = trySig("2-arg(target,isAudio)", function() { qeClipLegacy.moveToTrack(target, isAudio ? 1 : 0); });
+              if (!sig) sig = trySig("5-arg-legacy", function() {
+                if (isAudio) { qeClipLegacy.moveToTrack(-1, target, -1, -1, -1); }
+                else { qeClipLegacy.moveToTrack(target, -1, -1, -1, -1); }
+              });
+              if (sig) {
+                // Verify QE path actually moved the clip — Adobe might silently no-op.
+                var qeOk = false;
+                var qeTargetTrack = tracks[target];
+                var startStr = clip.start.ticks;
+                for (var qi = 0; qi < qeTargetTrack.clips.numItems; qi++) {
+                  if (String(qeTargetTrack.clips[qi].start.ticks) === String(startStr)) { qeOk = true; break; }
+                }
+                if (!qeOk) {
+                  attempts.push("qe " + sig + ": returned OK but read-back missed clip at target start — falling back to snapshot path");
+                  sig = null;
+                }
+              }
+            }
+            if (sig) {
+              return __result({
+                moved: true,
+                method: "qe.moveToTrack",
+                signature: sig,
+                fnLength: fnLength,
+                clipName: clip.name,
+                newTrackIndex: target,
+                trackType: result.trackType,
+                attempts: attempts
+              });
+            }
+          }
+
+          // Path 2 (default): snapshot + remove + insertClip workaround.
+          var projItem = clip.projectItem;
+          if (!projItem) {
+            return __result({
+              failed: true,
+              tool: "move_clip_to_track",
+              error: "Cannot read clip.projectItem — snapshot path needs a project-item reference to re-insert.",
+              attempts: attempts
+            });
+          }
+
+          var snapshot = {
+            name: clip.name,
+            startTicks: String(clip.start.ticks),
+            endTicks: String(clip.end.ticks),
+            inPointTicks: null,
+            outPointTicks: null,
+            disabled: null,
+            effects: []
+          };
+          try { snapshot.inPointTicks = String(clip.inPoint.ticks); } catch (eIn) {}
+          try { snapshot.outPointTicks = String(clip.outPoint.ticks); } catch (eOut) {}
+          try { snapshot.disabled = (clip.disabled === true); } catch (eD) {}
+
+          // Snapshot non-intrinsic effects by displayName — re-applied via QE post-insert.
+          var intrinsic = { "Motion":1, "Opacity":1, "Time Remapping":1, "Volume":1, "Channel Volume":1, "Panner":1 };
+          try {
+            for (var ci = 0; ci < clip.components.numItems; ci++) {
+              var compName = clip.components[ci].displayName;
+              if (intrinsic[compName]) continue;
+              snapshot.effects.push(compName);
+            }
+          } catch (eC) { attempts.push("effect snapshot: " + eC.toString()); }
+
+          // Snapshot target-track nodeIds (to find the new clip after insert).
+          var destTrack = tracks[target];
+          var beforeIds = {};
+          for (var bi = 0; bi < destTrack.clips.numItems; bi++) {
+            beforeIds[destTrack.clips[bi].nodeId] = true;
+          }
+
+          // Remove source.
+          try {
+            clip.remove(false, false);
+            attempts.push("clip.remove(false,false): OK");
+          } catch (eR) {
+            return __result({
+              failed: true,
+              tool: "move_clip_to_track",
+              error: "clip.remove(false,false) threw: " + eR.toString(),
+              attempts: attempts,
+              snapshot: snapshot
+            });
+          }
+
+          // Insert at same startTicks on target track.
+          var startTicks = snapshot.startTicks;
+          try {
+            if (isAudio) {
+              seq.insertClip(projItem, startTicks, 0, target);
+            } else {
+              seq.insertClip(projItem, startTicks, target, target);
+            }
+            attempts.push("seq.insertClip(target=" + target + "): OK");
+          } catch (eI) {
+            return __result({
+              failed: true,
+              tool: "move_clip_to_track",
+              error: "seq.insertClip threw — source clip already removed, manual recovery may be needed: " + eI.toString(),
+              attempts: attempts,
+              snapshot: snapshot
+            });
+          }
+
+          // Locate the new clip on the destination track via beforeIds diff.
+          var newClip = null;
+          for (var ai = 0; ai < destTrack.clips.numItems; ai++) {
+            var nc = destTrack.clips[ai];
+            if (!beforeIds[nc.nodeId]) { newClip = nc; break; }
+          }
+          if (!newClip) {
+            // Fallback: match by startTicks.
+            for (var aj = 0; aj < destTrack.clips.numItems; aj++) {
+              if (String(destTrack.clips[aj].start.ticks) === startTicks) { newClip = destTrack.clips[aj]; break; }
+            }
+          }
+          if (!newClip) {
+            return __result({
+              failed: true,
+              tool: "move_clip_to_track",
+              error: "insertClip succeeded but could not locate the new clip on the destination track via nodeId-diff or startTicks scan.",
+              attempts: attempts,
+              snapshot: snapshot
+            });
+          }
+
+          // Restore trim (timeline in/out) using the snapshot — insertClip uses projItem's
+          // current in/out by default but the timeline clip may have been trimmed past that.
+          var trimRestored = { inPoint: false, outPoint: false };
+          var mediaType = isAudio ? 2 : 1;
+          if (snapshot.inPointTicks !== null && typeof newClip.setInPoint === "function") {
+            try { newClip.setInPoint(snapshot.inPointTicks, mediaType); trimRestored.inPoint = true; }
+            catch (eTi) { attempts.push("setInPoint: " + eTi.toString()); }
+          }
+          if (snapshot.outPointTicks !== null && typeof newClip.setOutPoint === "function") {
+            try { newClip.setOutPoint(snapshot.outPointTicks, mediaType); trimRestored.outPoint = true; }
+            catch (eTo) { attempts.push("setOutPoint: " + eTo.toString()); }
+          }
+
+          // Restore disabled state (best-effort).
+          var disabledRestored = false;
+          if (snapshot.disabled === true) {
+            try {
+              if (typeof newClip.setDisabled === "function") { newClip.setDisabled(true); disabledRestored = true; }
+              else { newClip.disabled = true; disabledRestored = (newClip.disabled === true); }
+            } catch (eDis) { attempts.push("restore disabled: " + eDis.toString()); }
+          }
+
+          // Re-apply non-intrinsic effects by name via QE (values NOT preserved — this is presence-only).
+          var qeTargetTrack = isAudio ? qeSeq.getAudioTrackAt(target) : qeSeq.getVideoTrackAt(target);
+          var qeNewClip = null;
+          if (qeTargetTrack) {
+            for (var qi2 = 0; qi2 < qeTargetTrack.numItems; qi2++) {
+              var qti = qeTargetTrack.getItemAt(qi2);
+              if (qti && String(qti.start.ticks) === startTicks) { qeNewClip = qti; break; }
+            }
+          }
+          var effectsReapplied = 0;
+          var effectsFailed = [];
+          if (qeNewClip && snapshot.effects.length > 0) {
+            for (var ei = 0; ei < snapshot.effects.length; ei++) {
+              var effName = snapshot.effects[ei];
+              try {
+                var qeFx = isAudio ? qe.project.getAudioEffectByName(effName) : qe.project.getVideoEffectByName(effName);
+                if (qeFx) {
+                  if (isAudio) { qeNewClip.addAudioEffect(qeFx); } else { qeNewClip.addVideoEffect(qeFx); }
+                  effectsReapplied++;
+                } else {
+                  effectsFailed.push(effName + " (effect not resolvable by name)");
+                }
+              } catch (eFx) { effectsFailed.push(effName + ": " + eFx.toString()); }
+            }
+          }
+
           return __result({
             moved: true,
-            clipName: result.clip.name,
+            method: "snapshot+insert",
+            clipName: snapshot.name,
+            newItemNodeId: newClip.nodeId,
+            newItemName: newClip.name,
+            sourceTrackIndex: result.trackIndex,
             newTrackIndex: target,
             trackType: result.trackType,
-            signature: sig,
-            fnLength: fnLength
+            startTicks: startTicks,
+            trim: {
+              inPointSnapshot: snapshot.inPointTicks,
+              outPointSnapshot: snapshot.outPointTicks,
+              restored: trimRestored
+            },
+            disabled: { snapshotted: snapshot.disabled, restored: disabledRestored },
+            effects: {
+              snapshotted: snapshot.effects,
+              reappliedCount: effectsReapplied,
+              failed: effectsFailed,
+              note: "Presence-only re-apply via QE addEffect-by-name. Parameter VALUES and keyframes are NOT cloned. Use copy_effect_values per-effect post-move if needed."
+            },
+            attempts: attempts,
+            caveats: [
+              "Intrinsic Motion/Opacity/Volume keyframes are NOT preserved.",
+              "Transitions on source-clip boundaries were dropped with clip.remove.",
+              "Linked V+A counterpart (if any) stays on its original track — move it separately."
+            ]
           });
         `);
         return sendCommand(script, bridgeOptions);

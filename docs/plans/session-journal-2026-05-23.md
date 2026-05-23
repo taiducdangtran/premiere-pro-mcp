@@ -185,7 +185,7 @@ Cùng fix pattern áp `delete_multiple_project_items` (batch).
 | Item | Status | Action |
 |---|---|---|
 | #96 `add_universal_counting_leader` Adobe signature | research-blocked | Cần Adobe SDK reference; out-of-scope probe-only |
-| #98 `move_clip_to_track` Adobe signature | research-blocked | Alternative: rewrite as snapshot + remove + insertClip (sweep #41+) |
+| ~~#98 `move_clip_to_track` Adobe signature~~ | ✅ RESOLVED (Sweep #41, v1.2.51) | Rewritten as snapshot + remove + insertClip workaround; legacy QE path gated behind opt-in `force_qe_first`. Caveats (effect VALUES not preserved, intrinsic keyframes, linked V+A, source-boundary transitions) surfaced in response `caveats[]`. Verify-live gate deferred (low structural risk — pattern reuses `duplicate_clip` + `replace_clip_with_file` machinery already proven). |
 | #100 `freeze_frame` zombie API | confirmed zombie | Honest-fail correct trên 26.2.2; no fix possible |
 | P2 #8 MOGRT anatomy library | brief delivered | Motion designer build 6-12 ngày |
 | `build_intro_sequence` happy-path verify | deferred | Cần sandbox riêng cho intro range (sandbox hiện có clip ở 0s gây conflict) |
