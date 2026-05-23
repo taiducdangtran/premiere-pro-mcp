@@ -74,18 +74,9 @@ Mỗi suite gồm 4-6 tool. Khi build cần spike API trước trên Premiere 26
 **Risk:** transcript format trong sequence metadata cần research (~1 ngày mapping). Premiere 26.x có Speech-to-Text built-in nhưng format có thể không expose qua ExtendScript.
 **Effort estimate:** spike research 1 ngày → 1-1.5 ngày build.
 
-### B0-6. Time Remapping (speed ramp + bezier) — 5 tool ⭐ RISK THẤP NHẤT
+### ~~B0-6. Time Remapping~~ → MOVED to [../bugs/BLOCKED.md](../bugs/BLOCKED.md)
 
-| Tool | Mô tả ngắn |
-|---|---|
-| `enable_time_remapping` | Toggle clip time-remap mode |
-| `add_speed_keyframe` | Speed keyframe % tại time t |
-| `set_speed_keyframe_interpolation` | Linear / bezier curve |
-| `set_speed_curve` | Bezier handles cho speed ramp |
-| `enable_optical_flow` | Bật optical flow interpolation cho slow-mo |
-
-**Risk:** thấp — pattern keyframes.ts đã có (component-effect keyframe). Time Remap property đã expose.
-**Effort estimate:** 0.5 ngày. **Đề xuất build đầu tiên** sau khi user xong project Lò nướng.
+**Spike 2026-05-23 trên Premiere 26.2.2:** Adobe đã ẩn Time Remap component khỏi `clip.components`, cả DOM lẫn QE đều không có `enableTimeRemap` / `timeRemapEnabled` / `setTimeRemap`. 4/5 tool không khả thi. Tool còn lại (`enable_optical_flow`) đã tồn tại ở [`set_clip_time_interpolation`](../../src/tools/timeline.ts#L1163) với enum `"Optical Flow"`. Xem [BLOCKED.md](../bugs/BLOCKED.md) §"Time Remapping keyframe API gone (Premiere 25.4+)".
 
 ---
 
@@ -142,11 +133,13 @@ Chunk 73 TGLT project (~280 word/chunk), embeddings all-MiniLM-L6-v2 384-dim, hy
 
 ---
 
-## Khuyến nghị thứ tự build
+## Khuyến nghị thứ tự build (cập nhật 2026-05-23 sau spike B0-6)
 
-1. **B0-6 Time Remapping** — RISK thấp nhất, pattern có sẵn, ~0.5 ngày → tool count 456 → 461
-2. **B1-1 + B1-2 + B1-3** — tooling improvement parallel với B0-6 (~1 ngày)
-3. **B0-1 Multicam spike** — quyết định feasibility trước commit
-4. **B0-4 Audio Mixer** — pain point editor sau Lò nướng project
-5. **B0-2 Masking** — đầu tư khi cần mặt nạ tracking cho UGC
-6. **B0-3 Chroma Key** + **B0-5 Text-based** — depends on prior 3
+1. ~~B0-6 Time Remapping~~ → MOVED to BLOCKED (spike phát hiện Adobe gutted API)
+2. **B1-1 + B1-2 + B1-3** — tooling improvement, KHÔNG cần spike (~1 ngày). Đề xuất build đầu tiên.
+3. **B0-1 Multicam spike** — 1-2h probe trên 26.2.2 trước khi commit build (rủi ro tương tự B0-6)
+4. **B0-4 Audio Mixer** — spike Essential Sound API trước (rủi ro tương tự, Adobe có thể đã rút)
+5. **B0-2 Masking** — spike mask path API
+6. **B0-3 Chroma Key** + **B0-5 Text-based** — depends on prior
+
+**Bài học từ spike B0-6:** mọi feature suite trong P0 cần SPIKE TRƯỚC (1-2h) thay vì commit build. Pattern: probe API surface qua `evaluate_expression` + `inspect_dom_object`, xác nhận key methods tồn tại ngoài life của tool description nó.

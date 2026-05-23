@@ -15,6 +15,17 @@
 - **Workaround:** Wrapper honest-fail với hint. Editor dùng Premiere UI: File → New → Universal Counting Leader.
 - **Reference:** [archive/bug.md](archive/bug.md) sweep #40.
 
+### Time Remapping keyframe API gone (Premiere 25.4+, re-verified 26.2.2 spike 2026-05-23)
+- **Probe status:** spike 2026-05-23 trên Premiere 26.2.2 confirm Adobe đã gỡ Time Remap component khỏi clip components list (chỉ Motion + Opacity intrinsic còn lại). DOM `clip.timeRemapEnabled` / `clip.enableTimeRemap` / `clip.timeRemap` đều undefined. QE `qeClip.enableTimeRemap` / `qeClip.setTimeRemap` đều undefined. `qe.project.getVideoEffectByName("Time Remapping")` resolve được nhưng đó chỉ là effect lookup, không phải toggle time-remap mode.
+- **Tools không khả thi:**
+  - ❌ `enable_time_remapping` — không có API toggle
+  - ❌ `add_speed_keyframe` — Time Remap component không tồn tại như keyframeable property
+  - ❌ `set_speed_keyframe_interpolation` — không có keyframes
+  - ❌ `set_speed_curve` (bezier handles) — không có keyframes
+- **Resolution path:** cần Adobe restore time-remap keyframe API HOẶC expose alternative.
+- **Workaround tested working:** flat speed change qua [`speed_change`](../../src/tools/timeline.ts#L1120) (uses `qeClip.setSpeed`); slow-mo interpolation qua [`set_clip_time_interpolation`](../../src/tools/timeline.ts#L1163) Optical Flow; reverse qua [`reverse_clip`](../../src/tools/timeline.ts#L1140) (uses `qeClip.setReverse`). Speed RAMP (time-varying speed) không có ExtendScript path — editor phải dùng Premiere UI (right-click clip → Speed/Duration → Time Remapping).
+- **Reference:** Spike output 2026-05-23 (commit pending); existing warning ở [src/tools/timeline.ts:1167](../../src/tools/timeline.ts#L1167).
+
 ### #100 `freeze_frame`
 - **Probe status:** `qeSeq.exportFramePNG/JPEG/TIFF` exist QE side, return `true` với `(timecode, path)` args. **BUT NO FILE WRITTEN** — Adobe gutted implementation, kept API surface back-compat. Verified `/tmp`, system temp folder, 3s sleep wait — file không bao giờ xuất hiện.
 - **Sweep:** #40 confirmed (v1.2.48).
