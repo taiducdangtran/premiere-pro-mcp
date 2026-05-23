@@ -15,6 +15,23 @@
 - **Workaround:** Wrapper honest-fail với hint. Editor dùng Premiere UI: File → New → Universal Counting Leader.
 - **Reference:** [archive/bug.md](archive/bug.md) sweep #40.
 
+### Audio Mixer + Essential Sound API gone — verified Premiere 26.2.2 spike 2026-05-23
+- **Premiere version probed:** `app.version` returned `"26.2.2"`.
+- **Probe output:**
+  - **Track-level mixer:** `track.setVolume` / `setPan` / `setSolo` / `setSendVolume` / `setOutput` / `routeTo` / `insertEffect` → ALL undefined (cả DOM lẫn QE). CHỈ `track.setMute` exists (đã có ở [`mute_track`](../../src/tools/audio.ts)).
+  - **Essential Sound clip role:** `clip.setEssentialSoundType` / `setESType` / `essentialSoundRole` / `getEssentialSoundType` → undefined.
+  - **Loudness/ducking:** `clip.autoDuck` / `normalize` / `matchLoudness` / `autoMatchLoudness` → undefined. Sequence-level `seq.applyAutoDuck` / `normalizeAudio` / `audioMixer` → undefined.
+  - **Submix routing:** `app.project.audioMixer` / `audioChannelMappings` / `qeSeq.audioMixer` → undefined.
+- **Tools không khả thi:**
+  - ❌ `set_track_volume` / `set_track_pan` — track-level fader API gone
+  - ❌ `apply_auto_ducking` — không có Essential Sound auto-duck
+  - ❌ `tag_audio_clip_role` — không có role tag API
+  - ❌ `normalize_loudness` — không có LUFS normalize API
+  - ❌ `route_audio_to_submix` — không có submix routing
+- **Workaround đã có sẵn:** auto-ducking use case ĐÃ COVER bởi [`finalize_audio_chain`](../../src/tools/audio.ts) (v1.2.49) — dùng CLIP-level Volume keyframe (V-shape duck per dialogue clip). Clip-level audio API (`set_clip_volume`, Volume keyframes via `add_keyframe`) vẫn fully functional. **Chỉ TRACK-level mixer (toàn track) là gone.**
+- **Resolution path:** cần Adobe restore track-level audio mixer API hoặc expose Essential Sound qua ExtendScript.
+- **Reference:** Spike output 2026-05-23, commit pending.
+
 ### Multicam editing API gone — verified Premiere 26.2.2 spike 2026-05-23
 - **Premiere version probed:** `app.version` returned `"26.2.2"` (host hiện tại của user, không phải 25.4). Regression này theo log codebase có từ 25.4 (xem [archive/notebug.md](archive/notebug.md)) — spike 2026-05-23 confirm 26.2.2 KHÔNG restore.
 - **Probe output:** Adobe đã gỡ TOÀN BỘ multicam ExtendScript API:

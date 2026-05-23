@@ -39,19 +39,11 @@ Mỗi suite gồm 4-6 tool. Khi build cần spike API trước trên Premiere 26
 **Risk:** color picker cần frame export → pixel read NGOÀI Premiere (Node spawn ffmpeg + sharp). Adobe không expose pick-color-at-frame qua ExtendScript.
 **Effort estimate:** 0.5 ngày cho set_ultra_key_settings + 1 ngày cho pick (cross-process pipeline).
 
-### B0-4. Audio Mixer + Auto-Ducking — 6 tool
+### ~~B0-4. Audio Mixer + Auto-Ducking~~ → MOVED to [../bugs/BLOCKED.md](../bugs/BLOCKED.md)
 
-| Tool | Mô tả ngắn |
-|---|---|
-| `set_track_volume` | Track-level volume (khác clip-level) |
-| `set_track_pan` | Track stereo pan |
-| `apply_auto_ducking` | Tự duck BGM khi có dialogue |
-| `tag_audio_clip_role` | Mark clip là Dialogue/Music/SFX (Essential Sound role) |
-| `normalize_loudness` | -23 LUFS broadcast / -16 LUFS streaming normalize |
-| `route_audio_to_submix` | Track output → submix bus |
+**Spike 2026-05-23 trên Premiere 26.2.2** (host hiện tại, `app.version` confirm): track-level mixer API hoàn toàn gone — `track.setVolume` / `setPan` / `setSolo` / `setSendVolume` / `setOutput` / `insertEffect` đều undefined (cả DOM lẫn QE). Essential Sound `clip.setEssentialSoundType` / `essentialSoundRole` / `autoDuck` / `normalize` undefined. Sequence `audioMixer` / `applyAutoDuck` / `normalizeAudio` undefined. CHỈ `track.setMute` còn (đã có ở `mute_track`). 6/6 tool BLOCKED.
 
-**Risk:** Essential Sound API rất hạn chế. Auto-ducking có thể phải dùng effect chain fallback (Compressor + sidechain) thay vì 1-click Essential Sound.
-**Effort estimate:** 1-1.5 ngày sau khi spike.
+**Workaround đã có sẵn:** auto-ducking use case ĐÃ COVER bởi [`finalize_audio_chain`](../../src/tools/audio.ts) (v1.2.49) — dùng CLIP-level Volume keyframe thay vì track mixer. Clip-level audio (`set_clip_volume`, keyframes) vẫn full work. Xem [BLOCKED.md](../bugs/BLOCKED.md) §"Audio Mixer + Essential Sound API gone".
 
 ### B0-5. Text-based Editing / Transcript — 5 tool
 
