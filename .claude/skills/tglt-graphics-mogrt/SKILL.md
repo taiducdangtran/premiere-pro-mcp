@@ -191,3 +191,122 @@ vào timeline → edit text trong Essential Graphics panel.
 3. **Track placement**: nếu sequence đã có 3+ track (spine + b-roll + multi),
    add_tracks sẽ chèn empty ở dưới — MOGRT bottom track sẽ invisible.
    Best là dùng V (multicam) tracks có gap, hoặc làm manual UI.
+
+---
+
+## 🛠️ FALLBACK: Tự dựng MOGRT bằng AE-MCP khi library không có
+
+Khi `tglt-asset-library` query trả 0 match online (kịch bản phổ biến: TGDG
+drive chưa mount, hoặc category thiếu MOGRT như `end_card` / `logo_reveal`
+— audit Phase 2 đã chứng minh), pipeline AE-MCP (`~/after-effects-mcp/`)
+tự dựng MOGRT fresh từ blueprint. **Verified end-to-end 2026-05-23** trên
+AE 26.2.1x2 + Premiere 26.2.2.
+
+### Decision tree
+```
+"Cần MOGRT X" → query_tglt_asset_library(category=X, type=mogrt, includeOffline=false)
+                ↓
+        ┌── online matches ≥1 → import_mogrt → set_mogrt_property (workflow trên)
+        │
+        ├── only offline matches → mount TGDG drive nếu khả thi → retry
+        │
+        └── 0 matches anywhere → AE-MCP build fresh (workflow dưới)
+```
+
+### AE-MCP build workflow (3-5 phút cho lower-third / callout / title)
+
+```
+# 1. Premiere-aware: lấy sequence settings → comp AE match đúng spec
+premiere-pro-mcp: get_sequence_settings()                        # {width, height, frameRate}
+ae-mcp: create_composition(name="X", w=..., h=..., fps=...)
+ae-mcp: match_premiere_sequence_settings(compId, width, height, frameRate, pixelAspectRatio)
+
+# 2. Build layers thô (text + shape) — font/màu mặc định, sẽ apply brand sau
+ae-mcp: add_text_layer(comp, "Nguyễn Văn A", font="Helvetica", size=96)
+ae-mcp: add_text_layer(comp, "Chuyên gia X", font="Helvetica", size=48)
+ae-mcp: add_shape_layer(comp, type="rect", size=[2000,200], fill=[0.1,0.8,0.3])
+
+# 3. Brand-aware: snap fonts + colors về brand TGLT
+ae-mcp: apply_brand_kit_tglt(compId, scope="all", headingMinSize=72)
+  # 4K: raise headingMinSize lên 72 (default 36 calibrated cho HD)
+  # → fonts: text size ≥ threshold → SVN-Gilroy (heading); else → BeVietnamPro-Regular
+  # → colors: shape first fill → primary red [0.784, 0.063, 0.188]
+
+# 4. Validate trước export (catch 6 MOGRT-breaking conditions)
+ae-mcp: validate_for_mogrt_export(compName)
+  # L1 plugin 3rd-party, L2 blending mode, L3 cross-comp expr, L4 font local,
+  # L5 audio sync, L6 AE/Premiere version compat
+
+# 5. Expose properties → MOGRT có slot editable trong Premiere
+ae-mcp: add_property_to_essential_graphics(compName, layer="Name", property="Source Text", displayName="Name")
+ae-mcp: add_property_to_essential_graphics(compName, layer="Subtitle", property="Source Text", displayName="Subtitle")
+ae-mcp: add_property_to_essential_graphics(compName, layer="BG Bar", property="Fill Color", displayName="Bar Color")
+
+# 6. Export MOGRT
+ae-mcp: export_as_mogrt(compName, templateName="TGLT Lower Third — <chuyên gia>", overwrite=true)
+  # → ~/Documents/ae-mcp-output/mogrt/<templateName>.mogrt (zip valid Premiere consume)
+
+# 7. Premiere import + place
+premiere-pro-mcp: import_mogrt(mogrt_path=..., track_index=2, start_seconds=..., duration_seconds=...)
+premiere-pro-mcp: set_mogrt_property(track=2, clip_index, "Source Text", "Tên thật")
+```
+
+### Khi nào cần `mogrtify_existing_aep` thay vì build fresh
+- Có file `.aep` từ template store (FX For Student, AE-PROJ, etc.) chứa comp
+  đẹp hơn dựng tay → convert thẳng thành MOGRT.
+- ⚠️ SAFETY: project đang mở phải **clean (đã save)** trước khi gọi —
+  tool refuse-on-dirty (force=true để override, discard unsaved changes).
+- File `.aep` 28MB / 1000+ items: mogrtify mất ~4 phút, raise client timeout.
+
+```
+ae-mcp: mogrtify_existing_aep(
+  aepPath="/path/to/template.aep",
+  compIndex=1,                       # hoặc compName
+  fileName="custom_name",
+  templateName="TGLT Custom Title",
+  autoExposeProperties=true          # tự expose text Source Text + shape fill
+)
+# → tự open .aep, autoExpose, export, close source, restore prior project
+```
+
+### Render trực tiếp (không qua MOGRT) nếu cần video file
+```
+ae-mcp: list_render_presets()                              # discover local presets
+ae-mcp: render_composition(
+  compName, outputModule="Lossless",                       # hoặc "H.264 - Match Render Settings - 15 Mbps"
+  renderSettings="Best Settings",
+  timeSpan="full"                                          # hoặc "workArea"
+)
+# Native renderQueue.render() — KHÔNG dùng AME (queueInAME broken macOS AE 2025+).
+# Block CEP bridge synchronously trong khi render — comp 5s 1080p ~2.7s,
+# 4K 59.94 2s ~2.7s, 4K dài cần raise client timeout (>300s).
+```
+
+### Brand kit & fonts — checklist trước khi build
+- `get_brand_kit()` để xem brand JSON hiện tại (default `~/tglt-brand-kit.json`)
+- `set_default_font_tglt(fonts=[...])` probe fonts available trên máy
+  - Status `installed` / `substituted` / `not_installed` — dùng API
+    `app.fonts.missingOrSubstitutedFonts` (AE 2024+), KHÔNG dùng roundtrip
+    set+read (false positive với random strings)
+- TGLT fonts mặc định: heading **SVN-Gilroy**, body **BeVietnamPro-Regular**,
+  mono **Menlo-Regular** (PostScript name chuẩn, KHÔNG phải "MenloRegular")
+- Primary color: `#C81030` = `[0.784, 0.063, 0.188]`
+
+### Pitfall đã document từ build sessions
+1. `exportAsMotionGraphicsTemplate` path là FOLDER không phải file path — AE tự
+   tạo `<comp.motionGraphicsTemplateName>.mogrt` trong folder đó.
+2. Comp với 0 exposed properties → AE refuse export (return false silently khi
+   beginSuppressDialogs) → tool surface `egWarning` + `success:false`.
+3. Project mở từ folder không ghi được (vd `/tmp` deleted) → export fail vì AE
+   ghi project sidecar tạm cạnh project gốc.
+4. `apply_brand_kit_tglt` default `headingMinSize=36` chỉ phù hợp HD — 4K body
+   text ≥48pt sẽ misclassify thành heading. **Raise 72 cho 4K**.
+5. `render_composition` H.264 preset "Match Render Settings" không hard-set
+   bitrate — comp tĩnh nén cực chặt (4K 2s ra 54KB là bình thường).
+
+### Reference đầy đủ
+- `~/after-effects-mcp/plans.md` — full pipeline status (Phase 0–3), lessons,
+  production-flow records.
+- `~/after-effects-mcp/bugs.md` — bug history.
+- 11 tool MCP mới (3 P0 + 4 P1 + 3 P2 + 4 P3 = 14 tổng) — discoverable qua
+  `mcp__ae-mcp__*` prefix khi MCP server reconnect.
