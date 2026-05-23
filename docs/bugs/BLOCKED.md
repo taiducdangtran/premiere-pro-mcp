@@ -15,6 +15,23 @@
 - **Workaround:** Wrapper honest-fail với hint. Editor dùng Premiere UI: File → New → Universal Counting Leader.
 - **Reference:** [archive/bug.md](archive/bug.md) sweep #40.
 
+### Mask API (addMask / addBezierMask / setMaskPath) gone — verified Premiere 26.2.2 spike 2026-05-23
+- **Premiere version probed:** `app.version` returned `"26.2.2"`.
+- **History:** Documented từ v1.1.x trong [`apply_crop_mask` description](../../src/tools/effects.ts#L2118): "Premiere 25.4 ExtendScript has no real mask API (no addMask/addBezierMask)". Spike 2026-05-23 re-confirm 26.2.2 KHÔNG restore.
+- **Probe output:** `comp.addMask` / `addMaskShape` / `addProperty` (for mask) / `maskExpansion` — undefined trên cả Motion, Opacity, và VFX components. No way to add a custom shape/bezier mask to an effect.
+- **Tools không khả thi:**
+  - ❌ `add_mask_to_effect` (custom shape)
+  - ❌ `set_mask_path` (bezier handles)
+  - ❌ `set_mask_feather` (per-mask, không phải whole-effect)
+  - ❌ `set_mask_expansion`
+  - ❌ `enable_mask_tracking` (background analysis UI-only)
+- **Workaround đã có:** [`apply_crop_mask`](../../src/tools/effects.ts#L2116) (rectangular mask via Crop) + [`apply_edge_feather`](../../src/tools/effects.ts#L8832). Track Matte Key effect resolvable qua `qe.project.getVideoEffectByName("Track Matte Key")` — ergonomic wrapper `apply_track_matte_key` còn actionable.
+- **Reference:** Spike output 2026-05-23.
+
+### Frame export to file gone (`exportFramePNG/JPEG`) — already #100
+- **Re-verified 2026-05-23:** DOM `seq.exportFramePNG` / `exportFrameJPEG` / `exportFrame` đều undefined. `qeSeq.exportFramePNG` resolved như function nhưng bug #100 confirm zombie (return true, no file).
+- **Impact on B0-3 Chroma Key:** `pick_key_color_at_frame` không khả thi qua ExtendScript pure. Cross-process workaround (spawn ffmpeg + Node-side pixel read) khả thi nhưng phức tạp; defer.
+
 ### Audio Mixer + Essential Sound API gone — verified Premiere 26.2.2 spike 2026-05-23
 - **Premiere version probed:** `app.version` returned `"26.2.2"`.
 - **Probe output:**

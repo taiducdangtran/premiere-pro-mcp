@@ -14,30 +14,34 @@ Mỗi suite gồm 4-6 tool. Khi build cần spike API trước trên Premiere 26
 
 **Spike 2026-05-23 trên Premiere 26.2.2** (host hiện tại của user, `app.version` confirm): Adobe đã gỡ TOÀN BỘ multicam ExtendScript API — `createNewMulticamSource` / `syncClipsByAudio` / `clip.flatten` / `qeClip.setMulticamCamera` đều undefined. Scan 11 candidate names ở qe.project trả ZERO match. `app.executeCommand` cũng undefined nên không có UI command fallback. 4/4 tool không khả thi. Multicam workflow phải 100% trong Premiere UI. Xem [BLOCKED.md](../bugs/BLOCKED.md) §"Multicam editing API gone".
 
-### B0-2. Masking + Track Mattes — 6 tool
+### B0-2. Masking — 5/6 BLOCKED, 1/6 actionable (spike 2026-05-23)
 
-| Tool | Mô tả ngắn |
+| Tool | Status |
 |---|---|
-| `add_mask_to_effect` | Thêm mask shape vào effect component |
-| `set_mask_path` | Set polygon/bezier mask path |
-| `set_mask_feather` | Mask feather amount |
-| `set_mask_expansion` | Mask expansion px |
-| `enable_mask_tracking` | Bật mask tracking (background analysis) |
-| `apply_track_matte_key` | Track matte key effect cho compositing |
+| `add_mask_to_effect` | ❌ BLOCKED — `comp.addMask` / `addMaskShape` undefined (codebase đã document từ v1.1.x trong `apply_crop_mask` description: "no real mask API") |
+| `set_mask_path` (bezier) | ❌ BLOCKED — same |
+| `set_mask_feather` (per-mask) | ❌ BLOCKED — same |
+| `set_mask_expansion` | ❌ BLOCKED — same |
+| `enable_mask_tracking` | ❌ BLOCKED — tracking UI-only, không có ExtendScript path |
+| **`apply_track_matte_key`** | ✅ **ACTIONABLE** — `qe.project.getVideoEffectByName("Track Matte Key")` resolved. Ergonomic wrapper: apply effect + set "Matte Layer" property to target V-track index |
 
-**Risk:** mask path API có thể hạn chế ở preset shape; tracking là background analysis, response cần polling pattern như Warp Stabilizer.
-**Effort estimate:** 1 ngày.
+**Workaround sẵn có:** [`apply_crop_mask`](../../src/tools/effects.ts#L2116) (rectangular mask qua Crop effect) + [`apply_edge_feather`](../../src/tools/effects.ts#L8832). Mask CUSTOM/bezier/tracking phải dùng UI. Xem [BLOCKED.md](../bugs/BLOCKED.md) §"Mask API gone".
 
-### B0-3. Chroma Key / Ultra Key — 3 tool
+**Còn 1 tool actionable:** `apply_track_matte_key` — ~0.5 ngày build.
 
-| Tool | Mô tả ngắn |
+### ~~B0-3. Chroma Key~~ → DONE (đã tồn tại) + 1 tool BLOCKED
+
+**Spike 2026-05-23 trên Premiere 26.2.2:**
+
+| Tool | Status |
 |---|---|
-| `apply_ultra_key` | (đã có ở effects.ts — verify còn live trên 26.2.2) |
-| `set_ultra_key_settings` | Key color, matte cleanup, spill suppression |
-| `pick_key_color_at_frame` | Eyedropper từ frame → key color |
+| `apply_ultra_key` | ✅ ALREADY EXISTS — [effects.ts:1938](../../src/tools/effects.ts#L1938) |
+| `set_ultra_key_settings` | ✅ ALREADY EXISTS — [effects.ts:2030](../../src/tools/effects.ts#L2030) |
+| `apply_color_key` (legacy) | ✅ ALREADY EXISTS — [effects.ts:6796](../../src/tools/effects.ts#L6796) |
+| `apply_non_red_key` (legacy) | ✅ ALREADY EXISTS — [effects.ts:6926](../../src/tools/effects.ts#L6926) |
+| `pick_key_color_at_frame` | ❌ BLOCKED — frame export `seq.exportFramePNG` undefined trên DOM; `qeSeq.exportFramePNG` zombie per bug #100 (returns true, no file). Frame export NGOÀI ExtendScript (spawn ffmpeg + sharp) khả thi nhưng phức tạp |
 
-**Risk:** color picker cần frame export → pixel read NGOÀI Premiere (Node spawn ffmpeg + sharp). Adobe không expose pick-color-at-frame qua ExtendScript.
-**Effort estimate:** 0.5 ngày cho set_ultra_key_settings + 1 ngày cho pick (cross-process pipeline).
+**Hành động:** không có actionable item mới. B0-3 effectively DONE qua tool đã có.
 
 ### ~~B0-4. Audio Mixer + Auto-Ducking~~ → MOVED to [../bugs/BLOCKED.md](../bugs/BLOCKED.md)
 
@@ -45,18 +49,21 @@ Mỗi suite gồm 4-6 tool. Khi build cần spike API trước trên Premiere 26
 
 **Workaround đã có sẵn:** auto-ducking use case ĐÃ COVER bởi [`finalize_audio_chain`](../../src/tools/audio.ts) (v1.2.49) — dùng CLIP-level Volume keyframe thay vì track mixer. Clip-level audio (`set_clip_volume`, keyframes) vẫn full work. Xem [BLOCKED.md](../bugs/BLOCKED.md) §"Audio Mixer + Essential Sound API gone".
 
-### B0-5. Text-based Editing / Transcript — 5 tool
+### B0-5. Text-based Editing — caption framework đã có, 3 orchestrator còn actionable
 
-| Tool | Mô tả ngắn |
+**Spike 2026-05-23 trên Premiere 26.2.2:**
+
+| Tool | Status |
 |---|---|
-| `get_transcript_with_timecodes` | Pull transcript + word-level timecodes |
-| `delete_transcript_range` | Xoá clip + transcript range cùng lúc |
-| `delete_filler_words` | Auto-detect "ơ", "ừm" + remove |
-| `find_in_transcript` | Search transcript → return clip positions |
-| `cut_at_word_boundary` | Razor tại từng word boundary (word-level cuts) |
+| `get_transcript_with_timecodes` | ✅ ALREADY EXISTS — [`get_captions`](../../src/tools/captions.ts#L119) trả text + startSeconds + endSeconds per caption clip |
+| `delete_transcript_range` | 🟢 **ACTIONABLE ORCHESTRATOR** — compose `get_captions` (lọc range) + `remove_caption` + `remove_from_timeline` |
+| `delete_filler_words` | 🟢 **ACTIONABLE ORCHESTRATOR** — compose `get_captions` (regex match `^(ơ|ừm|ờ|à|uh|um)\\.?$`) + `remove_caption` + ripple |
+| `find_in_transcript` | 🟢 **ACTIONABLE ORCHESTRATOR** — compose `get_captions` + regex/substring match → return matched positions |
+| `cut_at_word_boundary` | 🟡 PARTIAL — caption clips là SENTENCE-level, không phải WORD-level. Cần caller import transcript có word-level timing (từ Whisper/Speech-to-Text JSON) thay vì dùng Premiere transcript |
 
-**Risk:** transcript format trong sequence metadata cần research (~1 ngày mapping). Premiere 26.x có Speech-to-Text built-in nhưng format có thể không expose qua ExtendScript.
-**Effort estimate:** spike research 1 ngày → 1-1.5 ngày build.
+**Framework có sẵn:** [`captions.ts`](../../src/tools/captions.ts) đã có `create_caption_track`, `add/update/remove_caption`, `get_caption_tracks`, `transcribe_sequence`, `import_captions`, `export_captions`.
+
+**Còn 3-4 orchestrator actionable** — ~1 ngày build. Caveat: chỉ work khi sequence có caption track (`create_caption_track` trước HOẶC import .srt/.vtt).
 
 ### ~~B0-6. Time Remapping~~ → MOVED to [../bugs/BLOCKED.md](../bugs/BLOCKED.md)
 
@@ -117,13 +124,23 @@ Chunk 73 TGLT project (~280 word/chunk), embeddings all-MiniLM-L6-v2 384-dim, hy
 
 ---
 
-## Khuyến nghị thứ tự build (cập nhật 2026-05-23 sau spike B0-6)
+## Khuyến nghị thứ tự build (cập nhật 2026-05-23 sau 4 spike batch)
 
-1. ~~B0-6 Time Remapping~~ → MOVED to BLOCKED (spike phát hiện Adobe gutted API)
-2. **B1-1 + B1-2 + B1-3** — tooling improvement, KHÔNG cần spike (~1 ngày). Đề xuất build đầu tiên.
-3. **B0-1 Multicam spike** — 1-2h probe trên 26.2.2 trước khi commit build (rủi ro tương tự B0-6)
-4. **B0-4 Audio Mixer** — spike Essential Sound API trước (rủi ro tương tự, Adobe có thể đã rút)
-5. **B0-2 Masking** — spike mask path API
-6. **B0-3 Chroma Key** + **B0-5 Text-based** — depends on prior
+### Tóm tắt sau spike
+- ❌ B0-6 Time Remapping → BLOCKED (5/5 tool gone trừ Optical Flow đã có)
+- ❌ B0-1 Multicam → BLOCKED (4/4 tool gone, không có UI command fallback)
+- ❌ B0-4 Audio Mixer → BLOCKED (6/6 tool gone, workaround `finalize_audio_chain` đã có)
+- 🟡 B0-2 Masking → 5/6 BLOCKED, 1 actionable (`apply_track_matte_key`)
+- ✅ B0-3 Chroma Key → 4/5 ALREADY EXISTS, 1/5 BLOCKED (frame export zombie)
+- 🟢 B0-5 Text-based → caption framework có sẵn, 3 orchestrator actionable
 
-**Bài học từ spike B0-6:** mọi feature suite trong P0 cần SPIKE TRƯỚC (1-2h) thay vì commit build. Pattern: probe API surface qua `evaluate_expression` + `inspect_dom_object`, xác nhận key methods tồn tại ngoài life của tool description nó.
+### Actionable items thật còn lại
+1. **`apply_track_matte_key`** wrapper (B0-2) — ~0.5 ngày. ROI thấp-trung bình.
+2. **3 orchestrator text-based** (B0-5: `delete_caption_range`, `delete_filler_words`, `find_in_captions`) — ~1 ngày. ROI cao cho text-based workflow.
+3. **B1-1 + B1-2 + B1-3** robustness — ~1 ngày. Không tăng tool count, tăng tin cậy.
+4. **B1-4 → B1-7** — robustness tiếp theo (resilientFetch, falErrorParser, binary chunk). ~0.5-1 ngày.
+
+### Bài học (đã ghi nhận sau 4 spike)
+- **Adobe ExtendScript surface trên 26.2.2 nhỏ hơn nhiều plan.md gốc assume.** Track-level audio mixer, multicam, time-remap keyframe, custom mask, frame export — đều rút.
+- **Pattern spike-first đáng đầu tư:** 15-30 phút probe API surface tiết kiệm 1-2 ngày code dead-end.
+- **Hướng tăng giá trị KHÔNG bị BLOCK:** (a) orchestrator compose từ tool có sẵn, (b) robustness/tooling improvements, (c) effect wrapper mở rộng. Tránh: API surface mới Adobe chưa expose.
