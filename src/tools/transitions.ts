@@ -150,7 +150,7 @@ export function getTransitionsTools(bridgeOptions: BridgeOptions) {
 
     apply_chapter_transition: {
       description:
-        "Orchestrator (Phase 3, P1 from docs/plans/orchestrators-proposal.md candidate #2): a chapter-boundary cut. Codifies the observed TGLT rule from style-profile.json — 'Impact transition CHỈ dùng ở ranh giới chương + LUÔN kèm SFX swoosh'. Single atomic ExtendScript: adds the transition on every video track listed, places an SFX clip on the chosen audio track at the same time, and (optionally) keyframes BGM Volume Level to a duck-and-recover V-shape around the transition. " +
+        "Orchestrator (Phase 3, P1 from docs/plans/archive/orchestrators-proposal.md candidate #2): a chapter-boundary cut. Codifies the observed TGLT rule from style-profile.json — 'Impact transition CHỈ dùng ở ranh giới chương + LUÔN kèm SFX swoosh'. Single atomic ExtendScript: adds the transition on every video track listed, places an SFX clip on the chosen audio track at the same time, and (optionally) keyframes BGM Volume Level to a duck-and-recover V-shape around the transition. " +
         "Default transition is 'Impact C-Push' (per the style-profile's chapter_break list); falls back to 'Cross Dissolve' if Impact isn't installed. Duck V-shape: at time-ramp = 0dB, at time = duck_db, at time+ramp = 0dB. Per the underlying add_transition limitation (Premiere 25.4+: qeClip.addTransition is 2-arg), `transition_duration_seconds` is currently ignored by Premiere itself but surfaced in the response so the caller knows what was requested. Sequence-level; the active sequence is the target.",
       parameters: {
         type: "object" as const,

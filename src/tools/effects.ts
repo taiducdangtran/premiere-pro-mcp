@@ -1723,7 +1723,7 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
 
     stabilize_with_freeze_fallback: {
       description:
-        "Editor-feedback wrapper (P1 #6 from docs/plans/editor-feedback-2026-05.md): HUY DƯƠNG's handheld b-roll workflow — stabilize OR freeze the clip in one call. Plan recommends option (c) user-override (no auto residual-motion measurement; Premiere exposes no API for that). So this wrapper is a binary switch: `force_freeze=false` (default) applies Warp Stabilizer with smooth-motion defaults; `force_freeze=true` skips Warp and attempts the freeze branch with optional Ken Burns. " +
+        "Editor-feedback wrapper (P1 #6 from docs/plans/archive/editor-feedback-2026-05.md): HUY DƯƠNG's handheld b-roll workflow — stabilize OR freeze the clip in one call. Plan recommends option (c) user-override (no auto residual-motion measurement; Premiere exposes no API for that). So this wrapper is a binary switch: `force_freeze=false` (default) applies Warp Stabilizer with smooth-motion defaults; `force_freeze=true` skips Warp and attempts the freeze branch with optional Ken Burns. " +
         "Stabilize branch: applies Warp Stabilizer via QE (idempotent — reuses existing), sets Smoothness / Result / Framing / Method, returns AnalysisStatusCounter so caller can poll background analysis. " +
         "Freeze branch (force_freeze=true): on Premiere 26.2.2 the DOM-level `seq.exportFramePNG`/`exportFrameJPEG` APIs are removed (bug #100 honest-fail), so the wrapper does NOT chain to `freeze_frame`. Instead it tries `trackItem.setSpeed(0, true)` (clip-level speed-to-zero = static frame) which is the next-best path that works on QE-DOM hosts. If `setSpeed(0)` is unavailable, returns honest-fail with the UI workaround tip. When the freeze path succeeds and `ken_burns=true`, also applies Transform + 2 keyframes Scale Width/Height (`ken_burns_scale_from` → `ken_burns_scale_to`) across the clip duration for the classic Ken Burns drift. " +
         "Per-clip; video-only.",
@@ -2365,7 +2365,7 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
 
     apply_mc_look: {
       description:
-        "Editor-feedback wrapper (v1.2.43, P0 from docs/plans/editor-feedback-2026-05.md): the MC color + skin pipeline TGLT editors run on every Style B (presenter) video. Single atomic ExtendScript: applies Lumetri Color to the adjustment layer if not already present, writes the Creative-section preset for the chosen `intensity` (subtle / normal / strong) plus a slight warm `Tint Balance` when `preserve_warmth`, then loops over `mc_clip_ids` and inlines the Camera Blur skin-smoothing chain. " +
+        "Editor-feedback wrapper (v1.2.43, P0 from docs/plans/archive/editor-feedback-2026-05.md): the MC color + skin pipeline TGLT editors run on every Style B (presenter) video. Single atomic ExtendScript: applies Lumetri Color to the adjustment layer if not already present, writes the Creative-section preset for the chosen `intensity` (subtle / normal / strong) plus a slight warm `Tint Balance` when `preserve_warmth`, then loops over `mc_clip_ids` and inlines the Camera Blur skin-smoothing chain. " +
         "Limitations: does NOT set the HSL Secondary key range (hue/sat/lum picker) — Adobe exposes no DOM API for the color picker, so editors still pick the skin hue range manually in the Lumetri UI before running this tool. The Lumetri Creative + Tint Balance values land on the adjustment layer; skin smoothing lands on the MC clips themselves (per-clip Camera Blur).",
       parameters: {
         type: "object" as const,
@@ -9133,7 +9133,7 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
 
     apply_product_callout: {
       description:
-        "Editor-feedback wrapper (P1 #4 from docs/plans/editor-feedback-2026-05.md): the MC-pointing callout HUY DƯƠNG runs 5–15 times per Style-B video. Single atomic ExtendScript: applies Alpha Glow (idempotent) with a Brightness envelope (0 → peak → peak → 0) keyframed at in_seconds, in+ramp_in, out-ramp_out, out_seconds — so the glow fades in when the MC starts pointing, holds, then fades out. Optionally (when `magnification != null`) also applies Magnify with matching Magnification envelope (100 → target → target → 100) at the same 4 timing points. " +
+        "Editor-feedback wrapper (P1 #4 from docs/plans/archive/editor-feedback-2026-05.md): the MC-pointing callout HUY DƯƠNG runs 5–15 times per Style-B video. Single atomic ExtendScript: applies Alpha Glow (idempotent) with a Brightness envelope (0 → peak → peak → 0) keyframed at in_seconds, in+ramp_in, out-ramp_out, out_seconds — so the glow fades in when the MC starts pointing, holds, then fades out. Optionally (when `magnification != null`) also applies Magnify with matching Magnification envelope (100 → target → target → 100) at the same 4 timing points. " +
         "Brightness uses 0-255 scale (matches Premiere's Alpha Glow property). Bezier ease applied to all keys when `ease='bezier'` (default). Magnify component name handled across the 'Magnify (Legacy)' rename (sweep #39a) via matchName. Per-clip; video-only.",
       parameters: {
         type: "object" as const,

@@ -141,7 +141,7 @@ export function getGeneratorTools(bridgeOptions: BridgeOptions) {
           // We deliberately DO NOT call qe.project.newColorMatte: in Premiere 25.4 it
           // spawns a native Color Picker that blocks the entire bridge engine until
           // dismissed manually (Bug #37 retest). userInteractionLevel doesn't suppress
-          // it. See docs/bugs/notebug.md.
+          // it. See docs/bugs/archive/notebug.md.
           return __error(
             "add_color_matte: no working DOM-level API in Premiere 25.4. The QE path " +
             "(qe.project.newColorMatte) is disabled because it spawns a Color Picker " +

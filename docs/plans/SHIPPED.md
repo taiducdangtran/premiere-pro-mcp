@@ -1,0 +1,58 @@
+# SHIPPED — Plans đã hoàn tất (cập nhật 2026-05-23 sau v1.2.51)
+
+> **Cách đọc:** mỗi dòng tóm tắt 1 plan/phase/sprint đã ship. Chi tiết kỹ thuật + decisions ghi trong CHANGELOG; plan gốc nằm trong [`archive/`](archive/).
+
+**Tool count progression:** 0 → 130 (Phase 0) → 297 (Phase 1+2) → 343 (Phase 3.5+3.8) → 422 (Phase 4 batch 1-18) → 443 (post-cleanup) → **456 (v1.2.49)** → 456 (v1.2.51 rewrite, no count change).
+
+---
+
+## Sprint / Phase log
+
+| Version | Date | Sprint / Phase | Tool delta | Plan source |
+|---|---|---|---:|---|
+| v1.0.0 | 2025-02-26 | Initial release | — | — |
+| v1.1.0–v1.1.18 | 2025–2026-05-10 | Phase 0.5 (3 fixes) + Phase 1 (basics) + Phase 2 + Phase 3.5 (VR) + Phase 3.8 (Render & Replace) + Phase 4 batch 1-18 (effect wrappers) | +422 | [archive/plan.md](archive/plan.md) |
+| v1.2.0–v1.2.12 | 2026-05-10–11 | Stabilization sweeps #1-#7 | minor | [archive/bug.md](../bugs/archive/bug.md) sweep #1-#7 |
+| v1.2.13–v1.2.34 | 2026-05-11–20 | Bug sweeps #7-#30 — 50+ bug fixes | minor | [archive/bug.md](../bugs/archive/bug.md) |
+| v1.2.35 | 2026-05-21 | Sweep #31-#33 cross-seq + destructive read-back (#136-#138) | — | [archive/bug.md](../bugs/archive/bug.md) |
+| v1.2.36–v1.2.38 | 2026-05-22 | Bug #140 family — GPU "Impact" silent param drop | — | [archive/bug.md](../bugs/archive/bug.md) sweep #38 |
+| v1.2.39–v1.2.41 | 2026-05-22 | #140 family closeout (apply_mosaic Impact / apply_noise / apply_magnify Legacy rename / apply_linear_wipe) | — | [archive/bug.md](../bugs/archive/bug.md) sweep #38-#39 |
+| v1.2.42 | 2026-05-22 | Sweep #39 closeout: `remove_all_effects` Lumetri gap (#141) + `add_track` soft-deprecate (#139) | — | [archive/bug.md](../bugs/archive/bug.md) |
+| **v1.2.43** | 2026-05-23 | **Editor-feedback Sprint 1 (P0)** — 3 wrapper từ phỏng vấn editor: `apply_mc_look`, `cut_to_markers`, `add_text_with_sfx` | +3 | [archive/editor-feedback-2026-05.md](archive/editor-feedback-2026-05.md) §Sprint 1 |
+| v1.2.44 | 2026-05-23 | `capture_frame` honest-fail unmasking + sweep #15 verify | — | [archive/bug.md](../bugs/archive/bug.md) |
+| **v1.2.45** | 2026-05-23 | **Editor-feedback Sprint 2 Batch A (P1)** — 3 keyframe-on-component wrapper: `apply_punch_in_with_blur`, `apply_magnify_callout`, `apply_product_callout` | +3 | [archive/zoom-templates.md](archive/zoom-templates.md) + [archive/editor-feedback-2026-05.md](archive/editor-feedback-2026-05.md) §P1 #4 |
+| **v1.2.46** | 2026-05-23 | **Editor-feedback Sprint 2 Batch B (P1 #7)** — `add_markers_from_beat_list` | +1 | [archive/editor-feedback-2026-05.md](archive/editor-feedback-2026-05.md) §P1 #7 |
+| **v1.2.47** | 2026-05-23 | **Editor-feedback Sprint 2 Batch C (P1 #5+#6)** — `build_rough_cut_from_script`, `stabilize_with_freeze_fallback` | +2 | [archive/editor-feedback-2026-05.md](archive/editor-feedback-2026-05.md) §P1 #5+#6 |
+| v1.2.48 | 2026-05-23 | Sweep #40 Adobe signature research — `create_bars_and_tone` FIXED; #96/#98/#100 documented upstream | (fix #95) | [archive/bug.md](../bugs/archive/bug.md) sweep #40 |
+| **v1.2.49** | 2026-05-23 | **Phase 3 "senior producer" orchestrator (Sprint 3)** — 4 orchestrator: `apply_chapter_transition`, `finalize_audio_chain`, `build_intro_sequence`, `split_for_vertical_delivery` | +4 | [archive/orchestrators-proposal.md](archive/orchestrators-proposal.md) |
+| v1.2.50 | 2026-05-23 | Bug #142 zombie `item.deleteBin()` workaround — per-path read-back + moveBin cascade | — | [archive/bug.md](../bugs/archive/bug.md) |
+| **v1.2.51** | 2026-05-23 | **Sweep #41** — `move_clip_to_track` rewrite (snapshot+remove+insertClip workaround); bug #98 RESOLVED | — | [archive/session-journal-2026-05-23.md](archive/session-journal-2026-05-23.md) open-items |
+
+---
+
+## Aggregated metrics
+
+- **Bugs resolved (cumulative):** ~145 individual bug entries + dozens of sub-fixes across 41 sweeps. Detailed list trong [docs/bugs/RESOLVED.md](../bugs/RESOLVED.md).
+- **Editor-feedback wrappers shipped:** 9 (Sprint 1 P0 ×3 + Sprint 2 P1 ×6 including zoom-templates).
+- **Orchestrators shipped:** 4 (Sprint 3).
+- **Test suite:** 308/308 PASS (vitest, từ 295 baseline tăng dần khi thêm tool).
+- **Verify-live retests:** 4/4 PASS cho Sprint 3 orchestrator trên sandbox; Sprint 1+2 đa số verified live ngoại trừ 2 deferred (xem [BACKLOG.md](BACKLOG.md) §P2).
+
+---
+
+## Plans 100% complete (archived)
+
+| Plan | Status | Archive link |
+|---|---|---|
+| Editor-feedback Sprint 1+2 (9 wrapper) | 100% shipped + verified | [archive/editor-feedback-2026-05.md](archive/editor-feedback-2026-05.md) |
+| Orchestrators (Sprint 3, 4 wrapper) | 100% shipped + 4/4 verify | [archive/orchestrators-proposal.md](archive/orchestrators-proposal.md) |
+| Zoom-templates (3 wrapper) | 100% shipped trong v1.2.45 | [archive/zoom-templates.md](archive/zoom-templates.md) |
+| Session journal 2026-05-23 (v1.2.43→v1.2.50 log) | 100% historical | [archive/session-journal-2026-05-23.md](archive/session-journal-2026-05-23.md) |
+| Sweep #13 test plan | 100% (test plan, không phải feature work) | [archive/sweep13-plan.md](archive/sweep13-plan.md) |
+
+## Plans partially complete (archived, có item chuyển sang BACKLOG)
+
+| Plan | % done | Phần shipped | Phần chuyển BACKLOG |
+|---|---|---|---|
+| `archive/plan.md` (May 12 roadmap) | ~65% | Phase 1-4 (443 tool) | Nhóm 1 P0 features × 6 → BACKLOG B0-1 đến B0-6 |
+| `archive/update_for_chatvideopro.md` (CVP v3.1.8 lessons) | 0% | — | 7 lesson → BACKLOG B1-1 đến B1-7 |

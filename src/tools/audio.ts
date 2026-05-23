@@ -301,7 +301,7 @@ export function getAudioTools(bridgeOptions: BridgeOptions) {
 
     finalize_audio_chain: {
       description:
-        "Orchestrator (Phase 3, P1 from docs/plans/orchestrators-proposal.md candidate #4): TGLT's standard dialogue audio post chain — DeNoise → DeReverb → DeEsser → Parametric Equalizer → Hard Limiter — applied per dialogue clip + BGM ducking V-shape around each dialogue region. Single atomic ExtendScript: loops `dialogue_clip_ids`, adds the 5 effects (name-array fallback handles Adobe build-to-build renames like 'DeNoise (mFx)' vs 'DeNoise'), sets the one critical property per effect, then for each dialogue clip places 3 Volume Level keyframes on `bgm_clip_id` to dip BGM during dialogue. " +
+        "Orchestrator (Phase 3, P1 from docs/plans/archive/orchestrators-proposal.md candidate #4): TGLT's standard dialogue audio post chain — DeNoise → DeReverb → DeEsser → Parametric Equalizer → Hard Limiter — applied per dialogue clip + BGM ducking V-shape around each dialogue region. Single atomic ExtendScript: loops `dialogue_clip_ids`, adds the 5 effects (name-array fallback handles Adobe build-to-build renames like 'DeNoise (mFx)' vs 'DeNoise'), sets the one critical property per effect, then for each dialogue clip places 3 Volume Level keyframes on `bgm_clip_id` to dip BGM during dialogue. " +
         "Effect names probed in order; first match wins. Property setting is best-effort — if a property name doesn't match the current build's localization, that effect is still APPLIED with defaults (the chain still runs). Codifies the recipe documented in [tglt-audio-post](.claude/skills/tglt-audio-post/SKILL.md). Audio-only; video clips silently skipped.",
       parameters: {
         type: "object" as const,

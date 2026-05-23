@@ -248,7 +248,7 @@ Premiere có **hai API surface** song song:
 **QE DOM** (undocumented, powerful):
 - Truy cập qua `app.enableQE()` rồi dùng object global `qe`
 - Cho phép các thao tác DOM không expose: ripple delete, true rolling edit, scene detect, transitions
-- **Rủi ro:** không có guarantee giữa các version Premiere. Trong 25.4 vài method bị regression (xem [docs/bugs/notebug.md](bugs/notebug.md) Bug #39, #54, #55, #57)
+- **Rủi ro:** không có guarantee giữa các version Premiere. Trong 25.4 vài method bị regression (xem [docs/bugs/archive/notebug.md](bugs/archive/notebug.md) Bug #39, #54, #55, #57)
 
 **Khi nào dùng QE:**
 - Operation không có DOM equivalent (ripple, roll, slide, slip)
@@ -295,6 +295,6 @@ Client (Claude Desktop, Cursor, ...) tự động load resource khi register.
 
 - README — quick-start, danh sách tool đầy đủ, Fly.io deployment
 - [docs/research/RESEARCH.md](research/RESEARCH.md) — API research, QE DOM findings, implementation status
-- [docs/bugs/notebug.md](bugs/notebug.md) — bug log + regression patterns (đặc biệt Premiere 25.4)
-- [docs/plans/plan.md](plans/plan.md) — upgrade plans, spike results
+- [docs/bugs/archive/notebug.md](bugs/archive/notebug.md) — bug log + regression patterns (đặc biệt Premiere 25.4)
+- [docs/plans/archive/plan.md](plans/archive/plan.md) — upgrade plans, spike results
 - [CONTRIBUTING.md](../CONTRIBUTING.md) — coding conventions, QE caveats

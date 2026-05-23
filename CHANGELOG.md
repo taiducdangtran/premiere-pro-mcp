@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [1.2.51] - 2026-05-23 — Sweep #41: `move_clip_to_track` rewrite — snapshot + remove + insertClip workaround for confirmed-broken `qeClip.moveToTrack`
 
-Sweep #40 (v1.2.48) confirmed `qeClip.moveToTrack` on Premiere 26.2.2 is genuinely broken — every probed signature (1-arg, 2-arg(target,isAudio), 5-arg-legacy, plus 1-3 int variants, string + bool, path + ints) returns "Not Enough Parameters" or "Illegal Parameter type" from Premiere's ExtendScript engine. Adobe SDK reference unavailable; signature undiscoverable via probe. Open-items table in [docs/plans/session-journal-2026-05-23.md](docs/plans/session-journal-2026-05-23.md) called for a Sweep #41+ rewrite using the alternative pattern already proven elsewhere in the codebase: snapshot the projectItem reference, `clip.remove(false, false)`, `seq.insertClip(projItem, startTicks, vTrackIdx, aTrackIdx)` on the target track, then restore the timeline trim. This release ships that rewrite.
+Sweep #40 (v1.2.48) confirmed `qeClip.moveToTrack` on Premiere 26.2.2 is genuinely broken — every probed signature (1-arg, 2-arg(target,isAudio), 5-arg-legacy, plus 1-3 int variants, string + bool, path + ints) returns "Not Enough Parameters" or "Illegal Parameter type" from Premiere's ExtendScript engine. Adobe SDK reference unavailable; signature undiscoverable via probe. Open-items table in [docs/plans/archive/session-journal-2026-05-23.md](docs/plans/archive/session-journal-2026-05-23.md) called for a Sweep #41+ rewrite using the alternative pattern already proven elsewhere in the codebase: snapshot the projectItem reference, `clip.remove(false, false)`, `seq.insertClip(projItem, startTicks, vTrackIdx, aTrackIdx)` on the target track, then restore the timeline trim. This release ships that rewrite.
 
 ### Changed
 
@@ -36,7 +36,7 @@ Sweep #40 probe + Sprint 3 verify pollution surfaced that Adobe Premiere 26.2.2 
 
 ## [1.2.49] - 2026-05-23 — Phase 3 "senior producer": 4 orchestrator wrappers (Sprint 3)
 
-Plan source: [docs/plans/orchestrators-proposal.md](docs/plans/orchestrators-proposal.md) approved 2026-05-23. Tầng wrapper kế tiếp tầng "1 ý đồ → 1 call" (intent-level) — bây giờ "1 cảnh/sequence → 1 call" (orchestrator-level). Each orchestrator chains 3-7 primitives in a single atomic ExtendScript, surfaces per-step results, and is best-effort (one step failing doesn't abort the rest). Distilled from style-profile.json (411 projects analyzed) + the 9 shipped editor-feedback wrappers + tglt-* skill recipes.
+Plan source: [docs/plans/archive/orchestrators-proposal.md](docs/plans/archive/orchestrators-proposal.md) approved 2026-05-23. Tầng wrapper kế tiếp tầng "1 ý đồ → 1 call" (intent-level) — bây giờ "1 cảnh/sequence → 1 call" (orchestrator-level). Each orchestrator chains 3-7 primitives in a single atomic ExtendScript, surfaces per-step results, and is best-effort (one step failing doesn't abort the rest). Distilled from style-profile.json (411 projects analyzed) + the 9 shipped editor-feedback wrappers + tglt-* skill recipes.
 
 ### Added
 
@@ -74,7 +74,7 @@ Probe campaign on Premiere 26.2.2 to find new Adobe API signatures for the four 
 
 ## [1.2.47] - 2026-05-23 — Editor-feedback Sprint 2 Batch C (P1 #5 + #6): `build_rough_cut_from_script` + `stabilize_with_freeze_fallback`
 
-Plan source: [docs/plans/editor-feedback-2026-05.md](docs/plans/editor-feedback-2026-05.md) §P1 #5 + #6. Decisions locked in per plan recommendations: `auto_duration=true` default for #5 (matches editor ĐỨC's VO-sentence pacing), `force_freeze` user-override option (c) for #6 (no auto residual-motion measurement — Premiere exposes no API for that, so user decides visually).
+Plan source: [docs/plans/archive/editor-feedback-2026-05.md](docs/plans/archive/editor-feedback-2026-05.md) §P1 #5 + #6. Decisions locked in per plan recommendations: `auto_duration=true` default for #5 (matches editor ĐỨC's VO-sentence pacing), `force_freeze` user-override option (c) for #6 (no auto residual-motion measurement — Premiere exposes no API for that, so user decides visually).
 
 ### Added
 
@@ -88,7 +88,7 @@ Plan source: [docs/plans/editor-feedback-2026-05.md](docs/plans/editor-feedback-
 
 ## [1.2.46] - 2026-05-23 — Editor-feedback Sprint 2 Batch B (P1 #7): `add_markers_from_beat_list`
 
-Plan source: [docs/plans/editor-feedback-2026-05.md](docs/plans/editor-feedback-2026-05.md) §P1 #7. Trivial pairing for `cut_to_markers` (Sprint 1 v1.2.43): a beat-detection pipeline (ffmpeg onset / librosa) feeds timestamps in seconds, this wrapper rails them all onto the sequence as Comment markers, then `cut_to_markers` razors every track at each marker — closing the cut-to-beat loop for editor ĐỨC.
+Plan source: [docs/plans/archive/editor-feedback-2026-05.md](docs/plans/archive/editor-feedback-2026-05.md) §P1 #7. Trivial pairing for `cut_to_markers` (Sprint 1 v1.2.43): a beat-detection pipeline (ffmpeg onset / librosa) feeds timestamps in seconds, this wrapper rails them all onto the sequence as Comment markers, then `cut_to_markers` razors every track at each marker — closing the cut-to-beat loop for editor ĐỨC.
 
 ### Added
 
@@ -100,7 +100,7 @@ Plan source: [docs/plans/editor-feedback-2026-05.md](docs/plans/editor-feedback-
 
 ## [1.2.45] - 2026-05-23 — Editor-feedback Sprint 2 Batch A (P1): 3 keyframe-on-component wrappers
 
-Plan sources: [docs/plans/editor-feedback-2026-05.md](docs/plans/editor-feedback-2026-05.md) §P1 #4 + [docs/plans/zoom-templates.md](docs/plans/zoom-templates.md). All three wrappers share the same pattern: `add_keyframe` lands on **component-effect** properties (Transform `AE.ADBE Geometry`, Magnify `AE.ADBE Magnify`, Alpha Glow), not just intrinsic Motion. The pre-work smoke-test (memory note [keyframe-on-component-smoketest](.claude/projects/-Users-tai-ddtran-premiere-pro-mcp/memory/keyframe-on-component-smoketest.md)) verified the round-trip on Premiere 26.2.2 before any of these shipped — both `prop.addKey` + `setValueAtKey` and `prop.setInterpolationTypeAtKey(t, 5, true)` (bezier) work on Transform/Magnify components. Idempotent: each wrapper reuses an existing effect if present and reports `reused:true`.
+Plan sources: [docs/plans/archive/editor-feedback-2026-05.md](docs/plans/archive/editor-feedback-2026-05.md) §P1 #4 + [docs/plans/archive/zoom-templates.md](docs/plans/archive/zoom-templates.md). All three wrappers share the same pattern: `add_keyframe` lands on **component-effect** properties (Transform `AE.ADBE Geometry`, Magnify `AE.ADBE Magnify`, Alpha Glow), not just intrinsic Motion. The pre-work smoke-test (memory note [keyframe-on-component-smoketest](.claude/projects/-Users-tai-ddtran-premiere-pro-mcp/memory/keyframe-on-component-smoketest.md)) verified the round-trip on Premiere 26.2.2 before any of these shipped — both `prop.addKey` + `setValueAtKey` and `prop.setInterpolationTypeAtKey(t, 5, true)` (bezier) work on Transform/Magnify components. Idempotent: each wrapper reuses an existing effect if present and reports `reused:true`.
 
 ### Added
 
@@ -123,7 +123,7 @@ Sweep #15 post-verify retest on Premiere 26.2.2 surfaced a TS-side defect in `ca
 
 ## [1.2.43] - 2026-05-23 — Editor-feedback Sprint 1 (P0): 3 composition wrappers from TGLT editor interviews
 
-Plan source: [docs/plans/editor-feedback-2026-05.md](docs/plans/editor-feedback-2026-05.md) — distilled from interviews with editors HUY DƯƠNG (Style B presenter), ĐỨC (Style A showcase), HOÀ (anatomy). Each wrapper composes existing tools' logic in a single atomic ExtendScript (matching the codebase's 443-tool monolithic pattern — no new composition layer introduced). All three verified live on Premiere 26.2.2 build 3 on the SANDBOX sequence; tested clips restored via undo.
+Plan source: [docs/plans/archive/editor-feedback-2026-05.md](docs/plans/archive/editor-feedback-2026-05.md) — distilled from interviews with editors HUY DƯƠNG (Style B presenter), ĐỨC (Style A showcase), HOÀ (anatomy). Each wrapper composes existing tools' logic in a single atomic ExtendScript (matching the codebase's 443-tool monolithic pattern — no new composition layer introduced). All three verified live on Premiere 26.2.2 build 3 on the SANDBOX sequence; tested clips restored via undo.
 
 ### Added
 
@@ -174,7 +174,7 @@ Premiere 26.x silently swaps some effects to a GPU "Impact" family with a new `m
 
 ## [1.2.35] - 2026-05-21 — Sweep #31–#33 response: cross-seq + destructive read-back hardening (#136–#138)
 
-Consolidated entry (per-tool detail in [docs/bugs/bug.md](docs/bugs/bug.md) sweeps #34–#37).
+Consolidated entry (per-tool detail in [docs/bugs/archive/bug.md](docs/bugs/archive/bug.md) sweeps #34–#37).
 
 ### Fixed
 
@@ -370,7 +370,7 @@ Sweep #15 cleanup after the v1.2.20/v1.2.21 group B+C fixes. Adds three QE-level
 
 ### Documentation
 
-- **Bundled doc reorg cross-reference cleanup** (commit `b4a848a`, separate from the version bump) — followed up the doc move under `docs/{bugs,plans,research}/` with README/CONTRIBUTING/PR template path rewrites, `notebug.md`/`plan.md` internal link updates, source-string updates in `roll_edit`/`slide_edit`/`slip_edit`/`add_color_matte`/research-fallback comments (`notebug.md` → `docs/bugs/notebug.md` so the path surfaced to LLMs matches disk), a top-level `bug.md` INDEX section summarising every sweep + per-bug surface-field hints for testers, and a new `docs/ARCHITECTURE.md` stub.
+- **Bundled doc reorg cross-reference cleanup** (commit `b4a848a`, separate from the version bump) — followed up the doc move under `docs/{bugs,plans,research}/` with README/CONTRIBUTING/PR template path rewrites, `notebug.md`/`plan.md` internal link updates, source-string updates in `roll_edit`/`slide_edit`/`slip_edit`/`add_color_matte`/research-fallback comments (`notebug.md` → `docs/bugs/archive/notebug.md` so the path surfaced to LLMs matches disk), a top-level `bug.md` INDEX section summarising every sweep + per-bug surface-field hints for testers, and a new `docs/ARCHITECTURE.md` stub.
 
 ## [1.2.21] - 2026-05-12 — Sweep #15 group C: 3 probe-based fixes (#93 / #102 / #103)
 

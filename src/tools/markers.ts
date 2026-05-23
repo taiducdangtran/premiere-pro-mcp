@@ -107,7 +107,7 @@ export function getMarkerTools(bridgeOptions: BridgeOptions) {
 
     add_markers_from_beat_list: {
       description:
-        "Editor-feedback wrapper (P1 #7 from docs/plans/editor-feedback-2026-05.md): batch-create sequence markers from a list of timestamps. Pairs with `cut_to_markers` to implement editor ĐỨC's cut-to-beat workflow — typically the timestamps come from an external beat-detection step (ffmpeg onset / librosa / Audition) and this tool rails them onto the timeline so the cut step can razor every track at each marker. " +
+        "Editor-feedback wrapper (P1 #7 from docs/plans/archive/editor-feedback-2026-05.md): batch-create sequence markers from a list of timestamps. Pairs with `cut_to_markers` to implement editor ĐỨC's cut-to-beat workflow — typically the timestamps come from an external beat-detection step (ffmpeg onset / librosa / Audition) and this tool rails them onto the timeline so the cut step can razor every track at each marker. " +
         "Single atomic ExtendScript: loops `timestamps`, calls `seq.markers.createMarker(time)` for each, names them `${name_prefix} N` (1-based), sets the same color and optional comments on all. Non-finite or negative timestamps go to `errors[]` and don't abort the batch. Premiere has no native 'beat' marker type — these are standard Comment markers; semantic tagging lives in name + comments. Sequence-level only (clip-level marker batching is a separate workflow).",
       parameters: {
         type: "object" as const,

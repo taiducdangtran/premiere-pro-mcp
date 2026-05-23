@@ -453,7 +453,7 @@ export function getTextTools(bridgeOptions: BridgeOptions) {
 
     add_text_with_sfx: {
       description:
-        "Editor-feedback wrapper (v1.2.43, P0 from docs/plans/editor-feedback-2026-05.md): combo for Style A workflow — drop a text MOGRT on the timeline, write the text content into the MOGRT's text slot, and (optionally) place a matching SFX on an audio track at the same time. Single atomic ExtendScript: imports MOGRT, sets the text property, imports + places SFX. Animation reveal is baked into the MOGRT chosen (Pop / Fade / Slide depends on the .mogrt file). Caller MUST supply mogrt_path — there is no project-wide default. Use this instead of add_text_overlay (which only returns instructions because Adobe removed the Title Designer API).",
+        "Editor-feedback wrapper (v1.2.43, P0 from docs/plans/archive/editor-feedback-2026-05.md): combo for Style A workflow — drop a text MOGRT on the timeline, write the text content into the MOGRT's text slot, and (optionally) place a matching SFX on an audio track at the same time. Single atomic ExtendScript: imports MOGRT, sets the text property, imports + places SFX. Animation reveal is baked into the MOGRT chosen (Pop / Fade / Slide depends on the .mogrt file). Caller MUST supply mogrt_path — there is no project-wide default. Use this instead of add_text_overlay (which only returns instructions because Adobe removed the Title Designer API).",
       parameters: {
         type: "object" as const,
         properties: {

@@ -677,7 +677,7 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
 
     split_for_vertical_delivery: {
       description:
-        "Orchestrator (Phase 3, P1 from docs/plans/orchestrators-proposal.md candidate #3): TGLT's standard dual-aspect deliverable — `16:9 + 9:16 luôn xuất kèm` (per style-profile.json). Single atomic ExtendScript: calls `seq.autoReframeSequence` on the master to produce a 9:16 sequence, optionally adjusts overlay-graphic positions on specified V-tracks (title/lower-third often need a Y-shift after crop), then optionally queues both master and the new vertical into Adobe Media Encoder with named preset paths. " +
+        "Orchestrator (Phase 3, P1 from docs/plans/archive/orchestrators-proposal.md candidate #3): TGLT's standard dual-aspect deliverable — `16:9 + 9:16 luôn xuất kèm` (per style-profile.json). Single atomic ExtendScript: calls `seq.autoReframeSequence` on the master to produce a 9:16 sequence, optionally adjusts overlay-graphic positions on specified V-tracks (title/lower-third often need a Y-shift after crop), then optionally queues both master and the new vertical into Adobe Media Encoder with named preset paths. " +
         "Auto Reframe analysis is background (Adobe AI) — wrapper returns after kickoff; verify the result visually before render. Make-active behavior: master sequence remains active by default (so subsequent calls don't accidentally target the vertical copy).",
       parameters: {
         type: "object" as const,

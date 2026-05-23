@@ -1,0 +1,152 @@
+# BACKLOG — Actionable feature work (cập nhật 2026-05-23, sau v1.2.51)
+
+> **Cách đọc:** đây là DANH MỤC việc CHƯA làm. Item nào ship thì xoá khỏi đây + thêm vào [SHIPPED.md](SHIPPED.md). Item bị Adobe API chặn thì chuyển sang [RESEARCH-BLOCKED.md](RESEARCH-BLOCKED.md). Lịch sử chi tiết của từng plan gốc nằm trong [`archive/`](archive/).
+
+**Tool count hiện tại:** 456 (sau v1.2.51).
+
+---
+
+## P0 — Feature suites (từ `archive/plan.md` Nhóm 1)
+
+Mỗi suite gồm 4-6 tool. Khi build cần spike API trước trên Premiere 26.2.2 (1-2h) để xác định khả thi.
+
+### B0-1. Multicam editing — 4 tool
+
+| Tool | Mô tả ngắn |
+|---|---|
+| `create_multicam_source` | Build multicam source sequence từ N project items |
+| `set_multicam_camera` | Đổi camera active tại playhead |
+| `flatten_multicam` | Convert multicam clip → standard clip với edits |
+| `sync_clips_by_audio` | Audio waveform sync N clip cùng audio track |
+
+**Risk:** API multicam ExtendScript chưa verify trên 26.2.2. Audio-sync có thể chỉ Premiere UI-only.
+**Effort estimate:** spike 1-2h + 1.5-2 ngày build nếu API có. Đọc [archive/plan.md](archive/plan.md) §Nhóm 1 chi tiết.
+
+### B0-2. Masking + Track Mattes — 6 tool
+
+| Tool | Mô tả ngắn |
+|---|---|
+| `add_mask_to_effect` | Thêm mask shape vào effect component |
+| `set_mask_path` | Set polygon/bezier mask path |
+| `set_mask_feather` | Mask feather amount |
+| `set_mask_expansion` | Mask expansion px |
+| `enable_mask_tracking` | Bật mask tracking (background analysis) |
+| `apply_track_matte_key` | Track matte key effect cho compositing |
+
+**Risk:** mask path API có thể hạn chế ở preset shape; tracking là background analysis, response cần polling pattern như Warp Stabilizer.
+**Effort estimate:** 1 ngày.
+
+### B0-3. Chroma Key / Ultra Key — 3 tool
+
+| Tool | Mô tả ngắn |
+|---|---|
+| `apply_ultra_key` | (đã có ở effects.ts — verify còn live trên 26.2.2) |
+| `set_ultra_key_settings` | Key color, matte cleanup, spill suppression |
+| `pick_key_color_at_frame` | Eyedropper từ frame → key color |
+
+**Risk:** color picker cần frame export → pixel read NGOÀI Premiere (Node spawn ffmpeg + sharp). Adobe không expose pick-color-at-frame qua ExtendScript.
+**Effort estimate:** 0.5 ngày cho set_ultra_key_settings + 1 ngày cho pick (cross-process pipeline).
+
+### B0-4. Audio Mixer + Auto-Ducking — 6 tool
+
+| Tool | Mô tả ngắn |
+|---|---|
+| `set_track_volume` | Track-level volume (khác clip-level) |
+| `set_track_pan` | Track stereo pan |
+| `apply_auto_ducking` | Tự duck BGM khi có dialogue |
+| `tag_audio_clip_role` | Mark clip là Dialogue/Music/SFX (Essential Sound role) |
+| `normalize_loudness` | -23 LUFS broadcast / -16 LUFS streaming normalize |
+| `route_audio_to_submix` | Track output → submix bus |
+
+**Risk:** Essential Sound API rất hạn chế. Auto-ducking có thể phải dùng effect chain fallback (Compressor + sidechain) thay vì 1-click Essential Sound.
+**Effort estimate:** 1-1.5 ngày sau khi spike.
+
+### B0-5. Text-based Editing / Transcript — 5 tool
+
+| Tool | Mô tả ngắn |
+|---|---|
+| `get_transcript_with_timecodes` | Pull transcript + word-level timecodes |
+| `delete_transcript_range` | Xoá clip + transcript range cùng lúc |
+| `delete_filler_words` | Auto-detect "ơ", "ừm" + remove |
+| `find_in_transcript` | Search transcript → return clip positions |
+| `cut_at_word_boundary` | Razor tại từng word boundary (word-level cuts) |
+
+**Risk:** transcript format trong sequence metadata cần research (~1 ngày mapping). Premiere 26.x có Speech-to-Text built-in nhưng format có thể không expose qua ExtendScript.
+**Effort estimate:** spike research 1 ngày → 1-1.5 ngày build.
+
+### B0-6. Time Remapping (speed ramp + bezier) — 5 tool ⭐ RISK THẤP NHẤT
+
+| Tool | Mô tả ngắn |
+|---|---|
+| `enable_time_remapping` | Toggle clip time-remap mode |
+| `add_speed_keyframe` | Speed keyframe % tại time t |
+| `set_speed_keyframe_interpolation` | Linear / bezier curve |
+| `set_speed_curve` | Bezier handles cho speed ramp |
+| `enable_optical_flow` | Bật optical flow interpolation cho slow-mo |
+
+**Risk:** thấp — pattern keyframes.ts đã có (component-effect keyframe). Time Remap property đã expose.
+**Effort estimate:** 0.5 ngày. **Đề xuất build đầu tiên** sau khi user xong project Lò nướng.
+
+---
+
+## P1 — Tooling & robustness (từ `archive/update_for_chatvideopro.md`)
+
+Bài học rút từ ChatVideoPro v3.1.8 — apply về MCP. Không tăng tool count, tăng tin cậy.
+
+### B1-1. Insert-tool ProjectItem mutation audit
+Audit `add_to_timeline`, `overwrite_clip`, `insert_from_source`, `three_point_edit`, `four_point_edit` xem có mutate master `projItem.getInPoint()/getOutPoint()` không. Áp save/restore pattern từ CVP. Tham khảo [archive/update_for_chatvideopro.md:15-26](archive/update_for_chatvideopro.md).
+
+### B1-2. 5 ES helper utility vào `script-builder.ts`
+- `cvpSafeStringify` (circular reference safe)
+- `findSequenceByName` fuzzy với scoring
+- `findQeClipByTrackItem`
+- Binary search clip by ticks
+- `_cvpComputeTrackTopologySig` (track topology fingerprint)
+
+Tham khảo [archive/update_for_chatvideopro.md:32-50](archive/update_for_chatvideopro.md).
+
+### B1-3. `_cvp_getSequenceFps` 2-tier fallback
+`seq.timebase` → `seq.getSettings().videoFrameRate` → default 30. Robust hoá mọi tool đọc fps. Tham khảo [archive/update_for_chatvideopro.md:102-109](archive/update_for_chatvideopro.md).
+
+### B1-4. `resilientFetch` cho HTTP calls
+3x retry, exponential backoff với ±25% jitter, endpoint failover, no-timeout cho upload/long-poll. `dns.setDefaultResultOrder('ipv4first')`. Tham khảo [archive/update_for_chatvideopro.md:123-139](archive/update_for_chatvideopro.md).
+
+### B1-5. `falErrorParser`
+Multi-schema error extraction (FastAPI `detail`, webhook payload, `error`, `message`). Split technical detail vs user message + enrich actionable guidance. Tham khảo [archive/update_for_chatvideopro.md:127-137](archive/update_for_chatvideopro.md).
+
+### B1-6. Binary chunk transfer 256KB
+Pattern: 256KB chunk qua CSXS event để pipe large data vào Premiere. Plus `MEDIA_MODEL_REGISTRY` cho versioning. Tham khảo [archive/update_for_chatvideopro.md:144-156](archive/update_for_chatvideopro.md).
+
+### B1-7. Local RAG cho skill `tglt-video-editing`
+Chunk 73 TGLT project (~280 word/chunk), embeddings all-MiniLM-L6-v2 384-dim, hybrid semantic+keyword search với `expandToWindows`. Tham khảo [archive/update_for_chatvideopro.md:72-75](archive/update_for_chatvideopro.md).
+> **Note:** đây là META/tooling cho skill TGLT, KHÔNG phải MCP tool. Có thể defer.
+
+---
+
+## P2 — Verify gate deferred (đã code, chờ live test)
+
+| Item | File | Gate |
+|---|---|---|
+| `build_intro_sequence` happy-path | [src/tools/project.ts](../../src/tools/project.ts) | Cần sandbox sequence sạch (không phá master); sandbox hiện có clip ở 0s gây conflict |
+| `stabilize_with_freeze_fallback` freeze branch | [src/tools/effects.ts](../../src/tools/effects.ts) | `force_freeze=true` path chưa probe live trên 26.2.2 |
+| `move_clip_to_track` (v1.2.51) | [src/tools/advanced.ts:106](../../src/tools/advanced.ts#L106) | Verify gate: (a) basic V1→V2 keeps name+start+trim, (b) effects re-applied at defaults, (c) `force_qe_first=true` fallback works |
+| `build_rough_cut_from_script` happy-path | [src/tools/timeline.ts](../../src/tools/timeline.ts) | Bin lookup verified; happy-path overwriteClip cần test sequence sạch (production sequence có 21 marker, không thể test) |
+
+---
+
+## P3 — Nội dung / external (KHÔNG phải code)
+
+| Item | Status | Action |
+|---|---|---|
+| MOGRT anatomy library (4 model Sprint 1 + 2 Sprint 2) | Brief delivered | Motion designer build 6-12 ngày — xem [MOGRT_ANATOMY_BRIEF.md](/Volumes/Hi/#EDITOR/Premiere%20Pro/Premiere%20MCP%20Video%20Editor/MOGRT%20and%20Library/skill/tglt-asset-library/MOGRT_ANATOMY_BRIEF.md) |
+
+---
+
+## Khuyến nghị thứ tự build
+
+1. **B0-6 Time Remapping** — RISK thấp nhất, pattern có sẵn, ~0.5 ngày → tool count 456 → 461
+2. **B1-1 + B1-2 + B1-3** — tooling improvement parallel với B0-6 (~1 ngày)
+3. **B0-1 Multicam spike** — quyết định feasibility trước commit
+4. **B0-4 Audio Mixer** — pain point editor sau Lò nướng project
+5. **B0-2 Masking** — đầu tư khi cần mặt nạ tracking cho UGC
+6. **B0-3 Chroma Key** + **B0-5 Text-based** — depends on prior 3

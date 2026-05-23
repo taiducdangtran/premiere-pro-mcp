@@ -693,7 +693,7 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
 
     build_intro_sequence: {
       description:
-        "Orchestrator (Phase 3, P1 from docs/plans/orchestrators-proposal.md candidate #1): TGLT's standard intro chain — optional bars-and-tone leader + logo reveal MOGRT + brand/product title MOGRT (with text written into a named slot) + optional BGM with fade-in + transition into scene 1. Single atomic ExtendScript: each step is best-effort and honest-fails independently (response surfaces which steps landed). Common to all 3 styles (A showcase / B presenter / C TVC). " +
+        "Orchestrator (Phase 3, P1 from docs/plans/archive/orchestrators-proposal.md candidate #1): TGLT's standard intro chain — optional bars-and-tone leader + logo reveal MOGRT + brand/product title MOGRT (with text written into a named slot) + optional BGM with fade-in + transition into scene 1. Single atomic ExtendScript: each step is best-effort and honest-fails independently (response surfaces which steps landed). Common to all 3 styles (A showcase / B presenter / C TVC). " +
         "Asset paths are explicit — caller resolves logo/title MOGRT and BGM via `tglt-asset-library` query first (see SKILL.md). The wrapper does NOT auto-route by brand to keep the v1 surface small and predictable.",
       parameters: {
         type: "object" as const,

@@ -91,7 +91,7 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
           }
 
           // Bug #82: app.project.deleteAsset removed in Premiere 25.4.
-          // Research-backed fallback chain (see docs/bugs/notebug.md Bug #82 v2):
+          // Research-backed fallback chain (see docs/bugs/archive/notebug.md Bug #82 v2):
           //   1. item.deleteBin() — community-documented: works on ANY ProjectItem, not just bins
           //   2. qe.project.deleteAsset(item) — QE parallel that often survives DOM strip
           //   3. item.select() + executeCommand(findMenuCommandId("Clear")) — Bruce Bullis pattern

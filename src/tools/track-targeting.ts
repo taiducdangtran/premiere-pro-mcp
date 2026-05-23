@@ -375,7 +375,7 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
 
     cut_to_markers: {
       description:
-        "Editor-feedback wrapper (v1.2.43, P0 from docs/plans/editor-feedback-2026-05.md): razor across all tracks at every sequence marker — implements the TGLT cut-to-beat workflow. Filters markers by type when requested, applies an optional offset to nudge cuts off the beat onset, and reuses the same DOM-clip-count read-back per razor that `razor_all_tracks` (#128 fix v1.2.33) uses. A marker landing exactly on a clip boundary is counted as `boundarySkips`, not a failure (no clip to split there). Returns per-marker results so the caller can spot which beats actually produced a split.",
+        "Editor-feedback wrapper (v1.2.43, P0 from docs/plans/archive/editor-feedback-2026-05.md): razor across all tracks at every sequence marker — implements the TGLT cut-to-beat workflow. Filters markers by type when requested, applies an optional offset to nudge cuts off the beat onset, and reuses the same DOM-clip-count read-back per razor that `razor_all_tracks` (#128 fix v1.2.33) uses. A marker landing exactly on a clip boundary is counted as `boundarySkips`, not a failure (no clip to split there). Returns per-marker results so the caller can spot which beats actually produced a split.",
       parameters: {
         type: "object" as const,
         properties: {
