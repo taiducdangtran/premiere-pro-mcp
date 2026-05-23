@@ -373,6 +373,158 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    cut_to_markers: {
+      description:
+        "Editor-feedback wrapper (v1.2.43, P0 from docs/plans/editor-feedback-2026-05.md): razor across all tracks at every sequence marker — implements the TGLT cut-to-beat workflow. Filters markers by type when requested, applies an optional offset to nudge cuts off the beat onset, and reuses the same DOM-clip-count read-back per razor that `razor_all_tracks` (#128 fix v1.2.33) uses. A marker landing exactly on a clip boundary is counted as `boundarySkips`, not a failure (no clip to split there). Returns per-marker results so the caller can spot which beats actually produced a split.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          marker_type: {
+            type: "string",
+            description: "Optional marker.type filter (e.g. 'Comment', 'Chapter', 'Cue'). Omit = razor on every marker regardless of type.",
+          },
+          offset_seconds: {
+            type: "number",
+            description: "Seconds added to each marker time before razoring (negative = razor earlier). Default 0.",
+          },
+          track_type: {
+            type: "string",
+            enum: ["video", "audio", "both"],
+            description: "Which track types to razor (default: both). Matches razor_all_tracks semantics.",
+          },
+        },
+      },
+      handler: async (args: { marker_type?: string; offset_seconds?: number; track_type?: string }) => {
+        const trackType = args.track_type || "both";
+        const offset = args.offset_seconds ?? 0;
+        const typeFilter = args.marker_type ? `"${escapeForExtendScript(args.marker_type)}"` : "null";
+        const script = buildToolScript(`
+          app.enableQE();
+          var seq = app.project.activeSequence;
+          if (!seq) return __error("No active sequence");
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("QE active sequence unavailable");
+
+          var fps = seq.timebase ? (254016000000 / parseInt(seq.timebase, 10)) : 30;
+          var typeFilter = ${typeFilter};
+          var offset = ${offset};
+
+          // Mirror razor_all_tracks #128 per-track razor with DOM-count read-back.
+          function razorTrack(qeTrack, domTrack, ticks, tcStr, atSeconds) {
+            var before = domTrack.clips.numItems;
+            var atBoundary = false;
+            for (var c = 0; c < before; c++) {
+              var cs = __ticksToSeconds(domTrack.clips[c].start.ticks);
+              var ce = __ticksToSeconds(domTrack.clips[c].end.ticks);
+              if (Math.abs(cs - atSeconds) < 1e-6 || Math.abs(ce - atSeconds) < 1e-6) { atBoundary = true; }
+            }
+            var err = "";
+            try { qeTrack.razor(ticks); } catch(e1) { err = e1.toString(); }
+            var after = domTrack.clips.numItems;
+            if (after <= before && !err) {
+              try { qeTrack.razor(tcStr); } catch(e2) { err = e2.toString(); }
+              after = domTrack.clips.numItems;
+            }
+            return { split: after > before, before: before, after: after, atBoundary: atBoundary, error: err };
+          }
+
+          // Collect markers up front.
+          var markers = seq.markers;
+          var collected = [];
+          var marker = markers.getFirstMarker();
+          while (marker) {
+            if (!typeFilter || marker.type === typeFilter) {
+              collected.push({ name: marker.name, type: marker.type, startSeconds: __ticksToSeconds(marker.start.ticks) });
+            }
+            marker = markers.getNextMarker(marker);
+          }
+
+          if (collected.length === 0) {
+            return __error({
+              reason: "cut_to_markers: no markers" + (typeFilter ? " of type '" + typeFilter + "'" : "") + " found on the active sequence.",
+              markerType: typeFilter,
+              markersTotal: 0
+            });
+          }
+
+          var perMarker = [];
+          var totalSplits = 0;
+          var totalBoundarySkips = 0;
+          var totalAttempted = 0;
+
+          for (var mi = 0; mi < collected.length; mi++) {
+            var m = collected[mi];
+            var atSeconds = m.startSeconds + offset;
+            var ticks = __secondsToTicks(atSeconds).toString();
+            var tcStr = __ticksToTimecode(ticks, fps);
+
+            var splits = 0;
+            var boundarySkips = 0;
+            var attempted = 0;
+            var firstError = "";
+            var trackResults = [];
+
+            if ("${trackType}" !== "audio") {
+              for (var vt = 0; vt < seq.videoTracks.numTracks; vt++) {
+                var qv = qeSeq.getVideoTrackAt(vt);
+                var dv = seq.videoTracks[vt];
+                if (!qv || !dv) continue;
+                attempted++;
+                var rv = razorTrack(qv, dv, ticks, tcStr, atSeconds);
+                if (rv.split) splits++;
+                if (rv.atBoundary && !rv.split) boundarySkips++;
+                if (rv.error && !firstError) firstError = rv.error;
+                trackResults.push({ type: "video", index: vt, split: rv.split,
+                  clipsBefore: rv.before, clipsAfter: rv.after, atBoundary: rv.atBoundary });
+              }
+            }
+            if ("${trackType}" !== "video") {
+              for (var at = 0; at < seq.audioTracks.numTracks; at++) {
+                var qa = qeSeq.getAudioTrackAt(at);
+                var da = seq.audioTracks[at];
+                if (!qa || !da) continue;
+                attempted++;
+                var ra = razorTrack(qa, da, ticks, tcStr, atSeconds);
+                if (ra.split) splits++;
+                if (ra.atBoundary && !ra.split) boundarySkips++;
+                if (ra.error && !firstError) firstError = ra.error;
+                trackResults.push({ type: "audio", index: at, split: ra.split,
+                  clipsBefore: ra.before, clipsAfter: ra.after, atBoundary: ra.atBoundary });
+              }
+            }
+
+            totalSplits += splits;
+            totalBoundarySkips += boundarySkips;
+            totalAttempted += attempted;
+            perMarker.push({
+              markerName: m.name,
+              markerType: m.type,
+              markerStartSeconds: m.startSeconds,
+              atSeconds: atSeconds,
+              timecode: tcStr,
+              splits: splits,
+              attempted: attempted,
+              boundarySkips: boundarySkips,
+              firstError: firstError || null,
+              trackResults: trackResults
+            });
+          }
+
+          return __result({
+            markersProcessed: collected.length,
+            markerType: typeFilter,
+            offsetSeconds: offset,
+            trackType: "${trackType}",
+            totalSplits: totalSplits,
+            totalBoundarySkips: totalBoundarySkips,
+            totalAttempted: totalAttempted,
+            perMarker: perMarker
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     set_clip_start_time: {
       description: "Set the start time (timecode offset) of a project item. This shifts where timecode begins for the source media.",
       parameters: {

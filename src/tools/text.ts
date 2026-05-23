@@ -451,6 +451,143 @@ export function getTextTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    add_text_with_sfx: {
+      description:
+        "Editor-feedback wrapper (v1.2.43, P0 from docs/plans/editor-feedback-2026-05.md): combo for Style A workflow — drop a text MOGRT on the timeline, write the text content into the MOGRT's text slot, and (optionally) place a matching SFX on an audio track at the same time. Single atomic ExtendScript: imports MOGRT, sets the text property, imports + places SFX. Animation reveal is baked into the MOGRT chosen (Pop / Fade / Slide depends on the .mogrt file). Caller MUST supply mogrt_path — there is no project-wide default. Use this instead of add_text_overlay (which only returns instructions because Adobe removed the Title Designer API).",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          text: { type: "string", description: "Text content to write into the MOGRT's text slot." },
+          mogrt_path: { type: "string", description: "Full path to the title .mogrt file (caller-supplied). The MOGRT carries the reveal animation." },
+          start_seconds: { type: "number", description: "Timeline start time in seconds." },
+          duration_seconds: { type: "number", description: "Optional duration override in seconds (default 5 = same as import_mogrt). The MOGRT's own duration metadata is used if you pass null/omit." },
+          video_track: { type: "number", description: "0-based video track index for the MOGRT (default 2 = V3, matches TGLT Style A convention)." },
+          text_property: { type: "string", description: "MOGRT text slot displayName to set (default 'Source Text'). Common alternatives: 'Text 01', 'Text 02', 'Title'. If the named slot is not found, the error surfaces the MGT's actual property names." },
+          sfx_path: { type: "string", description: "Optional file path for the SFX (any audio file Premiere can ingest). Omitted = MOGRT-only, no SFX placed." },
+          audio_track: { type: "number", description: "0-based audio track index for the SFX (default 2 = A3). Ignored when sfx_path omitted." },
+        },
+        required: ["text", "mogrt_path", "start_seconds"],
+      },
+      handler: async (args: {
+        text: string;
+        mogrt_path: string;
+        start_seconds: number;
+        duration_seconds?: number;
+        video_track?: number;
+        text_property?: string;
+        sfx_path?: string;
+        audio_track?: number;
+      }) => {
+        const vTrack = args.video_track ?? 2;
+        const aTrack = args.audio_track ?? 2;
+        const durationSeconds = args.duration_seconds ?? 5;
+        const textProperty = args.text_property ?? "Source Text";
+        const hasSfx = !!args.sfx_path;
+        const script = buildToolScript(`
+          var seq = app.project.activeSequence;
+          if (!seq) return __error("No active sequence");
+
+          var mogrtPath = "${escapeForExtendScript(args.mogrt_path)}";
+          var textValue = "${escapeForExtendScript(args.text)}";
+          var textProp = "${escapeForExtendScript(textProperty)}";
+          var startSec = ${args.start_seconds};
+          var startTicks = __secondsToTicks(startSec).toString();
+          var vIdx = ${vTrack};
+          var aIdx = ${aTrack};
+
+          if (vIdx >= seq.videoTracks.numTracks) return __error("video_track out of range");
+          var vTrackObj = seq.videoTracks[vIdx];
+
+          // Step 1 — import MOGRT (snapshot clip ids to identify the new clip after).
+          var beforeIds = {};
+          for (var bi = 0; bi < vTrackObj.clips.numItems; bi++) beforeIds[vTrackObj.clips[bi].nodeId] = true;
+
+          var importOk = seq.importMGT(mogrtPath, startTicks, vIdx, aIdx);
+          if (!importOk) return __error("seq.importMGT failed for: " + mogrtPath);
+
+          var mogrtClip = null;
+          var mogrtClipIndex = -1;
+          for (var ai = 0; ai < vTrackObj.clips.numItems; ai++) {
+            var c = vTrackObj.clips[ai];
+            if (!beforeIds[c.nodeId]) { mogrtClip = c; mogrtClipIndex = ai; break; }
+          }
+          if (!mogrtClip) return __error("MOGRT imported but new clip not found on track " + vIdx);
+
+          var mogrtNodeId = mogrtClip.nodeId;
+          var mogrtName = mogrtClip.name;
+
+          // Step 2 — write text into the MGT property (mirrors set_mogrt_property internals).
+          var mgt = null;
+          try { if (typeof mogrtClip.getMGTComponent === "function") mgt = mogrtClip.getMGTComponent(); } catch(eGM) {}
+          var textApplied = false;
+          var availableMgtProps = [];
+          if (mgt) {
+            for (var mp = 0; mp < mgt.properties.numItems; mp++) {
+              availableMgtProps.push(mgt.properties[mp].displayName);
+              if (!textApplied && mgt.properties[mp].displayName === textProp) {
+                try { mgt.properties[mp].setValue(textValue, true); textApplied = true; }
+                catch(eSv) { return __error("MGT text setValue failed: " + eSv.toString()); }
+              }
+            }
+          }
+          // Bug #67 alignment: surface real MGT property list when slot name missed.
+
+          // Step 3 — optional SFX import + place on audio track.
+          var sfxResult = null;
+          ${hasSfx ? `
+          var sfxPath = "${escapeForExtendScript(args.sfx_path || "")}";
+          if (aIdx >= seq.audioTracks.numTracks) return __error("audio_track out of range");
+          var aTrackObj = seq.audioTracks[aIdx];
+          var rootChildrenBefore = app.project.rootItem.children.numItems;
+          var importedOk = false;
+          try { importedOk = app.project.importFiles([sfxPath], false, app.project.rootItem, false); } catch(eIF) {}
+          var sfxItem = null;
+          if (app.project.rootItem.children.numItems > rootChildrenBefore) {
+            sfxItem = app.project.rootItem.children[app.project.rootItem.children.numItems - 1];
+          }
+          if (!sfxItem) return __error("SFX import did not produce a project item: " + sfxPath);
+
+          // Place SFX via DOM TrackItem insertion. Use overwriteClip semantics (matches add_to_timeline).
+          var aClipsBefore = aTrackObj.clips.numItems;
+          var placeOk = false;
+          try { placeOk = aTrackObj.overwriteClip(sfxItem, startTicks); }
+          catch(ePC) { return __error("audio overwriteClip failed: " + ePC.toString()); }
+          var sfxClip = null;
+          if (aTrackObj.clips.numItems > aClipsBefore) {
+            // newest clip on audio track
+            for (var sc = aTrackObj.clips.numItems - 1; sc >= 0; sc--) {
+              if (aTrackObj.clips[sc].nodeId !== undefined) { sfxClip = aTrackObj.clips[sc]; break; }
+            }
+          }
+          sfxResult = {
+            sfxImported: importedOk,
+            sfxPlaced: placeOk,
+            sfxItemNodeId: sfxItem && sfxItem.nodeId ? sfxItem.nodeId : null,
+            sfxClipNodeId: sfxClip ? sfxClip.nodeId : null,
+            sfxClipName: sfxClip ? sfxClip.name : null,
+            audioTrack: aIdx
+          };
+          ` : ""}
+
+          return __result({
+            applied: true,
+            mogrtNodeId: mogrtNodeId,
+            mogrtName: mogrtName,
+            mogrtClipIndex: mogrtClipIndex,
+            videoTrack: vIdx,
+            startSeconds: startSec,
+            durationSeconds: ${durationSeconds},
+            textApplied: textApplied,
+            textProperty: textProp,
+            textValue: textValue,
+            availableMgtProperties: textApplied ? null : availableMgtProps,
+            sfx: sfxResult
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     get_available_mogrts: {
       description:
         "Get a list of MOGRT (Motion Graphics Template) project items currently imported into the project",

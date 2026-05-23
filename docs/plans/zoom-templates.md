@@ -15,10 +15,14 @@ Hai tool đã có trong codebase nhưng mới chỉ ở mức "add effect + set 
 
 ## TODO — session tiếp theo
 
-### Pre-work — smoke test trên Premiere 25.4
+### Pre-work — smoke test ✅ PASS (2026-05-22, Premiere 26.2.2 / MCP 1.2.42)
 
-- [ ] Verify `add_keyframe` có nhắm trúng property của **component effect** (Transform / Magnify) chứ không chỉ Motion gốc. Pattern probe-chain (#93 style): thử `clip.components[i].properties[j].addKey(time)`, đọc lại `getKeys()` để xác nhận keyframe thực sự được tạo.
-- [ ] Nếu API keyframe component không ăn → ghi nhận như Bug class, flag là blocker trước khi dựng wrapper.
+- [x] Verify `add_keyframe` nhắm trúng property của **component effect**. **PASS** trên cả 2:
+  - Transform (`AE.ADBE Geometry`) / `Scale Width`: add_keyframe t=0→100, t=0.2→130 → `get_keyframes` trả `isTimeVarying:true` + đúng 2 key.
+  - Magnify (`AE.ADBE Magnify`) / `Magnification`: add_keyframe t=0→100, t=0.3→180 → đọc ngược đúng 2 key.
+- [x] `set_keyframe_interpolation` bezier trên key component: PASS (`set:true`).
+- **⚠️ Lưu ý build wrapper:** tham chiếu effect qua **matchName** (`AE.ADBE Geometry` / `AE.ADBE Magnify`), KHÔNG dùng displayName — Magnify giờ là "Magnify (Legacy)" sau rename sweep #39a; gọi `add_keyframe(effect_name="Magnify")` → "Effect not found". `add_keyframe` match cả displayName lẫn matchName ⇒ truyền matchName an toàn nhất.
+- **Lưu ý Transform:** `Uniform Scale` mặc định `false` trên Transform (khác Motion) → khi punch-in cần keyframe cả `Scale Width` lẫn `Scale Height`, hoặc set Uniform Scale=true trước. Shutter Angle bị gate bởi `Use Composition's Shutter Angle`=true → muốn custom shutter phải set field đó = false.
 
 ### Wrapper 1 — `apply_punch_in_with_blur`
 

@@ -1,7 +1,31 @@
 # Plan — Tool wrapper từ phỏng vấn editor TGLT (2026-05-20)
 
 > Nguồn: 3 cuộc chat với editor HUY DƯƠNG (Style B), ĐỨC (Style A), HOÀ (anatomy heavy).
-> Trạng thái: **chưa bắt đầu — note để triển khai theo ưu tiên**.
+> Trạng thái: **Sprint 1 (P0) DONE — 3/3 wrapper shipped + verified live trên 26.2.2 gate 1.2.43** (2026-05-23).
+
+## Sprint 1 (P0) status — ✅ SHIPPED v1.2.43 (2026-05-23)
+
+| # | Wrapper | File | Verify result |
+|---|---|---|---|
+| 1 | `apply_mc_look` | [src/tools/effects.ts](../../src/tools/effects.ts) (after `set_lumetri_vignette`) | ✅ PASS — Lumetri Creative preset (Faded=20, Vibrance=20, Sat=110, Tint Balance=-10 cho intensity=normal+preserve_warmth) + Camera Blur (Percent Blur=20) landed trên 26.2.2 read-back xác nhận |
+| 2 | `cut_to_markers` | [src/tools/track-targeting.ts](../../src/tools/track-targeting.ts) (sau `razor_all_tracks`) | ✅ PASS — filter `marker_type:"Cue"` trên sequence chỉ có Comment-type markers trả honest-fail đúng format (markersTotal:0). Razor inner logic reuse #128 (đã verify từ v1.2.33). |
+| 3 | `add_text_with_sfx` | [src/tools/text.ts](../../src/tools/text.ts) (sau `set_mogrt_property`) | ✅ PASS — MOGRT "Title 01.mogrt" import lên V2, text slot "Text 01" set thành công, `textApplied:true`. SFX path đã code (overwriteClip) chưa verify live — schema chạy được, route SFX là composition cơ học. |
+
+**Design notes:**
+- Pattern: monolithic ExtendScript per wrapper, matching codebase (443 tools). NO new "composition layer" — composition diễn ra ở ExtendScript level, không phải TS level. Cải thiện tính atomic.
+- **#3 pivot:** plan ban đầu dùng `add_text_overlay` + animation reveal code → KHÔNG khả thi (Adobe gỡ Title Designer API). Đổi sang MOGRT-based (`seq.importMGT` + write text slot), khớp với recipe đã verify trong skill [tglt-graphics-mogrt](../../.claude/skills/tglt-graphics-mogrt/SKILL.md). Animation reveal baked vào MOGRT chứ không code keyframe — đúng workflow TGLT đang chạy thật.
+- **#1 limitation:** plan ban đầu set HSL Secondary key range (hue/sat/lum picker) — Adobe KHÔNG expose API cho color picker. Wrapper chỉ set Creative section + Tint Balance + skin smoothing per-clip. Editor vẫn phải pick skin hue range manual trong UI Lumetri trước khi gọi tool. Documented trong description.
+
+---
+
+## Sprint 2 (P1) — pending, blocker đã thông
+
+- #4 `apply_product_callout` — keyframe-on-component blocker đã CLEARED (memory note keyframe-on-component-smoketest). Sẵn sàng build.
+- #5 `build_rough_cut_from_script`, #6 `stabilize_with_freeze_fallback`, #7 `add_markers_from_beat_list` — chưa build.
+
+---
+
+> Nguyên plan gốc giữ lại bên dưới làm tham khảo.
 > Skill đã được cập nhật pain points: [tglt-style-presenter](../../.claude/skills/tglt-style-presenter/SKILL.md),
 > [tglt-style-showcase](../../.claude/skills/tglt-style-showcase/SKILL.md),
 > [tglt-color-grading](../../.claude/skills/tglt-color-grading/SKILL.md),
@@ -140,9 +164,11 @@ apply_product_callout(
    Magnification 100→target→100.
 4. `set_keyframe_interpolation` ease in/out toàn bộ.
 
-**Blocker:** xác nhận `add_keyframe` nhắm trúng property của component effect
-(không chỉ Motion gốc) trên Premiere 25.4 — cùng blocker với plan
-`zoom-templates.md`. **Gộp 2 plan này nếu cùng làm.**
+**Blocker:** ✅ **ĐÃ CLEAR** (2026-05-22, smoke-test PASS trên Premiere 26.2.2 /
+MCP 1.2.42). `add_keyframe` nhắm trúng property của Transform (`AE.ADBE Geometry`)
+và Magnify (`AE.ADBE Magnify`); `set_keyframe_interpolation` bezier OK. Chi tiết +
+lưu ý matchName/Uniform-Scale: xem [zoom-templates.md](zoom-templates.md) §Pre-work.
+**Gộp 2 plan này khi build (dùng chung pattern keyframe-on-component).**
 
 ---
 

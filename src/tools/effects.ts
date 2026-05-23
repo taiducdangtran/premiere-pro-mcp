@@ -2149,6 +2149,154 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    apply_mc_look: {
+      description:
+        "Editor-feedback wrapper (v1.2.43, P0 from docs/plans/editor-feedback-2026-05.md): the MC color + skin pipeline TGLT editors run on every Style B (presenter) video. Single atomic ExtendScript: applies Lumetri Color to the adjustment layer if not already present, writes the Creative-section preset for the chosen `intensity` (subtle / normal / strong) plus a slight warm `Tint Balance` when `preserve_warmth`, then loops over `mc_clip_ids` and inlines the Camera Blur skin-smoothing chain. " +
+        "Limitations: does NOT set the HSL Secondary key range (hue/sat/lum picker) — Adobe exposes no DOM API for the color picker, so editors still pick the skin hue range manually in the Lumetri UI before running this tool. The Lumetri Creative + Tint Balance values land on the adjustment layer; skin smoothing lands on the MC clips themselves (per-clip Camera Blur).",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          adjustment_layer_id: {
+            type: "string",
+            description: "Node ID of the adjustment layer that overlays the MC scenes. Lumetri Creative + warmth tint write here.",
+          },
+          mc_clip_ids: {
+            type: "array",
+            items: { type: "string" },
+            description: "Node IDs of the clips containing the MC's face (Camera Blur skin smoothing is applied to each). Omit/empty = grading only, no per-clip skin smoothing.",
+          },
+          intensity: {
+            type: "string",
+            enum: ["subtle", "normal", "strong"],
+            description: "Look strength preset (default 'normal'). Maps to fixed Faded Film / Vibrance / Saturation values verified against TGLT Style B output.",
+          },
+          preserve_warmth: {
+            type: "boolean",
+            description: "If true (default), pushes a small negative Tint Balance to keep the skin warm. Set false for cool/clinical looks.",
+          },
+          skin_smoothing_intensity: {
+            type: "number",
+            description: "Camera Blur Percent Blur for the skin smoothing pass (0-100, default 20). Mirrors the apply_skin_tone_smoothing default — keep low to retain detail.",
+          },
+        },
+        required: ["adjustment_layer_id"],
+      },
+      handler: async (args: {
+        adjustment_layer_id: string;
+        mc_clip_ids?: string[];
+        intensity?: "subtle" | "normal" | "strong";
+        preserve_warmth?: boolean;
+        skin_smoothing_intensity?: number;
+      }) => {
+        const intensity = args.intensity ?? "normal";
+        const preserveWarmth = args.preserve_warmth !== false;
+        const smoothingIntensity = args.skin_smoothing_intensity ?? 20;
+        const mcClipIds = args.mc_clip_ids ?? [];
+
+        // Look preset table — derived from the editor-feedback plan (P0 #1).
+        const preset = {
+          subtle: { faded_film: 10, vibrance: 10, saturation: 105 },
+          normal: { faded_film: 20, vibrance: 20, saturation: 110 },
+          strong: { faded_film: 35, vibrance: 30, saturation: 115 },
+        }[intensity];
+        const tintBalance = preserveWarmth ? -10 : 0;
+
+        const mcIdsLiteral = JSON.stringify(mcClipIds);
+        const script = buildToolScript(`
+          app.enableQE();
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("No active sequence (QE)");
+
+          // Step 1 — find the adjustment layer clip + ensure Lumetri Color is applied.
+          var adjResult = __findClip("${escapeForExtendScript(args.adjustment_layer_id)}");
+          if (!adjResult) return __error("Adjustment layer clip not found");
+          if (adjResult.trackType !== "video") return __error("adjustment_layer_id must be a video clip");
+          var adjClip = adjResult.clip;
+          var qeAdj = __getQEClip(adjResult);
+          if (!qeAdj) return __error("QE clip not found for adjustment layer");
+
+          var lumetri = null;
+          for (var i = 0; i < adjClip.components.numItems; i++) {
+            if (adjClip.components[i].displayName === "Lumetri Color") { lumetri = adjClip.components[i]; break; }
+          }
+          if (!lumetri) {
+            var lumetriEff = qe.project.getVideoEffectByName("Lumetri Color");
+            if (!lumetriEff || !lumetriEff.name) return __error("Lumetri Color effect not available in this build");
+            qeAdj.addVideoEffect(lumetriEff);
+            for (var j = 0; j < adjClip.components.numItems; j++) {
+              if (adjClip.components[j].displayName === "Lumetri Color") { lumetri = adjClip.components[j]; break; }
+            }
+            if (!lumetri) return __error("Lumetri Color applied but component not visible on read-back");
+          }
+
+          // Step 2 — Lumetri Creative section (indices verified by set_lumetri_creative).
+          var lumetriChanges = {};
+          function setLumetri(idx, expected, value, key) {
+            if (lumetri.properties[idx] && lumetri.properties[idx].displayName === expected) {
+              try { lumetri.properties[idx].setValue(value, true); lumetriChanges[key] = value; }
+              catch(eSv) { lumetriChanges[key] = "setValue threw: " + eSv.toString(); }
+            } else {
+              lumetriChanges[key] = "displayName mismatch at idx " + idx;
+            }
+          }
+          setLumetri(40, "Faded Film", ${preset.faded_film}, "faded_film");
+          setLumetri(42, "Vibrance",   ${preset.vibrance},   "vibrance");
+          setLumetri(43, "Saturation", ${preset.saturation}, "saturation");
+          if (${tintBalance} !== 0) setLumetri(45, "Tint Balance", ${tintBalance}, "tint_balance");
+
+          // Step 3 — per-MC-clip skin smoothing (inline Camera Blur, mirrors apply_skin_tone_smoothing).
+          var mcIds = ${mcIdsLiteral};
+          var smoothing = ${smoothingIntensity};
+          var mcResults = [];
+          for (var mi = 0; mi < mcIds.length; mi++) {
+            var mid = mcIds[mi];
+            var mr = __findClip(mid);
+            if (!mr) { mcResults.push({ nodeId: mid, smoothed: false, error: "clip not found" }); continue; }
+            if (mr.trackType !== "video") { mcResults.push({ nodeId: mid, smoothed: false, error: "not a video clip" }); continue; }
+            var qeMC = __getQEClip(mr);
+            if (!qeMC) { mcResults.push({ nodeId: mid, smoothed: false, error: "QE clip not found" }); continue; }
+            var mcClip = mr.clip;
+
+            var hadCamBlur = false;
+            for (var ck = 0; ck < mcClip.components.numItems; ck++) {
+              if (mcClip.components[ck].displayName === "Camera Blur") { hadCamBlur = true; break; }
+            }
+            if (!hadCamBlur) {
+              var camEff = qe.project.getVideoEffectByName("Camera Blur");
+              if (!camEff || !camEff.name) { mcResults.push({ nodeId: mid, smoothed: false, error: "Camera Blur effect not available" }); continue; }
+              qeMC.addVideoEffect(camEff);
+            }
+            var blurSet = false;
+            for (var cj = 0; cj < mcClip.components.numItems; cj++) {
+              var comp = mcClip.components[cj];
+              if (comp.displayName !== "Camera Blur") continue;
+              for (var pp = 0; pp < comp.properties.numItems; pp++) {
+                if (comp.properties[pp].displayName === "Percent Blur") {
+                  try { comp.properties[pp].setValue(smoothing, true); blurSet = true; }
+                  catch(eBP) {}
+                  break;
+                }
+              }
+              break;
+            }
+            mcResults.push({ nodeId: mid, clipName: mcClip.name, smoothed: blurSet, addedCameraBlur: !hadCamBlur, percentBlur: smoothing });
+          }
+
+          return __result({
+            applied: true,
+            adjustmentLayer: { nodeId: adjResult.clip.nodeId, clipName: adjClip.name },
+            intensity: "${intensity}",
+            preserveWarmth: ${preserveWarmth},
+            lumetriChanges: lumetriChanges,
+            mcClipsSmoothed: mcResults.filter ? mcResults.filter(function(r){return r.smoothed;}).length : mcResults.length,
+            mcClipsAttempted: mcIds.length,
+            mcResults: mcResults
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     set_effect_enabled: {
       description:
         "Enable or disable an effect on a clip without removing it (toggle the eyeball)",
