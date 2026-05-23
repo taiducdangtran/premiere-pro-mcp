@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.50] - 2026-05-23 — Bug #142: zombie `item.deleteBin()` workaround — per-path read-back + moveBin cascade
+
+Sweep #40 probe + Sprint 3 verify pollution surfaced that Adobe Premiere 26.2.2 has a **zombie `item.deleteBin()` on non-bin items**: the method exists, returns truthy, but doesn't actually remove the item from the project tree. Same class as `qeSeq.exportFramePNG` (callable, returns true, no effect). The old `delete_project_item` had a 5-path fallback ladder but trusted each path's return value — so Path 2 (`deleteBin`) lying about success short-circuited Path 5 (the moveBin path) which was the only real workaround. Result: every "Bars and Tone" / "Universal Counting Leader" / synthetic media item the wrapper created in v1.2.20–1.2.48 ended up stuck in the project panel; user had to clean manually.
+
+### Fixed
+
+- **`delete_project_item` ([src/tools/utility.ts:6](src/tools/utility.ts#L6)) — per-path read-back + cascade-via-bin.** Bug #137's single final read-back (after all paths attempted) was insufficient against the zombie pattern; the fix now read-back-verifies after EACH path attempt, unmarks `deleted` when the node is still in the tree, and continues to the next path. Path 5 rewritten from soft-delete (relocate to `__mcp_trash` bin) to true cascade-delete: create a fresh `__mcp_trash_<timestamp>` bin → `item.moveBin(trashBin)` → `trashBin.deleteBin()`. Real bin's `deleteBin` actually works and cascades the child. Verified live on the residual "Bars and Tone" from Sweep #40 — Paths 1-4 all hit the zombie ("returned but node still in tree"), Path 5 cleared it. Response surfaces `via: "moveBin → fresh trash bin → deleteBin (cascade)"`.
+- **`delete_multiple_project_items` ([src/tools/utility.ts:199](src/tools/utility.ts#L199))** — same fix pattern applied to the batch version. Each item gets the 5-path ladder with read-back per attempt + cascade fallback.
+
+### Notes
+
+- Tool count unchanged (456).
+- The `__mcp_trash_<timestamp>` bin is created fresh per call so the cascade always starts from a known-empty container; never reused across calls (avoids accidentally cascade-deleting unrelated items if someone else dropped something in).
+- Net effect for users: zombie items created by `newBarsAndTone`, `newUniversalCountingLeader`, and other "create" APIs on 26.2.2 are now deletable via `delete_project_item` without any manual UI step.
+
 ## [1.2.49] - 2026-05-23 — Phase 3 "senior producer": 4 orchestrator wrappers (Sprint 3)
 
 Plan source: [docs/plans/orchestrators-proposal.md](docs/plans/orchestrators-proposal.md) approved 2026-05-23. Tầng wrapper kế tiếp tầng "1 ý đồ → 1 call" (intent-level) — bây giờ "1 cảnh/sequence → 1 call" (orchestrator-level). Each orchestrator chains 3-7 primitives in a single atomic ExtendScript, surfaces per-step results, and is best-effort (one step failing doesn't abort the rest). Distilled from style-profile.json (411 projects analyzed) + the 9 shipped editor-feedback wrappers + tglt-* skill recipes.

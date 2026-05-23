@@ -109,15 +109,33 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
           probe.hasMoveBin = (typeof item.moveBin === "function");
           probe.hasFindMenuCmd = (typeof app.findMenuCommandId === "function");
 
+          // Bug #142 fix (v1.2.50): Adobe 26.2.2 returns true from item.deleteBin
+          // on NON-bin items but doesn't actually delete (zombie API — same class as
+          // qeSeq.exportFramePNG, sweep #40). The old code trusted deleted=true and
+          // short-circuited later paths. Fix: read-back-verify after each path; if the
+          // node is still in the tree, unmark deleted and try the next path.
+          function verifyGone() {
+            return !__containsNode(app.project.rootItem, nodeId);
+          }
+
           // Path 1: legacy deleteAsset (if still present in this build)
           if (!deleted && probe.hasDeleteAsset) {
-            try { app.project.deleteAsset(item); deleted = true; via = "app.project.deleteAsset"; }
+            try {
+              app.project.deleteAsset(item);
+              if (verifyGone()) { deleted = true; via = "app.project.deleteAsset"; }
+              else { errors.push("deleteAsset: returned but node still in tree (zombie)"); }
+            }
             catch(eA) { errors.push("deleteAsset: " + eA.toString()); }
           }
 
-          // Path 2: item.deleteBin() — works on non-bin items per community evidence
+          // Path 2: item.deleteBin() — works on REAL BINS in modern builds; zombies
+          // on non-bin items on 26.2.2 (returns true, no actual delete).
           if (!deleted && probe.hasDeleteBin) {
-            try { item.deleteBin(); deleted = true; via = "item.deleteBin (non-bin)"; }
+            try {
+              item.deleteBin();
+              if (verifyGone()) { deleted = true; via = "item.deleteBin"; }
+              else { errors.push("item.deleteBin: zombie on this build (returned but node still in tree)"); }
+            }
             catch(eDB) { errors.push("item.deleteBin: " + eDB.toString()); }
           }
 
@@ -126,7 +144,9 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
             try {
               app.enableQE();
               if (qe && qe.project && typeof qe.project.deleteAsset === "function") {
-                qe.project.deleteAsset(item); deleted = true; via = "qe.project.deleteAsset";
+                qe.project.deleteAsset(item);
+                if (verifyGone()) { deleted = true; via = "qe.project.deleteAsset"; }
+                else { errors.push("qe.deleteAsset: returned but node still in tree (zombie)"); }
               } else {
                 probe.hasQEDeleteAsset = false;
               }
@@ -144,24 +164,44 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
               probe.clearMenuCmdId = clearId;
               if (clearId) {
                 app.executeCommand(clearId);
-                deleted = true; via = "executeCommand(findMenuCommandId)";
+                if (verifyGone()) { deleted = true; via = "executeCommand(findMenuCommandId)"; }
+                else { errors.push("executeCommand: ran but node still in tree"); }
               }
             } catch(eEx) { errors.push("executeCommand: " + eEx.toString()); }
           }
 
-          // Path 5: soft-delete via move-to-trash-bin (Bruce Bullis recommended pattern)
+          // Path 5: moveBin into a fresh bin then deleteBin THAT bin. deleteBin works
+          // correctly on real bins (cascades children); it's the non-bin-item path that's
+          // zombie. Use a unique trash bin name per call so the cascade is always total.
+          // Verified live 2026-05-23 on Premiere 26.2.2 for the residual "Bars and Tone"
+          // item that resisted Paths 1-4.
           if (!deleted && probe.hasMoveBin) {
             try {
-              var trashName = "__mcp_trash";
-              var trashBin = null;
-              for (var ti = 0; ti < app.project.rootItem.children.numItems; ti++) {
-                var ch = app.project.rootItem.children[ti];
-                if (ch && ch.name === trashName && ch.type === 2) { trashBin = ch; break; }
+              var stamp = Math.floor(new Date().getTime());
+              var trashName = "__mcp_trash_" + stamp;
+              var trashBin = app.project.rootItem.createBin(trashName);
+              if (!trashBin) {
+                errors.push("createBin returned null");
+              } else {
+                item.moveBin(trashBin);
+                // Verify item moved into trash before deleting the trash
+                var movedOK = false;
+                for (var ti = 0; ti < trashBin.children.numItems; ti++) {
+                  if (trashBin.children[ti].nodeId === nodeId) { movedOK = true; break; }
+                }
+                if (!movedOK) {
+                  errors.push("moveBin: item did not appear in trash bin");
+                } else {
+                  // deleteBin on a real bin cascades children
+                  trashBin.deleteBin();
+                  if (verifyGone()) {
+                    deleted = true; via = "moveBin → fresh trash bin → deleteBin (cascade)";
+                  } else {
+                    errors.push("moveBin cascade: trash bin deleted but child still in tree");
+                  }
+                }
               }
-              if (!trashBin) { trashBin = app.project.rootItem.createBin(trashName); }
-              item.moveBin(trashBin);
-              deleted = true; via = "moveBin → __mcp_trash (soft-delete; user must empty manually)";
-            } catch(eMB) { errors.push("moveBin: " + eMB.toString()); }
+            } catch(eMB) { errors.push("moveBin cascade: " + eMB.toString()); }
           }
 
           if (!deleted) {
@@ -175,11 +215,9 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
             );
           }
 
-          // Bug #137: read-back verify. Soft-delete via moveBin → trash is expected
-          // to still be in the tree (just relocated), so skip the strict check there
-          // and surface softDeleted:true instead.
-          var softDelete = (typeof via === "string" && via.indexOf("moveBin") !== -1);
-          if (!softDelete && __containsNode(app.project.rootItem, nodeId)) {
+          // Bug #137: final read-back verify (each path already verifies internally
+          // post bug #142 fix; this catches any race or unverified path).
+          if (__containsNode(app.project.rootItem, nodeId)) {
             return __error({
               reason: "delete_project_item: asset still in tree after delete path '" + via + "'",
               itemNodeId: nodeId,
@@ -189,7 +227,6 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
             });
           }
           var assetResp = { deleted: true, name: name, kind: "asset", type: type, via: via, _probe: probe, itemNodeId: nodeId };
-          if (softDelete) assetResp.softDeleted = true;
           return __result(__wrapPersist(assetResp));
         `);
         return sendCommand(script, bridgeOptions);
@@ -270,14 +307,33 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
                 else { verified++; }
               } catch (ex) { failed.push({ id: query, error: ex.toString() }); }
             } else {
-              // Bug #82 v2: chain same fallbacks as single delete.
+              // Bug #82 v2 + #142 fix (v1.2.50): chain same fallbacks as single delete,
+              // with read-back after EACH path so zombie deleteBin (Adobe 26.2.2 returns
+              // true but doesn't delete on non-bin items) falls through to the cascade.
               var ok = false; var via = null;
-              try { if (typeof app.project.deleteAsset === "function") { app.project.deleteAsset(item); ok = true; via = "deleteAsset"; } } catch(eA) {}
-              if (!ok) { try { if (typeof item.deleteBin === "function") { item.deleteBin(); ok = true; via = "item.deleteBin"; } } catch(eDB) {} }
+              function __gone(id) { return !__containsNode(app.project.rootItem, id); }
+
+              try {
+                if (typeof app.project.deleteAsset === "function") {
+                  app.project.deleteAsset(item);
+                  if (__gone(nid)) { ok = true; via = "deleteAsset"; }
+                }
+              } catch(eA) {}
+              if (!ok) {
+                try {
+                  if (typeof item.deleteBin === "function") {
+                    item.deleteBin();
+                    if (__gone(nid)) { ok = true; via = "item.deleteBin"; }
+                  }
+                } catch(eDB) {}
+              }
               if (!ok) {
                 try {
                   app.enableQE();
-                  if (qe && qe.project && typeof qe.project.deleteAsset === "function") { qe.project.deleteAsset(item); ok = true; via = "qe.deleteAsset"; }
+                  if (qe && qe.project && typeof qe.project.deleteAsset === "function") {
+                    qe.project.deleteAsset(item);
+                    if (__gone(nid)) { ok = true; via = "qe.deleteAsset"; }
+                  }
                 } catch(eQE) {}
               }
               if (!ok && typeof item.select === "function" && typeof app.findMenuCommandId === "function") {
@@ -286,19 +342,29 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
                   var cid = null;
                   try { cid = app.findMenuCommandId("Clear"); } catch(eF1) {}
                   if (!cid) { try { cid = app.findMenuCommandId("Edit.Clear"); } catch(eF2) {} }
-                  if (cid) { app.executeCommand(cid); ok = true; via = "executeCommand"; }
+                  if (cid) {
+                    app.executeCommand(cid);
+                    if (__gone(nid)) { ok = true; via = "executeCommand"; }
+                  }
                 } catch(eEx) {}
               }
+              // Path 5: moveBin → fresh trash bin → deleteBin (cascade-delete).
+              // Real bin's deleteBin works; zombie only affects non-bin items.
+              if (!ok && typeof item.moveBin === "function") {
+                try {
+                  var stamp = Math.floor(new Date().getTime());
+                  var trashBin = app.project.rootItem.createBin("__mcp_trash_" + stamp);
+                  if (trashBin) {
+                    item.moveBin(trashBin);
+                    trashBin.deleteBin();
+                    if (__gone(nid)) { ok = true; via = "moveBin cascade"; }
+                  }
+                } catch(eMB) {}
+              }
               if (ok) {
-                // Read-back unless it was a soft-delete via moveBin (none of the paths
-                // above are moveBin so a strict check is fine here).
-                if (__containsNode(app.project.rootItem, nid)) {
-                  failed.push({ id: query, error: "read-back: asset still in tree (via " + via + ")" });
-                } else {
-                  verified++;
-                }
+                verified++;
               } else {
-                failed.push({ id: query, error: "No working delete path for item type " + item.type + " (Bug #82). See single delete for full probe info." });
+                failed.push({ id: query, error: "Bug #142: no working delete path on this build (all paths verified item still in tree after attempt)." });
               }
             }
           }
