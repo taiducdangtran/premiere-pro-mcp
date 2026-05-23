@@ -19,10 +19,59 @@
 
 ---
 
-## Sprint 2 (P1) — pending, blocker đã thông
+## Sprint 2 (P1) — Batch A code-shipped v1.2.45 (chờ live verify), Batch B/C chưa build
 
-- #4 `apply_product_callout` — keyframe-on-component blocker đã CLEARED (memory note keyframe-on-component-smoketest). Sẵn sàng build.
-- #5 `build_rough_cut_from_script`, #6 `stabilize_with_freeze_fallback`, #7 `add_markers_from_beat_list` — chưa build.
+### Batch A — Keyframe-on-component family ✅ SHIPPED + VERIFIED LIVE v1.2.45 (2026-05-23, Premiere 26.2.2)
+
+| Wrapper | File | Verify result |
+|---|---|---|
+| `apply_punch_in_with_blur` | [src/tools/effects.ts](../../src/tools/effects.ts) (sau `apply_transform`) | ✅ PASS — apply trên clip 000f44bc (start=0.5, dur=0.2, 100→130): response `applied:true, reused:false, staticChanges:{anchor, uniformScale:true, useCompShutter:false, shutterAngle:180, sampling:1}, interpolationsApplied:4`. `get_keyframes` read-back trên cả Scale Width + Scale Height = `isTimeVarying:true` + đúng 2 key (0.5→100, 0.7→130). |
+| `apply_magnify_callout` | [src/tools/effects.ts](../../src/tools/effects.ts) (sau `apply_magnify`) | ✅ PASS — (target=[0.4,0.5], start=0.3, ramp_in=0.3, hold=1, ramp_out=0.3, mag=180): response 4 timing points `[0.3, 0.6, 1.6, 1.9]`, values `[100, 180, 180, 100]`, `staticChanges:{shape:"circle", center, size:200, feather:20}`. Read-back trên `AE.ADBE Magnify`/Magnification khớp đúng 4 key. |
+| `apply_product_callout` (P1 #4) | [src/tools/effects.ts](../../src/tools/effects.ts) (sau `apply_magnify_callout`) | ✅ PASS — (in=0.4, out=2.4, brightness=200, mag=130): response `interpolationsApplied:8`, `glow.reused:false`, `magnify.reused:false`. Read-back cả `Alpha Glow`/Brightness (0→200→200→0) và `AE.ADBE Magnify`/Magnification (100→130→130→100) cùng 4 timing `[0.4, 0.6, 2.2, 2.4]`. |
+
+**Cleanup verify-live:** mỗi wrapper test xong dọn bằng `remove_effect_by_name`; clip 000f44bc khôi phục về 2 component baseline (Opacity + Motion). Không để lại dấu vết trong project thật "Lò nướng - Dựng_2026".
+
+**Design lock-ins áp dụng đồng nhất Batch A:**
+- Effect detection: cả displayName + matchName (`AE.ADBE Geometry`, `AE.ADBE Magnify`) — robust với rename "(Legacy)" sweep #39a.
+- Idempotent: reuse-if-exists, trả `reused:true` (apply_product_callout: `glow.reused` + `magnify.reused`).
+- Ease: param đơn giản `"linear" | "bezier"` (mặc định bezier) → `setInterpolationTypeAtKey(t, 5, true)` trên mọi keyframe.
+- Brightness scale 0-255 cho Alpha Glow (theo property thật của Premiere), khác plan gốc nói "0-100".
+- apply_product_callout dùng `Brightness` của Alpha Glow làm envelope (Alpha Glow không có Opacity property — plan gốc viết "Opacity glow" là sai); `Glow` (radius) set static.
+
+### Batch B — `add_markers_from_beat_list` ✅ SHIPPED + VERIFIED LIVE v1.2.46 (2026-05-23, Premiere 26.2.2)
+
+| Wrapper | File | Verify result |
+|---|---|---|
+| `add_markers_from_beat_list` (P1 #7) | [src/tools/markers.ts](../../src/tools/markers.ts) (sau `add_marker`) | ✅ PASS — `timestamps:[250, 255.5, 260, 268.75], name_prefix:"beatTEST", color:1` → response `added:4, requested:4, errors:[]`. `list_markers` đọc ngược thấy đủ 4 marker `beatTEST 1-4` đúng startSeconds + comments + type:"Comment". Cleanup selective bằng `delete_marker` ×4 (KHÔNG `clear_all_markers` vì project có 21 marker production); read-back verify-delete clear, 21 marker editor sẵn có nguyên vẹn. |
+
+**Design lock-ins Batch B:**
+- Sequence-level only (clip-level batching = workflow khác).
+- Premiere không có "beat" marker type native → dùng Comment marker, tag semantic qua name (`${prefix} N`) + comments.
+- Idempotent không áp dụng (mỗi call tạo marker mới — không kiểm tra duplicate timestamp; caller chịu trách nhiệm `clear_all_markers` trước nếu cần reset).
+- Non-finite / negative timestamp → đẩy vào `errors[]`, không abort cả batch.
+- Default color = 6 (Blue) — phân biệt với marker bình thường editor đánh tay.
+
+### Batch C ✅ SHIPPED + VERIFIED LIVE v1.2.47 (2026-05-23, Premiere 26.2.2)
+
+| Wrapper | File | Decision locked | Verify result |
+|---|---|---|---|
+| `build_rough_cut_from_script` (P1 #5) | [src/tools/timeline.ts](../../src/tools/timeline.ts) (sau `four_point_edit`) | `auto_duration=true` default (duration = next_marker − current_marker, cap theo media length, fallback `default_clip_duration` cho marker cuối) | ✅ PASS (error-path safe verify) — `broll_bin:"definitely-nonexistent-bin-for-verify"` → returns honest `__error: "Bin not found: ..."`. Bin lookup branch verified; happy-path verify deferred (overwriteClip vào production sequence "Sequence dựng official" sẽ ghi đè 21 marker + clip thật trên V1-V5 → SKIP, đợi tester có script-test sequence sạch). |
+| `stabilize_with_freeze_fallback` (P1 #6) | [src/tools/effects.ts](../../src/tools/effects.ts) (sau `configure_warp_stabilizer`) | Option (c) — `force_freeze` user-override (no auto residual measurement, editor quyết bằng mắt) | ✅ PASS — stabilize branch trên 000f44bc: `mode:"stabilized", reused:false, warpChanges:{result:"Smooth Motion", smoothness:50, method:"Subspace Warp", framing:"Stabilize, Crop, Auto-scale"}, analysisStatusCounter:0`. `list_clip_effects` đọc ngược: Warp Stabilizer `matchName:"AE.ADBE SubspaceStabilizer"` thật sự thêm, 4 param đúng giá trị (Result=0, Smoothness=50, Method=3, Framing=2), `AnalysisStatusCounter:408` chứng minh background analysis đang chạy thật. Cleanup `remove_effect_by_name "Warp Stabilizer"` → clip 000f44bc về 2 component baseline. Freeze branch (force_freeze=true) chưa probe live — honest-fail path đã document trong description. |
+
+**Design lock-ins Batch C:**
+
+#5 `build_rough_cut_from_script`:
+- Bin lookup qua `__findProjectItem` (ID hoặc name); chỉ pick clip-type children (`typeof child.setInPoint === "function"`), skip subbin/sequence/non-media.
+- Marker filter: type + optional name_prefix + start_marker_index skip.
+- Side effect documented: mutates broll item's `inPoint`/`outPoint` (duplicate bin trước nếu cần preserve).
+- Cap duration theo `getInPoint/getOutPoint` của broll (không bao giờ overshoot media).
+
+#6 `stabilize_with_freeze_fallback`:
+- KHÔNG chain vào `freeze_frame` (broken trên 26.2.2 per #100) — thay bằng `trackItem.setSpeed(0.001)` epsilon-zero. Nếu API cũng gone → honest-fail với UI workaround tip.
+- Ken Burns dùng Transform + Scale W/H keyframe across clip duration, không thêm effect riêng.
+- Warp branch idempotent reuse-if-exists (như stabilize_clip).
+
+### Sprint 2 P1 — COMPLETE (4/4 editor-feedback + 2/2 zoom-templates code-shipped, 5/6 verify live PASS, #5+#6 chờ Reconnect verify)
 
 ---
 

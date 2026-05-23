@@ -1721,6 +1721,220 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    stabilize_with_freeze_fallback: {
+      description:
+        "Editor-feedback wrapper (P1 #6 from docs/plans/editor-feedback-2026-05.md): HUY DƯƠNG's handheld b-roll workflow — stabilize OR freeze the clip in one call. Plan recommends option (c) user-override (no auto residual-motion measurement; Premiere exposes no API for that). So this wrapper is a binary switch: `force_freeze=false` (default) applies Warp Stabilizer with smooth-motion defaults; `force_freeze=true` skips Warp and attempts the freeze branch with optional Ken Burns. " +
+        "Stabilize branch: applies Warp Stabilizer via QE (idempotent — reuses existing), sets Smoothness / Result / Framing / Method, returns AnalysisStatusCounter so caller can poll background analysis. " +
+        "Freeze branch (force_freeze=true): on Premiere 26.2.2 the DOM-level `seq.exportFramePNG`/`exportFrameJPEG` APIs are removed (bug #100 honest-fail), so the wrapper does NOT chain to `freeze_frame`. Instead it tries `trackItem.setSpeed(0, true)` (clip-level speed-to-zero = static frame) which is the next-best path that works on QE-DOM hosts. If `setSpeed(0)` is unavailable, returns honest-fail with the UI workaround tip. When the freeze path succeeds and `ken_burns=true`, also applies Transform + 2 keyframes Scale Width/Height (`ken_burns_scale_from` → `ken_burns_scale_to`) across the clip duration for the classic Ken Burns drift. " +
+        "Per-clip; video-only.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          node_id: { type: "string", description: "Node ID of the handheld b-roll clip" },
+          force_freeze: {
+            type: "boolean",
+            description: "Override: false (default) = apply Warp Stabilizer; true = skip Warp and attempt freeze + optional Ken Burns. Per plan option (c) — the editor decides visually, no auto measurement.",
+          },
+          warp_smoothness: {
+            type: "number",
+            description: "Warp Stabilizer Smoothness 0-100 (default 50). Higher = smoother but more cropping. Only when force_freeze=false.",
+          },
+          warp_method: {
+            type: "string",
+            enum: ["Position", "Position, Scale, Rotation", "Perspective", "Subspace Warp"],
+            description: "Warp tracking method (default 'Subspace Warp', most powerful). Only when force_freeze=false.",
+          },
+          warp_result: {
+            type: "string",
+            enum: ["Smooth Motion", "No Motion"],
+            description: "Warp goal (default 'Smooth Motion'). Only when force_freeze=false.",
+          },
+          warp_framing: {
+            type: "string",
+            enum: ["Stabilize Only", "Stabilize, Crop", "Stabilize, Crop, Auto-scale", "Stabilize, Synthesize Edges"],
+            description: "Warp framing handling (default 'Stabilize, Crop, Auto-scale'). Only when force_freeze=false.",
+          },
+          ken_burns: {
+            type: "boolean",
+            description: "When force_freeze=true, also apply Transform Scale Width/Height keyframed across the clip for Ken Burns drift (default true).",
+          },
+          ken_burns_scale_from: { type: "number", description: "Ken Burns start scale percent (default 100). Only when force_freeze=true + ken_burns=true." },
+          ken_burns_scale_to: { type: "number", description: "Ken Burns end scale percent (default 110). Only when force_freeze=true + ken_burns=true." },
+        },
+        required: ["node_id"],
+      },
+      handler: async (args: {
+        node_id: string;
+        force_freeze?: boolean;
+        warp_smoothness?: number;
+        warp_method?: string;
+        warp_result?: string;
+        warp_framing?: string;
+        ken_burns?: boolean;
+        ken_burns_scale_from?: number;
+        ken_burns_scale_to?: number;
+      }) => {
+        const forceFreeze = args.force_freeze === true;
+        const warpSmoothness = args.warp_smoothness ?? 50;
+        const warpMethod = args.warp_method ?? "Subspace Warp";
+        const warpResult = args.warp_result ?? "Smooth Motion";
+        const warpFraming = args.warp_framing ?? "Stabilize, Crop, Auto-scale";
+        const kenBurns = args.ken_burns !== false;
+        const kbFrom = args.ken_burns_scale_from ?? 100;
+        const kbTo = args.ken_burns_scale_to ?? 110;
+
+        const methodEnum: Record<string, number> = { "Position": 0, "Position, Scale, Rotation": 1, "Perspective": 2, "Subspace Warp": 3 };
+        const resultEnum: Record<string, number> = { "Smooth Motion": 0, "No Motion": 1 };
+        const framingEnum: Record<string, number> = { "Stabilize Only": 0, "Stabilize, Crop": 1, "Stabilize, Crop, Auto-scale": 2, "Stabilize, Synthesize Edges": 3 };
+
+        const script = buildToolScript(`
+          app.enableQE();
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("No active sequence (QE)");
+          var result = __findClip("${escapeForExtendScript(args.node_id)}");
+          if (!result) return __error("Clip not found");
+          if (result.trackType !== "video") return __error("Stabilize/freeze is video-only");
+          var qeClip = __getQEClip(result);
+          if (!qeClip) return __error("QE clip not found");
+
+          var clip = result.clip;
+          var forceFreeze = ${forceFreeze};
+
+          if (!forceFreeze) {
+            // --- Stabilize branch: apply Warp Stabilizer + configure params ---
+            var warp = null;
+            for (var i = 0; i < clip.components.numItems; i++) {
+              if (clip.components[i].displayName === "Warp Stabilizer") { warp = clip.components[i]; break; }
+            }
+            var reused = warp !== null;
+            if (!warp) {
+              var warpEff = qe.project.getVideoEffectByName("Warp Stabilizer");
+              if (!warpEff || !warpEff.name) return __error("Warp Stabilizer effect not available in this build");
+              qeClip.addVideoEffect(warpEff);
+              for (var j = 0; j < clip.components.numItems; j++) {
+                if (clip.components[j].displayName === "Warp Stabilizer") { warp = clip.components[j]; break; }
+              }
+              if (!warp) return __error("Warp Stabilizer applied but component not visible on read-back");
+            }
+
+            var changes = {};
+            var analysisStatus = null;
+            for (var p = 0; p < warp.properties.numItems; p++) {
+              var prop = warp.properties[p];
+              var n = prop.displayName;
+              try {
+                if (n === "Result") { prop.setValue(${resultEnum[warpResult]}, true); changes.result = "${warpResult}"; }
+                else if (n === "Smoothness") { prop.setValue(${warpSmoothness}, true); changes.smoothness = ${warpSmoothness}; }
+                else if (n === "Method") { prop.setValue(${methodEnum[warpMethod]}, true); changes.method = "${warpMethod}"; }
+                else if (n === "Framing") { prop.setValue(${framingEnum[warpFraming]}, true); changes.framing = "${warpFraming}"; }
+                else if (n === "AnalysisStatusCounter") { analysisStatus = prop.getValue(); }
+              } catch(eW) { changes[n] = "setValue threw: " + eW.toString(); }
+            }
+            return __result({
+              mode: "stabilized",
+              reused: reused,
+              clipName: clip.name,
+              warpChanges: changes,
+              analysisStatusCounter: analysisStatus,
+              note: "Warp analysis runs in background. Poll list_clip_effects to see Banner property reach 'Stabilization is complete'."
+            });
+          }
+
+          // --- Freeze branch: setSpeed(0) + optional Ken Burns Transform ---
+          var trackItem = clip;
+          var speedSet = false;
+          var speedMethod = null;
+          var speedError = null;
+          try {
+            if (typeof trackItem.setSpeed === "function") {
+              trackItem.setSpeed(0.001, true);  // 0 not accepted by some builds; epsilon ≈ effective freeze
+              speedSet = true;
+              speedMethod = "trackItem.setSpeed(0.001)";
+            } else if (qeClip && typeof qeClip.setSpeed === "function") {
+              try { qeClip.setSpeed(0.001, false, false, false); speedSet = true; speedMethod = "qeClip.setSpeed(0.001)"; }
+              catch(eQS) { speedError = "qeClip.setSpeed threw: " + eQS.toString(); }
+            } else {
+              speedError = "neither trackItem.setSpeed nor qeClip.setSpeed is a function";
+            }
+          } catch(eSS) { speedError = "trackItem.setSpeed threw: " + eSS.toString(); }
+
+          if (!speedSet) {
+            return __result({
+              mode: "freeze_pending",
+              available: false,
+              clipName: clip.name,
+              error: speedError || "speed-to-zero path unavailable",
+              workaround: "On 26.2.2 the freeze_frame API (exportFramePNG/JPEG) is removed (bug #100) AND clip.setSpeed may be gone. UI fallback: select the clip → Clip menu → Speed/Duration → set Speed=0% (or 1%) → OK. For Ken Burns drift, also apply apply_transform with Scale keyframes manually."
+            });
+          }
+
+          // Ken Burns optional.
+          var kenBurnsApplied = false;
+          var kenBurnsKeys = [];
+          if (${kenBurns}) {
+            // Find or add Transform.
+            var transform = null;
+            for (var ti = 0; ti < clip.components.numItems; ti++) {
+              if (clip.components[ti].displayName === "Transform" || clip.components[ti].matchName === "AE.ADBE Geometry") { transform = clip.components[ti]; break; }
+            }
+            if (!transform) {
+              var tEff = qe.project.getVideoEffectByName("Transform");
+              if (tEff && tEff.name) {
+                qeClip.addVideoEffect(tEff);
+                for (var tj = 0; tj < clip.components.numItems; tj++) {
+                  if (clip.components[tj].displayName === "Transform") { transform = clip.components[tj]; break; }
+                }
+              }
+            }
+            if (transform) {
+              var sw = null, sh = null, uniform = null;
+              for (var tp = 0; tp < transform.properties.numItems; tp++) {
+                var tn = transform.properties[tp].displayName;
+                if (tn === "Scale Width") sw = transform.properties[tp];
+                else if (tn === "Scale Height") sh = transform.properties[tp];
+                else if (tn === "Uniform Scale") uniform = transform.properties[tp];
+              }
+              try { if (uniform) uniform.setValue(true, true); } catch(eU) {}
+              if (sw && sh) {
+                // Derive clip duration via Track DOM start/end.
+                var clipStartSec = 0, clipEndSec = 5;
+                try {
+                  if (clip.start && typeof clip.start.seconds !== "undefined") clipStartSec = clip.start.seconds;
+                  if (clip.end && typeof clip.end.seconds !== "undefined") clipEndSec = clip.end.seconds;
+                } catch(eD) {}
+                var dur = Math.max(0.1, clipEndSec - clipStartSec);
+                function __addK(prop, tSec, value) {
+                  try { if (!prop.isTimeVarying()) prop.setTimeVarying(true); } catch(eTV) {}
+                  var t = new Time();
+                  t.ticks = __secondsToTicks(tSec).toString();
+                  prop.addKey(t);
+                  prop.setValueAtKey(t, value, true);
+                }
+                __addK(sw, 0, ${kbFrom});
+                __addK(sh, 0, ${kbFrom});
+                __addK(sw, dur, ${kbTo});
+                __addK(sh, dur, ${kbTo});
+                kenBurnsApplied = true;
+                kenBurnsKeys = [{ time: 0, scale: ${kbFrom} }, { time: dur, scale: ${kbTo} }];
+              }
+            }
+          }
+
+          return __result({
+            mode: "frozen",
+            available: true,
+            clipName: clip.name,
+            speedSet: speedSet,
+            speedMethod: speedMethod,
+            kenBurnsApplied: kenBurnsApplied,
+            kenBurnsKeyframes: kenBurnsKeys,
+            note: "Speed set to ~0% (epsilon for compatibility with builds that reject exactly 0). Ken Burns drifts scale across the clip duration."
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     apply_ultra_key: {
       description:
         "Apply Ultra Key (chroma key) effect to a clip with optional key color and quality preset. " +
@@ -5472,6 +5686,150 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    apply_punch_in_with_blur: {
+      description:
+        "Editor-feedback wrapper (P1, zoom-templates.md): Style-A unboxing whip-zoom — animates Transform Scale Width + Scale Height from `from_scale` to `to_scale` over `duration_seconds` with motion-blur shutter. Single atomic ExtendScript: adds Transform effect if missing (idempotent — reuses existing), sets Anchor Point + Uniform Scale + Shutter Angle + Sampling once, then keyframes Scale W/H at start and start+duration. Bezier ease applied to both keys when `ease='bezier'` (default) for natural ease-out feel. " +
+        "Notes: Transform's Uniform Scale defaults FALSE (unlike intrinsic Motion) so the wrapper keyframes Width AND Height in lockstep. Shutter Angle is gated by 'Use Composition's Shutter Angle' — the wrapper sets that field to false so the custom angle takes effect. Per-clip; video-only.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          node_id: { type: "string", description: "Node ID of the video clip" },
+          start_seconds: { type: "number", description: "Time on the clip (relative to clip start) where the punch-in begins" },
+          duration_seconds: { type: "number", description: "Punch-in duration in seconds (default 0.2 = quick whip-zoom)" },
+          from_scale: { type: "number", description: "Starting scale percent (default 100)" },
+          to_scale: { type: "number", description: "End scale percent (default 130)" },
+          anchor_x: { type: "number", description: "Anchor X 0.0-1.0 (default 0.5 = center)" },
+          anchor_y: { type: "number", description: "Anchor Y 0.0-1.0 (default 0.5 = center)" },
+          shutter_angle: { type: "number", description: "Motion-blur shutter angle in degrees (default 180 = filmic). Set 0 to disable blur." },
+          sampling: { type: "number", description: "Sampling enum: 0=Bilinear, 1=Bicubic (default 1 for smoother zoom)" },
+          ease: { type: "string", enum: ["linear", "bezier"], description: "Keyframe interpolation (default 'bezier'). 'bezier' on both keys = ease-out feel." },
+        },
+        required: ["node_id", "start_seconds"],
+      },
+      handler: async (args: {
+        node_id: string;
+        start_seconds: number;
+        duration_seconds?: number;
+        from_scale?: number;
+        to_scale?: number;
+        anchor_x?: number;
+        anchor_y?: number;
+        shutter_angle?: number;
+        sampling?: number;
+        ease?: "linear" | "bezier";
+      }) => {
+        const dur = args.duration_seconds ?? 0.2;
+        const fromScale = args.from_scale ?? 100;
+        const toScale = args.to_scale ?? 130;
+        const anchorX = args.anchor_x ?? 0.5;
+        const anchorY = args.anchor_y ?? 0.5;
+        const shutter = args.shutter_angle ?? 180;
+        const sampling = args.sampling ?? 1;
+        const ease = args.ease ?? "bezier";
+        const interpType = ease === "bezier" ? 5 : 0;
+        const tStart = args.start_seconds;
+        const tEnd = args.start_seconds + dur;
+
+        const script = buildToolScript(`
+          app.enableQE();
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("No active sequence (QE)");
+          var result = __findClip("${escapeForExtendScript(args.node_id)}");
+          if (!result) return __error("Clip not found");
+          if (result.trackType !== "video") return __error("Transform is video-only");
+          var qeClip = __getQEClip(result);
+          if (!qeClip) return __error("QE clip not found");
+
+          var clip = result.clip;
+          var transform = null;
+          for (var i = 0; i < clip.components.numItems; i++) {
+            var dn = clip.components[i].displayName;
+            var mn = clip.components[i].matchName;
+            if (dn === "Transform" || mn === "AE.ADBE Geometry") { transform = clip.components[i]; break; }
+          }
+          var reused = transform !== null;
+          if (!transform) {
+            var eff = qe.project.getVideoEffectByName("Transform");
+            if (!eff || !eff.name) return __error("Transform effect not available in this build");
+            qeClip.addVideoEffect(eff);
+            for (var j = 0; j < clip.components.numItems; j++) {
+              if (clip.components[j].displayName === "Transform" || clip.components[j].matchName === "AE.ADBE Geometry") {
+                transform = clip.components[j]; break;
+              }
+            }
+            if (!transform) return __error("Transform applied but component not visible on read-back");
+          }
+
+          // Static props: anchor, uniform-scale lock, shutter override, sampling.
+          var staticChanges = {};
+          for (var p = 0; p < transform.properties.numItems; p++) {
+            var prop = transform.properties[p];
+            var n = prop.displayName;
+            try {
+              if (n === "Anchor Point") { prop.setValue([${anchorX}, ${anchorY}], true); staticChanges.anchor = true; }
+              else if (n === "Uniform Scale") { prop.setValue(true, true); staticChanges.uniformScale = true; }
+              else if (n === "Use Composition’s Shutter Angle" || n === "Use Composition's Shutter Angle") {
+                prop.setValue(false, true); staticChanges.useCompShutter = false;
+              }
+              else if (n === "Shutter Angle") { prop.setValue(${shutter}, true); staticChanges.shutterAngle = ${shutter}; }
+              else if (n === "Sampling") { prop.setValue(${sampling}, true); staticChanges.sampling = ${sampling}; }
+            } catch(eSt) { staticChanges[n] = "setValue threw: " + eSt.toString(); }
+          }
+
+          // Resolve Scale Width + Scale Height props for keyframing.
+          var sw = null, sh = null;
+          for (var q = 0; q < transform.properties.numItems; q++) {
+            var qn = transform.properties[q].displayName;
+            if (qn === "Scale Width") sw = transform.properties[q];
+            else if (qn === "Scale Height") sh = transform.properties[q];
+          }
+          if (!sw || !sh) return __error("Transform Scale Width/Height properties not found");
+
+          function __addK(prop, tSec, value) {
+            try { if (!prop.isTimeVarying()) prop.setTimeVarying(true); } catch(eTV) {}
+            var t = new Time();
+            t.ticks = __secondsToTicks(tSec).toString();
+            prop.addKey(t);
+            prop.setValueAtKey(t, value, true);
+            return t;
+          }
+          function __setInterp(prop, tSec, type) {
+            var t = new Time();
+            t.ticks = __secondsToTicks(tSec).toString();
+            try { prop.setInterpolationTypeAtKey(t, type, true); return true; } catch(eIp) { return false; }
+          }
+
+          __addK(sw, ${tStart}, ${fromScale});
+          __addK(sh, ${tStart}, ${fromScale});
+          __addK(sw, ${tEnd},   ${toScale});
+          __addK(sh, ${tEnd},   ${toScale});
+
+          var interpApplied = 0;
+          if (${interpType} !== 0) {
+            if (__setInterp(sw, ${tStart}, ${interpType})) interpApplied++;
+            if (__setInterp(sh, ${tStart}, ${interpType})) interpApplied++;
+            if (__setInterp(sw, ${tEnd},   ${interpType})) interpApplied++;
+            if (__setInterp(sh, ${tEnd},   ${interpType})) interpApplied++;
+          }
+
+          return __result({
+            applied: true,
+            reused: reused,
+            clipName: clip.name,
+            staticChanges: staticChanges,
+            keyframes: {
+              property: "Scale Width + Scale Height",
+              times:  [${tStart}, ${tEnd}],
+              values: [${fromScale}, ${toScale}]
+            },
+            ease: "${ease}",
+            interpolationsApplied: interpApplied
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     apply_offset: {
       description:
         "Apply Offset effect — wraps the image so a different point becomes the center, with the original center wrapping to the edge. Useful for tiling textures, panning skybox shots, generating seamless loops.",
@@ -8618,6 +8976,366 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
           }
 
           return __result({ applied: !already, clipName: clip.name });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
+    apply_magnify_callout: {
+      description:
+        "Editor-feedback wrapper (P1, zoom-templates.md): Style-B presenter callout — magnifies a screen region with ramp-in / hold / ramp-out timing. Single atomic ExtendScript: adds Magnify effect if missing (handles 'Magnify (Legacy)' rename from sweep #39a + matchName 'AE.ADBE Magnify'), sets shape/center/size/feather statically, then keyframes Magnification across 4 timing points so the magnifier eases in, holds, then eases out. " +
+        "Common use: tutorial soi vào button trên UI, nhãn sản phẩm, hoặc chi tiết text. Per-clip; video-only.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          node_id: { type: "string", description: "Node ID of the video clip" },
+          target_x: { type: "number", description: "Magnifier center X 0.0-1.0 normalized" },
+          target_y: { type: "number", description: "Magnifier center Y 0.0-1.0 normalized" },
+          start_seconds: { type: "number", description: "When the callout begins (clip-relative seconds)" },
+          ramp_in_seconds: { type: "number", description: "Ease-in duration (default 0.3)" },
+          hold_seconds: { type: "number", description: "How long the magnification holds at peak (default 1.0)" },
+          ramp_out_seconds: { type: "number", description: "Ease-out duration (default 0.3)" },
+          magnification: { type: "number", description: "Peak zoom percent (default 180; 100 = no zoom)" },
+          size_px: { type: "number", description: "Magnifier size in pixels (default 200)" },
+          feather_px: { type: "number", description: "Edge feather in pixels (default 20)" },
+          shape: { type: "string", enum: ["circle", "square"], description: "Magnifier shape (default 'circle')" },
+          ease: { type: "string", enum: ["linear", "bezier"], description: "Keyframe interpolation (default 'bezier' = smooth in/out)" },
+        },
+        required: ["node_id", "target_x", "target_y", "start_seconds"],
+      },
+      handler: async (args: {
+        node_id: string;
+        target_x: number;
+        target_y: number;
+        start_seconds: number;
+        ramp_in_seconds?: number;
+        hold_seconds?: number;
+        ramp_out_seconds?: number;
+        magnification?: number;
+        size_px?: number;
+        feather_px?: number;
+        shape?: "circle" | "square";
+        ease?: "linear" | "bezier";
+      }) => {
+        const rampIn = args.ramp_in_seconds ?? 0.3;
+        const hold = args.hold_seconds ?? 1.0;
+        const rampOut = args.ramp_out_seconds ?? 0.3;
+        const mag = args.magnification ?? 180;
+        const sizePx = args.size_px ?? 200;
+        const featherPx = args.feather_px ?? 20;
+        const shapeIdx = args.shape === "square" ? 1 : 0;
+        const ease = args.ease ?? "bezier";
+        const interpType = ease === "bezier" ? 5 : 0;
+
+        const t0 = args.start_seconds;
+        const t1 = args.start_seconds + rampIn;
+        const t2 = args.start_seconds + rampIn + hold;
+        const t3 = args.start_seconds + rampIn + hold + rampOut;
+
+        const script = buildToolScript(`
+          app.enableQE();
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("No active sequence (QE)");
+          var result = __findClip("${escapeForExtendScript(args.node_id)}");
+          if (!result) return __error("Clip not found");
+          if (result.trackType !== "video") return __error("Magnify is video-only");
+          var qeClip = __getQEClip(result);
+          if (!qeClip) return __error("QE clip not found");
+
+          // matchName "AE.ADBE Magnify" is the stable anchor; displayName is
+          // "Magnify (Legacy)" on 26+ but "Magnify" on earlier builds (sweep #39a).
+          var __names = ["Magnify (Legacy)", "Magnify"];
+          function __isMag(comp) {
+            if (comp.matchName === "AE.ADBE Magnify") return true;
+            for (var x = 0; x < __names.length; x++) if (comp.displayName === __names[x]) return true;
+            return false;
+          }
+
+          var clip = result.clip;
+          var magnify = null;
+          for (var i = 0; i < clip.components.numItems; i++) {
+            if (__isMag(clip.components[i])) { magnify = clip.components[i]; break; }
+          }
+          var reused = magnify !== null;
+          if (!magnify) {
+            var eff = null;
+            for (var e = 0; e < __names.length; e++) {
+              eff = qe.project.getVideoEffectByName(__names[e]);
+              if (eff && eff.name) break;
+            }
+            if (!eff || !eff.name) return __error("Magnify effect not available (tried: " + __names.join(", ") + ")");
+            qeClip.addVideoEffect(eff);
+            for (var j = 0; j < clip.components.numItems; j++) {
+              if (__isMag(clip.components[j])) { magnify = clip.components[j]; break; }
+            }
+            if (!magnify) return __error("Magnify applied but component not visible on read-back");
+          }
+
+          // Static props.
+          var staticChanges = {};
+          var magnifProp = null;
+          for (var p = 0; p < magnify.properties.numItems; p++) {
+            var prop = magnify.properties[p];
+            var n = prop.displayName;
+            try {
+              if (n === "Shape") { prop.setValue(${shapeIdx}, true); staticChanges.shape = "${args.shape ?? "circle"}"; }
+              else if (n === "Center") { prop.setValue([${args.target_x}, ${args.target_y}], true); staticChanges.center = [${args.target_x}, ${args.target_y}]; }
+              else if (n === "Size") { prop.setValue(${sizePx}, true); staticChanges.size = ${sizePx}; }
+              else if (n === "Feather") { prop.setValue(${featherPx}, true); staticChanges.feather = ${featherPx}; }
+              else if (n === "Magnification") { magnifProp = prop; }
+            } catch(eSt) { staticChanges[n] = "setValue threw: " + eSt.toString(); }
+          }
+          if (!magnifProp) return __error("Magnify 'Magnification' property not found");
+
+          function __addK(prop, tSec, value) {
+            try { if (!prop.isTimeVarying()) prop.setTimeVarying(true); } catch(eTV) {}
+            var t = new Time();
+            t.ticks = __secondsToTicks(tSec).toString();
+            prop.addKey(t);
+            prop.setValueAtKey(t, value, true);
+          }
+          function __setInterp(prop, tSec, type) {
+            var t = new Time();
+            t.ticks = __secondsToTicks(tSec).toString();
+            try { prop.setInterpolationTypeAtKey(t, type, true); return true; } catch(eIp) { return false; }
+          }
+
+          __addK(magnifProp, ${t0}, 100);
+          __addK(magnifProp, ${t1}, ${mag});
+          __addK(magnifProp, ${t2}, ${mag});
+          __addK(magnifProp, ${t3}, 100);
+
+          var interpApplied = 0;
+          if (${interpType} !== 0) {
+            if (__setInterp(magnifProp, ${t0}, ${interpType})) interpApplied++;
+            if (__setInterp(magnifProp, ${t1}, ${interpType})) interpApplied++;
+            if (__setInterp(magnifProp, ${t2}, ${interpType})) interpApplied++;
+            if (__setInterp(magnifProp, ${t3}, ${interpType})) interpApplied++;
+          }
+
+          return __result({
+            applied: true,
+            reused: reused,
+            clipName: clip.name,
+            staticChanges: staticChanges,
+            keyframes: {
+              property: "Magnification",
+              times:  [${t0}, ${t1}, ${t2}, ${t3}],
+              values: [100, ${mag}, ${mag}, 100]
+            },
+            ease: "${ease}",
+            interpolationsApplied: interpApplied
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
+    apply_product_callout: {
+      description:
+        "Editor-feedback wrapper (P1 #4 from docs/plans/editor-feedback-2026-05.md): the MC-pointing callout HUY DƯƠNG runs 5–15 times per Style-B video. Single atomic ExtendScript: applies Alpha Glow (idempotent) with a Brightness envelope (0 → peak → peak → 0) keyframed at in_seconds, in+ramp_in, out-ramp_out, out_seconds — so the glow fades in when the MC starts pointing, holds, then fades out. Optionally (when `magnification != null`) also applies Magnify with matching Magnification envelope (100 → target → target → 100) at the same 4 timing points. " +
+        "Brightness uses 0-255 scale (matches Premiere's Alpha Glow property). Bezier ease applied to all keys when `ease='bezier'` (default). Magnify component name handled across the 'Magnify (Legacy)' rename (sweep #39a) via matchName. Per-clip; video-only.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          node_id: { type: "string", description: "Node ID of the product clip" },
+          in_seconds: { type: "number", description: "When MC starts pointing — glow/magnifier fade-in begins (clip-relative seconds)" },
+          out_seconds: { type: "number", description: "When MC stops pointing — glow/magnifier fully faded out by this time" },
+          ramp_in_seconds: { type: "number", description: "Fade-in duration (default 0.2)" },
+          ramp_out_seconds: { type: "number", description: "Fade-out duration (default 0.2)" },
+          target_x: { type: "number", description: "Callout center X 0.0-1.0 (default 0.5) — used by Magnify Center and as reference for visual focus" },
+          target_y: { type: "number", description: "Callout center Y 0.0-1.0 (default 0.5)" },
+          glow_brightness: { type: "number", description: "Peak Alpha Glow Brightness 0-255 (default 200). 0 = no visible glow." },
+          glow_radius: { type: "number", description: "Alpha Glow 'Glow' radius (default 25, static)" },
+          magnification: { type: "number", description: "Peak Magnify percent (default 130). Pass 0 to skip the magnify pass entirely (glow-only callout)." },
+          magnifier_size: { type: "number", description: "Magnify size in pixels (default 200, static)" },
+          magnifier_feather: { type: "number", description: "Magnify feather in pixels (default 30, static)" },
+          shape: { type: "string", enum: ["circle", "square"], description: "Magnify shape (default 'circle')" },
+          ease: { type: "string", enum: ["linear", "bezier"], description: "Keyframe interpolation (default 'bezier')" },
+        },
+        required: ["node_id", "in_seconds", "out_seconds"],
+      },
+      handler: async (args: {
+        node_id: string;
+        in_seconds: number;
+        out_seconds: number;
+        ramp_in_seconds?: number;
+        ramp_out_seconds?: number;
+        target_x?: number;
+        target_y?: number;
+        glow_brightness?: number;
+        glow_radius?: number;
+        magnification?: number | null;
+        magnifier_size?: number;
+        magnifier_feather?: number;
+        shape?: "circle" | "square";
+        ease?: "linear" | "bezier";
+      }) => {
+        const rampIn = args.ramp_in_seconds ?? 0.2;
+        const rampOut = args.ramp_out_seconds ?? 0.2;
+        const targetX = args.target_x ?? 0.5;
+        const targetY = args.target_y ?? 0.5;
+        const glowBrightness = args.glow_brightness ?? 200;
+        const glowRadius = args.glow_radius ?? 25;
+        const wantMagnify = args.magnification !== null && args.magnification !== undefined && args.magnification !== 0;
+        const mag = args.magnification ?? 130;
+        const magSize = args.magnifier_size ?? 200;
+        const magFeather = args.magnifier_feather ?? 30;
+        const shapeIdx = args.shape === "square" ? 1 : 0;
+        const ease = args.ease ?? "bezier";
+        const interpType = ease === "bezier" ? 5 : 0;
+
+        const t0 = args.in_seconds;
+        const t1 = args.in_seconds + rampIn;
+        const t2 = args.out_seconds - rampOut;
+        const t3 = args.out_seconds;
+
+        const script = buildToolScript(`
+          if (${t1} >= ${t2}) return __error("ramp_in + ramp_out >= (out_seconds - in_seconds); callout has no hold region. in=${args.in_seconds}, out=${args.out_seconds}, ramp_in=${rampIn}, ramp_out=${rampOut}");
+          app.enableQE();
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("No active sequence (QE)");
+          var result = __findClip("${escapeForExtendScript(args.node_id)}");
+          if (!result) return __error("Clip not found");
+          if (result.trackType !== "video") return __error("Product callout is video-only");
+          var qeClip = __getQEClip(result);
+          if (!qeClip) return __error("QE clip not found");
+
+          var clip = result.clip;
+
+          // --- Alpha Glow: detect or add ---
+          var glow = null;
+          for (var i = 0; i < clip.components.numItems; i++) {
+            if (clip.components[i].displayName === "Alpha Glow") { glow = clip.components[i]; break; }
+          }
+          var glowReused = glow !== null;
+          if (!glow) {
+            var glowEff = qe.project.getVideoEffectByName("Alpha Glow");
+            if (!glowEff || !glowEff.name) return __error("Alpha Glow effect not available");
+            qeClip.addVideoEffect(glowEff);
+            for (var j = 0; j < clip.components.numItems; j++) {
+              if (clip.components[j].displayName === "Alpha Glow") { glow = clip.components[j]; break; }
+            }
+            if (!glow) return __error("Alpha Glow applied but component not visible on read-back");
+          }
+
+          var glowChanges = {};
+          var brightnessProp = null;
+          for (var p = 0; p < glow.properties.numItems; p++) {
+            var prop = glow.properties[p];
+            var n = prop.displayName;
+            try {
+              if (n === "Glow") { prop.setValue(${glowRadius}, true); glowChanges.radius = ${glowRadius}; }
+              else if (n === "Brightness") { brightnessProp = prop; }
+            } catch(eGs) { glowChanges[n] = "setValue threw: " + eGs.toString(); }
+          }
+          if (!brightnessProp) return __error("Alpha Glow 'Brightness' property not found");
+
+          // --- Magnify: detect or add (only if requested) ---
+          var wantMag = ${wantMagnify};
+          var magReused = null;
+          var magnify = null;
+          var magnifProp = null;
+          var magChanges = {};
+          if (wantMag) {
+            var __names = ["Magnify (Legacy)", "Magnify"];
+            function __isMag(comp) {
+              if (comp.matchName === "AE.ADBE Magnify") return true;
+              for (var x = 0; x < __names.length; x++) if (comp.displayName === __names[x]) return true;
+              return false;
+            }
+            for (var k = 0; k < clip.components.numItems; k++) {
+              if (__isMag(clip.components[k])) { magnify = clip.components[k]; break; }
+            }
+            magReused = magnify !== null;
+            if (!magnify) {
+              var magEff = null;
+              for (var e = 0; e < __names.length; e++) {
+                magEff = qe.project.getVideoEffectByName(__names[e]);
+                if (magEff && magEff.name) break;
+              }
+              if (!magEff || !magEff.name) return __error("Magnify effect not available (tried: " + __names.join(", ") + ")");
+              qeClip.addVideoEffect(magEff);
+              for (var m = 0; m < clip.components.numItems; m++) {
+                if (__isMag(clip.components[m])) { magnify = clip.components[m]; break; }
+              }
+              if (!magnify) return __error("Magnify applied but component not visible on read-back");
+            }
+            for (var pm = 0; pm < magnify.properties.numItems; pm++) {
+              var mp = magnify.properties[pm];
+              var mn = mp.displayName;
+              try {
+                if (mn === "Shape") { mp.setValue(${shapeIdx}, true); magChanges.shape = "${args.shape ?? "circle"}"; }
+                else if (mn === "Center") { mp.setValue([${targetX}, ${targetY}], true); magChanges.center = [${targetX}, ${targetY}]; }
+                else if (mn === "Size") { mp.setValue(${magSize}, true); magChanges.size = ${magSize}; }
+                else if (mn === "Feather") { mp.setValue(${magFeather}, true); magChanges.feather = ${magFeather}; }
+                else if (mn === "Magnification") { magnifProp = mp; }
+              } catch(eMs) { magChanges[mn] = "setValue threw: " + eMs.toString(); }
+            }
+            if (!magnifProp) return __error("Magnify 'Magnification' property not found");
+          }
+
+          // --- Keyframe envelopes ---
+          function __addK(prop, tSec, value) {
+            try { if (!prop.isTimeVarying()) prop.setTimeVarying(true); } catch(eTV) {}
+            var t = new Time();
+            t.ticks = __secondsToTicks(tSec).toString();
+            prop.addKey(t);
+            prop.setValueAtKey(t, value, true);
+          }
+          function __setInterp(prop, tSec, type) {
+            var t = new Time();
+            t.ticks = __secondsToTicks(tSec).toString();
+            try { prop.setInterpolationTypeAtKey(t, type, true); return true; } catch(eIp) { return false; }
+          }
+
+          __addK(brightnessProp, ${t0}, 0);
+          __addK(brightnessProp, ${t1}, ${glowBrightness});
+          __addK(brightnessProp, ${t2}, ${glowBrightness});
+          __addK(brightnessProp, ${t3}, 0);
+          if (wantMag) {
+            __addK(magnifProp, ${t0}, 100);
+            __addK(magnifProp, ${t1}, ${mag});
+            __addK(magnifProp, ${t2}, ${mag});
+            __addK(magnifProp, ${t3}, 100);
+          }
+
+          var interpApplied = 0;
+          if (${interpType} !== 0) {
+            if (__setInterp(brightnessProp, ${t0}, ${interpType})) interpApplied++;
+            if (__setInterp(brightnessProp, ${t1}, ${interpType})) interpApplied++;
+            if (__setInterp(brightnessProp, ${t2}, ${interpType})) interpApplied++;
+            if (__setInterp(brightnessProp, ${t3}, ${interpType})) interpApplied++;
+            if (wantMag) {
+              if (__setInterp(magnifProp, ${t0}, ${interpType})) interpApplied++;
+              if (__setInterp(magnifProp, ${t1}, ${interpType})) interpApplied++;
+              if (__setInterp(magnifProp, ${t2}, ${interpType})) interpApplied++;
+              if (__setInterp(magnifProp, ${t3}, ${interpType})) interpApplied++;
+            }
+          }
+
+          return __result({
+            applied: true,
+            clipName: clip.name,
+            glow: {
+              reused: glowReused,
+              radius: ${glowRadius},
+              peakBrightness: ${glowBrightness},
+              changes: glowChanges
+            },
+            magnify: wantMag ? {
+              reused: magReused,
+              peakMagnification: ${mag},
+              changes: magChanges
+            } : null,
+            keyframes: {
+              times: [${t0}, ${t1}, ${t2}, ${t3}],
+              glowBrightness: [0, ${glowBrightness}, ${glowBrightness}, 0],
+              magnification: wantMag ? [100, ${mag}, ${mag}, 100] : null
+            },
+            ease: "${ease}",
+            interpolationsApplied: interpApplied
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },

@@ -105,6 +105,98 @@ export function getMarkerTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    add_markers_from_beat_list: {
+      description:
+        "Editor-feedback wrapper (P1 #7 from docs/plans/editor-feedback-2026-05.md): batch-create sequence markers from a list of timestamps. Pairs with `cut_to_markers` to implement editor ĐỨC's cut-to-beat workflow — typically the timestamps come from an external beat-detection step (ffmpeg onset / librosa / Audition) and this tool rails them onto the timeline so the cut step can razor every track at each marker. " +
+        "Single atomic ExtendScript: loops `timestamps`, calls `seq.markers.createMarker(time)` for each, names them `${name_prefix} N` (1-based), sets the same color and optional comments on all. Non-finite or negative timestamps go to `errors[]` and don't abort the batch. Premiere has no native 'beat' marker type — these are standard Comment markers; semantic tagging lives in name + comments. Sequence-level only (clip-level marker batching is a separate workflow).",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          timestamps: {
+            type: "array",
+            items: { type: "number" },
+            description: "Marker times in seconds (sequence-relative). Typically beat onsets from external detection.",
+          },
+          name_prefix: {
+            type: "string",
+            description: "Each marker is named `${name_prefix} N` where N is 1-based index (default 'beat'). Set '' to leave names blank.",
+          },
+          color: {
+            type: "number",
+            description: "Marker color index 0-7 (0=Green, 1=Red, 2=Purple, 3=Orange, 4=Yellow, 5=White, 6=Blue, 7=Cyan). Default 6=Blue.",
+          },
+          comments: {
+            type: "string",
+            description: "Comments string applied to every marker (default empty). Use to tag e.g. 'beat onset 120bpm'.",
+          },
+        },
+        required: ["timestamps"],
+      },
+      handler: async (args: {
+        timestamps: number[];
+        name_prefix?: string;
+        color?: number;
+        comments?: string;
+      }) => {
+        const namePrefix = args.name_prefix ?? "beat";
+        const color = args.color ?? 6;
+        const comments = args.comments ?? "";
+        const timestampsLiteral = JSON.stringify(args.timestamps ?? []);
+
+        const script = buildToolScript(`
+          var seq = app.project.activeSequence;
+          if (!seq) return __error("No active sequence");
+          var markers = seq.markers;
+          if (!markers) return __error("Sequence has no markers collection");
+
+          var ts = ${timestampsLiteral};
+          if (!ts || !ts.length) return __error("timestamps array is empty");
+
+          var prefix = "${escapeForExtendScript(namePrefix)}";
+          var colorIdx = ${color};
+          var sharedComments = "${escapeForExtendScript(comments)}";
+
+          var added = 0;
+          var errors = [];
+          for (var i = 0; i < ts.length; i++) {
+            var t = ts[i];
+            if (typeof t !== "number" || !isFinite(t) || t < 0) {
+              errors.push({ index: i, time: t, error: "invalid timestamp (must be finite non-negative number)" });
+              continue;
+            }
+            var marker = null;
+            try {
+              marker = markers.createMarker(t);
+            } catch(eM1) {
+              try {
+                marker = markers.createMarker(parseFloat(__secondsToTicks(t).toString()));
+              } catch(eM2) {
+                errors.push({ index: i, time: t, error: "createMarker failed: " + eM1.toString() });
+                continue;
+              }
+            }
+            if (!marker) {
+              errors.push({ index: i, time: t, error: "createMarker returned null" });
+              continue;
+            }
+            try { if (prefix !== "") marker.name = prefix + " " + (i + 1); } catch(eN) {}
+            try { if (sharedComments !== "") marker.comments = sharedComments; } catch(eC) {}
+            try { marker.setColorByIndex(colorIdx); } catch(eCol) {}
+            added++;
+          }
+
+          return __result({
+            added: added,
+            requested: ts.length,
+            errors: errors,
+            namePrefix: prefix,
+            color: colorIdx
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     delete_marker: {
       description:
         "Delete a marker at a specific time position. " +

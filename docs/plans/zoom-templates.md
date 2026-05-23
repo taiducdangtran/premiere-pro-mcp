@@ -1,7 +1,7 @@
 # Plan — Workflow wrapper cho `apply_transform` + `apply_magnify`
 
 > Tạo ngày: 2026-05-20
-> Trạng thái: **chưa bắt đầu — note để session sau làm**
+> Trạng thái: **✅ SHIPPED + VERIFIED LIVE v1.2.45 (2026-05-23, Premiere 26.2.2)**. Cả 2 wrapper + bonus `apply_product_callout` (P1 #4 editor-feedback) đã code, ship, verify live trên clip 000f44bc — keyframe round-trip + interpolation PASS đầy đủ. Chi tiết verify: [editor-feedback-2026-05.md §Batch A](editor-feedback-2026-05.md).
 > Liên quan skill: [tglt-motion-effects](../../.claude/skills/tglt-motion-effects)
 
 ## Bối cảnh

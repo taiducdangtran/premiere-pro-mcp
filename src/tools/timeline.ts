@@ -928,6 +928,195 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    build_rough_cut_from_script: {
+      description:
+        "Editor-feedback wrapper (P1 #5 from docs/plans/editor-feedback-2026-05.md): editor ĐỨC's biggest pain — auto-builds a rough cut skeleton by pairing sequence markers (from a script-marked sequence) with b-roll clips (from a bin) in order. Single atomic ExtendScript: lists markers filtered by `script_marker_type` (default 'Comment') and optional `marker_name_prefix`, sorts by time, scans `broll_bin` for clip-type children (skips subbins, sequences, non-media), then pairs N-to-N in order. For each marker, sets the broll's in-point to 0 and out-point to either `next_marker.time - marker.time` (when `auto_duration=true`, the default — matches ĐỨC's preference of VO sentence length) or `default_clip_duration` (fallback for the last marker, or when `auto_duration=false`). Caps each duration to the broll item's available media length (`projItem.getOutPoint() - projItem.getInPoint()` natural range). Uses `seq.overwriteClip` to place. " +
+        "Side effect (documented): mutates each broll item's `inPoint`/`outPoint` properties. If you need to preserve originals, duplicate the bin first. Returns `placements[]` (per-marker result), `unusedMarkers` (excess markers beyond broll count), `unusedBrolls` (excess brolls beyond marker count). Sequence-level; the active sequence is the target.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          broll_bin: {
+            type: "string",
+            description: "Bin's project-item node ID OR name (uses __findProjectItem). The bin's direct children that are clip-type items (have setInPoint) are picked up in order; subbins, sequences, and non-media items are skipped.",
+          },
+          script_marker_type: {
+            type: "string",
+            description: "Marker type filter (default 'Comment' — Premiere's standard). Use 'Chapter' / 'Segmentation' etc. for typed marker workflows.",
+          },
+          marker_name_prefix: {
+            type: "string",
+            description: "Optional: only use markers whose name starts with this prefix (e.g. 'S' to pick S1, S2, ...). Empty (default) = use all markers of the chosen type.",
+          },
+          default_clip_duration: {
+            type: "number",
+            description: "Fallback duration in seconds for the last marker (no next-marker gap), or when `auto_duration=false`. Default 3.",
+          },
+          auto_duration: {
+            type: "boolean",
+            description: "If true (default): each broll's duration = gap to next marker. If false: every broll uses `default_clip_duration`. ĐỨC's preference is true (matches VO sentence pacing).",
+          },
+          video_track: {
+            type: "number",
+            description: "Target video track index, 0-based (default 0 = V1).",
+          },
+          audio_track: {
+            type: "number",
+            description: "Target audio track index, 0-based (default 0 = A1). Pass -1 to skip linked audio routing.",
+          },
+          start_marker_index: {
+            type: "number",
+            description: "Skip the first N markers (default 0). Useful when the first marker(s) are intro tags that shouldn't pair with broll.",
+          },
+        },
+        required: ["broll_bin"],
+      },
+      handler: async (args: {
+        broll_bin: string;
+        script_marker_type?: string;
+        marker_name_prefix?: string;
+        default_clip_duration?: number;
+        auto_duration?: boolean;
+        video_track?: number;
+        audio_track?: number;
+        start_marker_index?: number;
+      }) => {
+        const markerType = args.script_marker_type ?? "Comment";
+        const namePrefix = args.marker_name_prefix ?? "";
+        const defaultDur = args.default_clip_duration ?? 3;
+        const autoDur = args.auto_duration !== false;
+        const vTrack = args.video_track ?? 0;
+        const aTrack = args.audio_track ?? 0;
+        const startIdx = args.start_marker_index ?? 0;
+
+        const script = buildToolScript(`
+          var seq = app.project.activeSequence;
+          if (!seq) return __error("No active sequence");
+
+          // --- Step 1: collect + filter + sort markers ---
+          var allMarkers = [];
+          if (seq.markers && typeof seq.markers.getFirstMarker === "function") {
+            var m = seq.markers.getFirstMarker();
+            while (m) {
+              allMarkers.push(m);
+              m = seq.markers.getNextMarker(m);
+            }
+          }
+          var filtered = [];
+          var typeWant = "${escapeForExtendScript(markerType)}";
+          var prefixWant = "${escapeForExtendScript(namePrefix)}";
+          for (var fi = 0; fi < allMarkers.length; fi++) {
+            var mk = allMarkers[fi];
+            var mType = "";
+            try { mType = mk.getType(); } catch(eGT) { mType = "Comment"; }
+            if (typeWant && mType !== typeWant) continue;
+            if (prefixWant !== "" && (!mk.name || mk.name.indexOf(prefixWant) !== 0)) continue;
+            var tSec = mk.start && typeof mk.start.seconds !== "undefined" ? mk.start.seconds : (mk.start ? __ticksToSeconds(mk.start.ticks) : 0);
+            filtered.push({ time: tSec, name: mk.name || "" });
+          }
+          filtered.sort(function(a, b){ return a.time - b.time; });
+          if (filtered.length === 0) {
+            return __result({ placed: [], placements: [], unusedMarkers: 0, unusedBrolls: 0, reason: "no markers match filter", typeFilter: typeWant, prefixFilter: prefixWant, totalMarkersScanned: allMarkers.length });
+          }
+          var skipN = ${startIdx};
+          if (skipN > 0) filtered = filtered.slice(skipN);
+          if (filtered.length === 0) {
+            return __result({ placed: [], placements: [], unusedMarkers: 0, unusedBrolls: 0, reason: "all markers skipped by start_marker_index", skipN: skipN });
+          }
+
+          // --- Step 2: resolve bin + collect clip children in order ---
+          var bin = __findProjectItem("${escapeForExtendScript(args.broll_bin)}");
+          if (!bin) return __error("Bin not found: ${escapeForExtendScript(args.broll_bin)}");
+          if (!bin.children || typeof bin.children.numItems === "undefined") {
+            return __error("Resolved item is not a bin (no children collection): " + bin.name);
+          }
+          var brolls = [];
+          for (var bi = 0; bi < bin.children.numItems; bi++) {
+            var child = bin.children[bi];
+            // Clip-type items expose setInPoint; bins/sequences don't.
+            if (child && typeof child.setInPoint === "function" && typeof child.getInPoint === "function") {
+              brolls.push(child);
+            }
+          }
+          if (brolls.length === 0) {
+            return __result({ placed: [], placements: [], unusedMarkers: filtered.length, unusedBrolls: 0, reason: "bin has no clip-type children", binName: bin.name, totalChildren: bin.children.numItems });
+          }
+
+          // --- Step 3: pair markers ↔ brolls in lockstep ---
+          var autoDuration = ${autoDur};
+          var defaultDur = ${defaultDur};
+          var vTrack = ${vTrack};
+          var aTrack = ${aTrack};
+          var pairs = Math.min(filtered.length, brolls.length);
+          var placements = [];
+          var placedCount = 0;
+          for (var p = 0; p < pairs; p++) {
+            var marker = filtered[p];
+            var broll = brolls[p];
+
+            // Decide intended duration.
+            var wantDur = defaultDur;
+            if (autoDuration && p < filtered.length - 1) {
+              var gap = filtered[p + 1].time - marker.time;
+              if (gap > 0) wantDur = gap;
+            }
+
+            // Cap to broll's natural media duration.
+            var inTicks = 0, outTicks = 0, mediaDur = 0;
+            try {
+              var inObj = broll.getInPoint();  // returns Time object
+              var outObj = broll.getOutPoint();
+              inTicks = inObj && inObj.ticks ? parseFloat(inObj.ticks.toString()) : 0;
+              outTicks = outObj && outObj.ticks ? parseFloat(outObj.ticks.toString()) : 0;
+              mediaDur = __ticksToSeconds(outTicks - inTicks);
+            } catch(eGP) { mediaDur = 0; }
+            if (mediaDur <= 0) { mediaDur = wantDur; }  // fallback if probe failed
+            var actualDur = Math.min(wantDur, mediaDur);
+
+            var placement = { markerIndex: p + skipN, markerTime: marker.time, markerName: marker.name, brollName: broll.name, requestedDuration: wantDur, mediaAvailable: mediaDur, actualDuration: actualDur };
+
+            // Set in/out on the broll item — naturally consumed from current media in-point.
+            var newIn = new Time(); newIn.seconds = 0;
+            var newOut = new Time(); newOut.seconds = actualDur;
+            try {
+              broll.setInPoint(newIn.ticks, 4);
+              broll.setOutPoint(newOut.ticks, 4);
+            } catch(eIP) {
+              placement.error = "setInPoint/setOutPoint failed: " + eIP.toString();
+              placements.push(placement);
+              continue;
+            }
+
+            // Place on timeline.
+            var tlT = new Time(); tlT.seconds = marker.time;
+            try {
+              seq.overwriteClip(broll, tlT.ticks, vTrack, aTrack);
+              placement.placed = true;
+              placedCount++;
+            } catch(eOC) {
+              placement.placed = false;
+              placement.error = "overwriteClip failed: " + eOC.toString();
+            }
+            placements.push(placement);
+          }
+
+          return __result({
+            sequence: seq.name,
+            binName: bin.name,
+            videoTrack: vTrack,
+            audioTrack: aTrack,
+            autoDuration: autoDuration,
+            placedCount: placedCount,
+            placements: placements,
+            unusedMarkers: Math.max(0, filtered.length - pairs),
+            unusedBrolls: Math.max(0, brolls.length - pairs),
+            markersTotal: filtered.length,
+            brollsTotal: brolls.length
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     speed_change: {
       description: "Change the playback speed of a clip",
       parameters: {

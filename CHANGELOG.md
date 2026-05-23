@@ -4,6 +4,47 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.47] - 2026-05-23 — Editor-feedback Sprint 2 Batch C (P1 #5 + #6): `build_rough_cut_from_script` + `stabilize_with_freeze_fallback`
+
+Plan source: [docs/plans/editor-feedback-2026-05.md](docs/plans/editor-feedback-2026-05.md) §P1 #5 + #6. Decisions locked in per plan recommendations: `auto_duration=true` default for #5 (matches editor ĐỨC's VO-sentence pacing), `force_freeze` user-override option (c) for #6 (no auto residual-motion measurement — Premiere exposes no API for that, so user decides visually).
+
+### Added
+
+- **`build_rough_cut_from_script`** ([src/tools/timeline.ts](src/tools/timeline.ts), after `four_point_edit`) — editor ĐỨC's biggest pain (#1 in interview): auto-builds a rough cut skeleton by pairing sequence markers (script-marked) with b-roll clips from a bin, N-to-N in order. Single atomic ExtendScript: walks `seq.markers` filtered by `script_marker_type` (default 'Comment') + optional `marker_name_prefix`, sorts by time, scans `broll_bin` for clip-type children (skips subbins/sequences/non-media), then loops the pairs. Each broll's duration = `next_marker.time - marker.time` when `auto_duration=true` (default; capped to the broll item's available media length) or `default_clip_duration` fallback for the last marker / when auto_duration=false. Uses `seq.overwriteClip` to place. Returns `placements[]` per-marker, `unusedMarkers`, `unusedBrolls`. Side effect documented: mutates each broll's projItem `inPoint`/`outPoint`.
+- **`stabilize_with_freeze_fallback`** ([src/tools/effects.ts](src/tools/effects.ts), after `configure_warp_stabilizer`) — editor HUY DƯƠNG's handheld b-roll workflow (P1 #6). Binary switch: `force_freeze=false` (default) applies Warp Stabilizer with smooth-motion defaults + configures Smoothness/Method/Result/Framing in one atomic ExtendScript, returns AnalysisStatusCounter for the caller to poll. `force_freeze=true` skips Warp and attempts the freeze branch via `trackItem.setSpeed(0.001)` (epsilon to avoid builds that reject exactly 0); does NOT chain to `freeze_frame` since that API honest-fails on 26.2.2 (#100 — `exportFramePNG`/`exportFrameJPEG` removed). When freeze succeeds and `ken_burns=true`, applies Transform + Scale Width/Height keyframes (`ken_burns_scale_from` → `ken_burns_scale_to`) across the clip duration. If `setSpeed` is also gone, returns honest-fail with the UI workaround tip (Clip → Speed/Duration → Speed 0%).
+
+### Notes
+
+- Tool count: 450 → 452.
+- Sprint 2 P1 backlog complete (4/4 + 2 zoom-templates). Only P2 content investments (#8 anatomy MOGRT, #9 asset-library topic index) remain — non-code, separate schedule.
+
+## [1.2.46] - 2026-05-23 — Editor-feedback Sprint 2 Batch B (P1 #7): `add_markers_from_beat_list`
+
+Plan source: [docs/plans/editor-feedback-2026-05.md](docs/plans/editor-feedback-2026-05.md) §P1 #7. Trivial pairing for `cut_to_markers` (Sprint 1 v1.2.43): a beat-detection pipeline (ffmpeg onset / librosa) feeds timestamps in seconds, this wrapper rails them all onto the sequence as Comment markers, then `cut_to_markers` razors every track at each marker — closing the cut-to-beat loop for editor ĐỨC.
+
+### Added
+
+- **`add_markers_from_beat_list`** ([src/tools/markers.ts](src/tools/markers.ts), after `add_marker`) — batch-creates sequence markers from an array of timestamps. Single atomic ExtendScript: loops timestamps, `seq.markers.createMarker(t)` for each, names them `${name_prefix} N` (1-based; default prefix "beat"), applies the same `color` (default 6=Blue) and optional shared `comments` to all. Non-finite or negative timestamps go to `errors[]` and don't abort the batch. Premiere has no native "beat" marker type so these are standard Comment markers — semantic tagging via name + comments. Sequence-level only (clip-level marker batching belongs in a different workflow). Required: `timestamps[]`.
+
+### Notes
+
+- Tool count: 449 → 450; test assertion updated.
+
+## [1.2.45] - 2026-05-23 — Editor-feedback Sprint 2 Batch A (P1): 3 keyframe-on-component wrappers
+
+Plan sources: [docs/plans/editor-feedback-2026-05.md](docs/plans/editor-feedback-2026-05.md) §P1 #4 + [docs/plans/zoom-templates.md](docs/plans/zoom-templates.md). All three wrappers share the same pattern: `add_keyframe` lands on **component-effect** properties (Transform `AE.ADBE Geometry`, Magnify `AE.ADBE Magnify`, Alpha Glow), not just intrinsic Motion. The pre-work smoke-test (memory note [keyframe-on-component-smoketest](.claude/projects/-Users-tai-ddtran-premiere-pro-mcp/memory/keyframe-on-component-smoketest.md)) verified the round-trip on Premiere 26.2.2 before any of these shipped — both `prop.addKey` + `setValueAtKey` and `prop.setInterpolationTypeAtKey(t, 5, true)` (bezier) work on Transform/Magnify components. Idempotent: each wrapper reuses an existing effect if present and reports `reused:true`.
+
+### Added
+
+- **`apply_punch_in_with_blur`** ([src/tools/effects.ts](src/tools/effects.ts), after `apply_transform`) — Style-A unboxing whip-zoom. Adds Transform if missing, sets Anchor Point + Uniform Scale=true + Use-Composition-Shutter=false + custom Shutter Angle (default 180° filmic) + Sampling=Bicubic, then keyframes `Scale Width` AND `Scale Height` in lockstep at `start_seconds` (from_scale, default 100) and `start_seconds + duration_seconds` (to_scale, default 130). Default `duration_seconds=0.2` for the snap-zoom feel; `ease='bezier'` applies bezier interpolation to both keys. Idempotent — reuses an existing Transform component. Per-clip; video-only.
+- **`apply_magnify_callout`** ([src/tools/effects.ts](src/tools/effects.ts), after `apply_magnify`) — Style-B presenter callout for soi vào UI buttons / labels. Adds Magnify if missing (handles the "Magnify (Legacy)" rename from sweep #39a via `matchName="AE.ADBE Magnify"`), sets shape/center/size/feather statically, then keyframes `Magnification` at four points (start: 100 → start+ramp_in: peak → start+ramp_in+hold: peak → +ramp_out: 100) so the magnifier eases in, holds, eases out. Defaults: magnification=180, size=200px, feather=20px, ramp_in/out=0.3s, hold=1s, ease=bezier. Idempotent — reuses Magnify. Per-clip; video-only.
+- **`apply_product_callout`** ([src/tools/effects.ts](src/tools/effects.ts), after `apply_magnify_callout`) — the MC-pointing callout HUY DƯƠNG runs 5–15 times per Style-B video (P1 #4 from editor-feedback). Compound wrapper: applies Alpha Glow with `Brightness` envelope (0 → peak → peak → 0 keyframed at in_seconds, in+ramp_in, out-ramp_out, out_seconds) so the glow fades in when MC points, holds, fades out. Optionally — when `magnification != 0` — also applies Magnify with matching `Magnification` envelope (100 → mag → mag → 100) at the same 4 timing points. Brightness uses Premiere's native 0–255 scale (peak default 200). Default magnification=130, magnifier_size=200px, feather=30px, shape=circle, ease=bezier. Pass `magnification:0` for glow-only. Both Alpha Glow + Magnify are idempotent (reused if already present); response surfaces `glow.reused` / `magnify.reused`. Per-clip; video-only.
+
+### Notes
+
+- Tool count: 443 → 449 (+6 net: 1.2.43 added 3 P0 wrappers, 1.2.45 adds 3 P1 wrappers); `tests/tools/tool-modules.test.ts` count assertion bumped to 449 (test was still on the 443 baseline from before 1.2.43).
+- Pre-existing `tests/bridge/script-builder.test.ts > prepends helper functions` failure is unrelated (script-builder helpers refactored elsewhere; out of scope for this build).
+
 ## [1.2.44] - 2026-05-23 — `capture_frame` honest-fail masking (sweep #15 post-verify)
 
 Sweep #15 post-verify retest on Premiere 26.2.2 surfaced a TS-side defect in `capture_frame`: the ExtendScript portion correctly returns `__result({failed:true, deprecated:true, error:"... both unavailable ..."})` when both `seq.exportFramePNG` and `seq.exportFrameJPEG` are missing (the 26.2.2 reality), but the handler's only top-level check was `if (!result.success) return result;` — and `__result(...)` always wraps with `success:true`. So the honest-fail payload slipped past, the handler waited 2s for a file that the script never wrote, and returned a misleading `"Frame export completed but file not found at: ..."` error.
