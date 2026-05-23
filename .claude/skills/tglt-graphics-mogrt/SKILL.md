@@ -48,15 +48,28 @@ liquid elements MOGRT.
 ## Combo Text + SFX (pain #2 của ĐỨC, lặp nhiều nhất Style A)
 
 ĐỨC: "Chèn text thì lặp lại khá nhiều". Mỗi text reveal đều cần 1 SFX pop
-đi kèm — hiện đang phải gọi tách rời. Quy trình hiện tại:
-1. `add_text_overlay(text, start_time, duration)`
-2. Tìm SFX swoosh/pop trong `tglt-asset-library` (vd `whoosh-light.wav`).
-3. `import_media` SFX + `add_to_timeline` trên A3 đồng vị với text.
-4. Lặp 5-30 lần / video.
+đi kèm — lặp 5-30 lần / video.
 
-Wrapper cần: `add_text_with_sfx(text, start, duration, sfx_id_from_library)`
-— gói 4 bước trên + auto-duration theo độ dài text + reveal animation chuẩn
-Style A. Bookmark ở `docs/plans/editor-feedback-2026-05.md`.
+**✅ Dùng wrapper `add_text_with_sfx` (shipped v1.2.43)** — MOGRT-based pivot
+(Adobe gỡ Title Designer API năm 2024+, `add_text_overlay` chỉ trả instruction).
+Wrapper gói `seq.importMGT` + write text slot + optional import + place SFX
+trên audio track trong 1 ExtendScript atomic.
+
+```
+add_text_with_sfx(
+  text = "Tiết kiệm 30% điện",
+  mogrt_path = "/Volumes/Hi/.../Title 01.mogrt",  # path từ tglt-asset-library
+  start_seconds = 12.5,
+  video_track = 2,                  # V3 mặc định Style A
+  text_slot = "Source Text",        # default; nhiều MOGRT dùng "Text 01"
+  sfx_path = "/path/to/whoosh-pop.wav",  # optional — SFX cùng start_seconds
+  audio_track = 2                   # A3
+)
+# → {textApplied, sfxImported, sfxPlaced, sfxItemNodeId, sfxClipNodeId, ...}
+```
+
+Reveal animation baked vào .mogrt được chọn (Pop / Fade / Slide tuỳ template).
+SFX search: `node query-assets.mjs --category sfx --tag premiere-composer`.
 
 ## Theo style
 - **A (ĐỨC)** — đồ hoạ giải thích nhiều lớp, dựng Mask/Shape/Text trong Premiere.
@@ -116,10 +129,13 @@ MOGRT "Title 01.mogrt" có animation ~2-3s reveal + sustain text. Text vẫn sho
 - `Text Animation 01-09.mogrt` — animated text reveal, không có box background.
 - Bộ "Essential Typography (3) Text Box - Fill Rounded" — đúng Capsule pill style ĐỨC dùng (cần re-index catalog vì path đổi).
 
-### Combo Text + SFX (chưa wire)
-Wrapper `add_text_with_sfx` chưa có. Manual chain:
+### Combo Text + SFX — đã có wrapper
+
+**✅ `add_text_with_sfx` (v1.2.43)** thay thế chain 5 bước thủ công bên dưới
+bằng 1 call atomic. Signature đầy đủ + ví dụ → §"Combo Text + SFX (pain #2
+ĐỨC)" ở đầu file. Nếu cần debug từng bước, manual chain vẫn dùng được:
 1. `import_mogrt` (text)
-2. `tglt-asset-library` query SFX pop/swoosh → lấy path
+2. `tglt-asset-library` query SFX pop/swoosh → lấy path (`node query-assets.mjs --category sfx --tag premiere-composer`)
 3. `import_media([sfx_path])` → bin
 4. `add_to_timeline(item_id=sfx_clip_name, start_seconds=text_start, track_index=2)` (A3)
 5. Lặp cho mỗi capsule

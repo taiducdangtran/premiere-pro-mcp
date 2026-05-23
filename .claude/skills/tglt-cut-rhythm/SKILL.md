@@ -62,28 +62,65 @@ nói. Định dạng Brief + cut-list xem `tglt-video-editing/references/script-
 ## Cut-to-beat workflow (Style A/C — pain #3 của ĐỨC, "lâu nhưng đáng")
 
 ĐỨC: "Mấy video nào mà anh cắt chuyển cảnh cho khớp với beat nhạc luôn thì sẽ
-lâu hơn chút, bù lại thì video coi sẽ có nhịp độ hơn, đỡ đều đều." Quy trình:
+lâu hơn chút, bù lại thì video coi sẽ có nhịp độ hơn, đỡ đều đều." Quy trình
+đã đầy đủ wrapper:
 
 1. **Đặt marker tại beat** — 2 cách:
    - Tay: Premiere có *Audio > Generate Beat Markers* (built-in, không expose
      qua MCP) → BGM track sinh marker `beat`.
-   - Tự động (ngoài MCP): chạy ffmpeg + onset detection trên file BGM →
-     output list timestamp → loop `add_marker(time, type="beat")` từng cái.
-     Bookmark: tool wrapper sinh marker từ list timestamp ở plan editor-feedback.
-2. **Razor đồng loạt tại marker** — hiện chưa có wrapper, làm tay:
-   `list_markers(type="beat")` → loop `razor_all_tracks(time_seconds=marker_time)`.
-   ⚠️ Premiere 25.4: `razor_all_tracks` đã fix #128 verify clip thật sự cắt
-   → dùng được; nếu báo `__error` nghĩa là beat rơi đúng ranh giới clip
-   (no-op hợp lý), bỏ qua.
-   Wrapper cần: `cut_to_markers(marker_type)` — bookmark ở plan editor-feedback.
-3. **Tinh chỉnh** — beat hay rơi 1-2 frame trước/sau điểm cut "đẹp"; offset
-   thêm 0.05s nếu cần thở giữa các cảnh.
+   - **✅ Tự động (đã có wrapper) — `add_markers_from_beat_list` (v1.2.46):**
+     chạy ffmpeg + onset detection (librosa/Audition) trên file BGM lấy
+     timestamps array → 1 call rail toàn bộ lên sequence:
+     ```
+     add_markers_from_beat_list(
+       timestamps = [12.4, 13.1, 14.2, ...],   # seconds
+       name_prefix = "beat",                    # marker "beat 1", "beat 2", ...
+       color = 6,                                # Blue
+       comments = "beat onset 120bpm"
+     )
+     # → {added: N, requested: N, errors: []}
+     ```
+2. **✅ Razor đồng loạt — `cut_to_markers` (v1.2.43):** không còn loop tay
+   `razor_all_tracks`. 1 call cắt tất cả marker đã đặt:
+   ```
+   cut_to_markers(
+     marker_type = "Comment",   # khớp với add_markers_from_beat_list
+     offset_seconds = 0.05,     # bù trừ nếu beat lệch điểm cut "đẹp"
+     track_type = "both"        # "video" | "audio" | "both"
+   )
+   # → {markersProcessed, totalSplits, perMarker[{time, splits, atBoundary}]}
+   ```
+   ⚠️ **Undo coalescing:** N razor trong 1 ExtendScript được Premiere gộp thành
+   1 undo step (không phải N). Wrapper trả `perMarker[]` đầy đủ — nếu cần
+   rollback selective, dùng map đó để xoá razor bằng `qeClip.remove` thay vì
+   `undo(N)`.
+3. **Tinh chỉnh** — đã thấm vào offset_seconds (bước 2). Hoặc post-cut:
+   `select_clips_in_range` + `ripple_delete` các gap 1-2 frame.
 
 ## Rough cut từ bin b-roll (Style A — pain #1 của ĐỨC)
 
 ĐỨC: "Khâu dựng khung sườn clip (dựng thô) đó Tài". Pain xuất phát từ lội
-qua bin b-roll và xếp đúng thứ tự kịch bản. Quy trình hiện tại làm tay; wrapper
-cần: `build_rough_cut_from_script(script_markers, broll_bin, default_duration)`
-— đọc marker kịch bản trên A1 → cho mỗi marker, lấy clip kế tiếp trong bin
-(theo thứ tự bin) → `overwrite_clip` lên V1 tại vị trí marker với độ dài
-default_duration. Bookmark ở `docs/plans/editor-feedback-2026-05.md`.
+qua bin b-roll và xếp đúng thứ tự kịch bản.
+
+**✅ Dùng wrapper `build_rough_cut_from_script` (shipped v1.2.47)** — auto pair
+marker kịch bản với clip trong bin theo thứ tự, duration = next-marker gap mặc
+định (matches VO sentence pacing ĐỨC muốn):
+
+```
+build_rough_cut_from_script(
+  broll_bin = "B-roll-Script",      # bin nodeId hoặc name (uses __findProjectItem)
+  script_marker_type = "Comment",    # default; "Chapter"/"Segmentation" cũng được
+  marker_name_prefix = "S",          # filter: chỉ marker tên "S1", "S2", ...
+  default_clip_duration = 3,         # fallback cho marker cuối
+  auto_duration = true,              # true = next-marker gap (default)
+  video_track = 0,                   # V1
+  audio_track = 0,                   # A1 (-1 = skip audio routing)
+  start_marker_index = 0             # skip N marker đầu (intro tag)
+)
+# → {placedCount, placements[], unusedMarkers, unusedBrolls}
+```
+
+**⚠️ Side effect documented:** wrapper mutate `inPoint`/`outPoint` của mỗi
+broll item trong bin. Nếu cần giữ nguyên, duplicate bin trước qua `create_bin`
++ copy items. Wrapper cap duration theo media length available (không
+overshoot).

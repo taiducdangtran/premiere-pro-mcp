@@ -61,20 +61,30 @@ text phẳng không Drop Shadow.
 Khi dựng người dẫn, 3 pain ngốn thời gian nhất:
 
 1. **Chỉnh sáng + vùng da MC — 8/10 video cần can thiệp** (HUY: "10 video thì
-   được đầu 1-2 video ánh sáng đủ, đẹp, can thiệp ít hơn"). Đây là pain lớn
-   nhất, lặp lại mọi project. Quy trình MC look: Lumetri Basic Correction (đưa
-   da về đủ sáng) → Lumetri HSL Secondary giới hạn vùng skin → `apply_skin_tone_smoothing`
-   → Beauty Box. Chi tiết → `tglt-color-grading` section MC skin pipeline.
+   được đầu 1-2 video ánh sáng đủ, đẹp, can thiệp ít hơn"). Pain lớn nhất, lặp
+   mọi project. **✅ Dùng wrapper `apply_mc_look` (shipped v1.2.43)** — Lumetri
+   Creative preset (Faded Film + Vibrance + Saturation) + Tint Balance giữ ấm
+   da + per-MC-clip Camera Blur skin smoothing trong 1 ExtendScript atomic.
+   ```
+   apply_mc_look(
+     adjustment_layer_id = "<adj layer nodeId>",
+     mc_clip_ids = ["<MC clip 1>", "<MC clip 2>", ...],
+     intensity = "normal",        # "subtle" | "normal" | "strong"
+     preserve_warmth = true,       # đẩy Tint Balance -10 giữ ấm da
+     skin_smoothing_intensity = 20 # Camera Blur Percent Blur
+   )
+   ```
+   ⚠️ **Limitation:** HSL Secondary key range (hue/sat/lum picker) KHÔNG có
+   API — editor vẫn phải pick skin hue range thủ công trong UI Lumetri trước
+   khi gọi tool. Chi tiết grading pipeline → `tglt-color-grading`.
 2. **Hiệu ứng ánh sáng/viền sản phẩm khi MC chỉ tay vào máy** (HUY: "1 video
    lặp nhiều lần thì với anh chắc là mấy dạng thêm hiệu ứng ánh sáng cho máy,
-   viền máy, khi MC chỉ tay vào máy"). Combo: `apply_alpha_glow` viền sản phẩm
-   + `apply_magnify` highlight vùng MC chỉ + animate in/out. Bookmark wrapper
-   `apply_product_callout` ở `docs/plans/editor-feedback-2026-05.md`.
+   viền máy, khi MC chỉ tay vào máy"). **✅ Dùng wrapper `apply_product_callout`
+   (shipped v1.2.45)** — chi tiết signature + example xem
+   `tglt-motion-effects` §"Combo Product Callout".
 3. **Cảnh b-roll rung lắc — flow stabilize-or-freeze** (HUY: "tùy source...
    hỗ trợ tự động, còn không thì làm thủ công, nặng quá thì chọn 1 góc ổn,
-   đưa về dạng ảnh r làm effect"). Quy trình:
-   - Trước hết thử `configure_warp_stabilizer` / `stabilize_clip`.
-   - Nếu residual motion vẫn cao hoặc warp gây wobble nặng → `freeze_frame`
-     tại 1 frame ổn → áp `apply_transform` + keyframe Scale/Position kiểu
-     Ken Burns để vẫn có cảm giác chuyển động.
-   - Bookmark wrapper `stabilize_with_freeze_fallback` ở plan editor-feedback.
+   đưa về dạng ảnh r làm effect"). **✅ Dùng wrapper `stabilize_with_freeze_fallback`
+   (shipped v1.2.47)** — binary switch `force_freeze` theo option (c): editor
+   quyết bằng mắt (Premiere không expose API đo residual). Chi tiết signature
+   + example xem `tglt-motion-effects` §"Combo Stabilize-or-Freeze".

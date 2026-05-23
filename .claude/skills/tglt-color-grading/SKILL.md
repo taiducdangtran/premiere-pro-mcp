@@ -73,5 +73,26 @@ nhất Style B. Đặt trên **adjustment layer riêng** phủ các cảnh có M
 Tránh: đẩy Saturation tổng trước khi xử lý HSL Secondary skin → da rực.
 Tránh: áp Beauty Box trước Lumetri → Beauty Box smooth lên dải màu sai.
 
-Bookmark wrapper `apply_mc_look` (gói 4 bước trên thành 1 lệnh) ở
-`docs/plans/editor-feedback-2026-05.md`.
+**✅ Dùng wrapper `apply_mc_look` (shipped v1.2.43)** — gói Lumetri Creative
+preset (Faded Film + Vibrance + Saturation) + Tint Balance giữ ấm da + per-MC-
+clip Camera Blur skin smoothing trong 1 ExtendScript atomic.
+
+```
+apply_mc_look(
+  adjustment_layer_id = "<adj layer nodeId>",  # phủ các cảnh MC
+  mc_clip_ids = ["<MC clip 1>", "<MC clip 2>", ...],
+  intensity = "normal",          # "subtle" | "normal" | "strong"
+  preserve_warmth = true,         # Tint Balance -10 giữ ấm da
+  skin_smoothing_intensity = 20   # Camera Blur Percent Blur, 0-100
+)
+```
+
+**Intensity preset values (verified Style B output):**
+- `subtle`: Faded Film 10, Vibrance 10, Saturation 105
+- `normal` (default): Faded Film 20, Vibrance 20, Saturation 110
+- `strong`: Faded Film 35, Vibrance 30, Saturation 115
+
+**⚠️ Limitation đã document:** HSL Secondary key range (hue/sat/lum picker) KHÔNG
+có DOM API. Editor vẫn phải pick skin hue range thủ công trong Lumetri UI
+TRƯỚC khi gọi tool — wrapper chỉ lo Creative + Tint Balance + Camera Blur,
+không tự khoá vùng skin.

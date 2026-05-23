@@ -51,32 +51,65 @@ xanh TRƯỚC khi Ultra Key (phải key xong mới grade).
 
 HUY: "1 video lặp nhiều lần thì với anh chắc là mấy dạng thêm hiệu ứng ánh
 sáng cho máy, viền máy, khi MC chỉ tay vào máy". Mỗi lần MC chỉ vào sản phẩm
-cần 1 combo highlight — lặp 5-15 lần / video. Quy trình hiện tại làm tay:
+cần 1 combo highlight — lặp 5-15 lần / video.
 
-1. `apply_alpha_glow` viền sản phẩm (intensity cao, brightness 30-50).
-2. `apply_magnify` vùng MC đang chỉ (Circle, magnification 130-150,
-   feather 30 cho mềm) — hoặc dùng Mask + Lumetri tăng sáng vùng.
-3. `add_keyframe` Opacity glow: 0 → 100 (in 0.2s) → 100 (hold) → 0
-   (out 0.2s) khi MC bỏ tay.
-4. SFX nhẹ (chime/pop) lúc bật.
+**✅ Dùng wrapper `apply_product_callout` (shipped v1.2.45)** — gói nguyên 4
+bước trong 1 ExtendScript atomic: Alpha Glow Brightness envelope 0→peak→peak→0
++ optional Magnify envelope 100→target→target→100 sync 4 timing point. Idempotent
+(reuse Alpha Glow + Magnify nếu đã có), bezier ease mặc định.
 
-Wrapper cần: `apply_product_callout(node_id, target_x, target_y, in_seconds,
-out_seconds, hold_seconds)` — gói cả 4 bước. Bookmark ở
-`docs/plans/editor-feedback-2026-05.md`.
+```
+apply_product_callout(
+  node_id = "<clip nodeId>",
+  in_seconds, out_seconds,         # khi MC bắt đầu / kết thúc chỉ
+  ramp_in_seconds = 0.2, ramp_out_seconds = 0.2,
+  target_x = 0.5, target_y = 0.5,  # tâm callout
+  glow_brightness = 200,            # peak Alpha Glow Brightness (0-255)
+  glow_radius = 25,                 # static
+  magnification = 130,              # 0 = skip magnify (glow-only)
+  magnifier_size = 200, magnifier_feather = 30,
+  shape = "circle", ease = "bezier"
+)
+```
+
+SFX nhẹ kèm theo: dùng `add_text_with_sfx` (path sfx-only) hoặc `import_media`
++ `add_to_timeline` cho file SFX riêng. **Lưu ý:** plan gốc viết "Opacity glow"
+nhưng Alpha Glow KHÔNG có Opacity property — wrapper dùng `Brightness` (0-255)
+làm envelope, fade 0→peak→0 visual giống nhau.
 
 ## Combo Stabilize-or-Freeze (Style B — pain #3 của HUY DƯƠNG)
 
 HUY: "tùy source... hỗ trợ tự động, còn không thì làm thủ công, nặng quá thì
-chọn 1 góc ổn, đưa về dạng ảnh r làm effect". Decision tree:
+chọn 1 góc ổn, đưa về dạng ảnh r làm effect".
 
-1. Thử `configure_warp_stabilizer` / `stabilize_clip` (default settings).
-2. Render trước khi xem (warp cần render). Đánh giá residual motion bằng mắt
-   hoặc đếm wobble qua frame.
-3. Nếu residual chấp nhận được → giữ.
-4. Nếu warp gây wobble nặng / mép distortion → `freeze_frame` tại frame ổn →
-   `apply_transform` + keyframe Scale (100 → 110) và Position (drift nhẹ)
-   để giả cảm giác chuyển động (Ken Burns).
+**✅ Dùng wrapper `stabilize_with_freeze_fallback` (shipped v1.2.47)** — binary
+switch theo option (c): user quyết bằng mắt, không auto đo residual (Premiere
+không expose API đo). Idempotent reuse-if-exists.
 
-Wrapper cần: `stabilize_with_freeze_fallback(node_id, motion_threshold)`
-— tự đo residual sau warp, fallback nếu vượt threshold. Bookmark ở
-`docs/plans/editor-feedback-2026-05.md`.
+```
+# Default: stabilize branch
+stabilize_with_freeze_fallback(
+  node_id = "<clip nodeId>",
+  force_freeze = false,
+  warp_smoothness = 50,
+  warp_method = "Subspace Warp",
+  warp_result = "Smooth Motion",
+  warp_framing = "Stabilize, Crop, Auto-scale"
+)
+# → trả {mode:"stabilized", analysisStatusCounter:N} — poll list_clip_effects
+#   để chờ "Stabilization is complete" trong property "Banner".
+
+# Override: freeze branch (sau khi xem warp không đẹp)
+stabilize_with_freeze_fallback(
+  node_id = "<clip nodeId>",
+  force_freeze = true,
+  ken_burns = true,                # Ken Burns drift Scale W/H qua duration
+  ken_burns_scale_from = 100,
+  ken_burns_scale_to = 110
+)
+# → setSpeed(0.001) epsilon-zero. Trên 26.2.2 KHÔNG chain freeze_frame (API gỡ
+#   bug #100); honest-fail với UI workaround tip nếu setSpeed cũng gone.
+```
+
+Workflow editor: gọi default trước, render preview, nếu wobble nặng → undo →
+gọi lại với `force_freeze:true`.

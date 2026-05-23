@@ -52,19 +52,49 @@ quên punch-in khiến cảnh đơn điệu.
 
 1. **Dựng khung sườn (rough cut) — mất thời gian NHẤT** (ĐỨC: "Khâu dựng khung
    sườn clip (dựng thô) đó Tài. Tuỳ theo yêu cầu kịch bản cần chèn nhiều cảnh
-   b-roll/cảnh hiệu ứng thì lâu hơn nữa em"). Pain xuất phát từ việc lội qua
-   bin b-roll và xếp đúng thứ tự kịch bản. Wrapper cần: `build_rough_cut_from_script`
-   — đọc marker kịch bản trên A1 → đệm b-roll từ bin theo thứ tự → trả về
-   sequence khung sườn. Bookmark ở `docs/plans/editor-feedback-2026-05.md`.
+   b-roll/cảnh hiệu ứng thì lâu hơn nữa em"). **✅ Dùng wrapper
+   `build_rough_cut_from_script` (shipped v1.2.47)** — auto pair marker kịch
+   bản với clip trong bin theo thứ tự, `auto_duration=true` (next-marker gap,
+   matches VO sentence pacing). Chi tiết signature + side effect → `tglt-cut-rhythm`
+   §"Rough cut từ bin b-roll".
 2. **Chèn text + SFX — lặp lại nhiều nhất** (ĐỨC: "Chắc là khâu chèn text với
-   sfx đó Tài. Chèn text thì lặp lại khá nhiều"). Mỗi text reveal cần 1 SFX
-   pop đi kèm — hiện đang gọi `add_text_overlay` + `apply_audio_effect` tách
-   rời. Wrapper cần: `add_text_with_sfx(text, start, duration, sfx_id)` — gói
-   1 lệnh, auto-duration theo độ dài text + reveal animation chuẩn Style A.
-   Chi tiết SFX library → `tglt-asset-library`.
+   sfx đó Tài. Chèn text thì lặp lại khá nhiều"). **✅ Dùng wrapper
+   `add_text_with_sfx` (shipped v1.2.43)** — MOGRT-based (Adobe gỡ Title
+   Designer API): `seq.importMGT` đặt title MOGRT + write text slot + optional
+   import + place SFX trên audio track trong 1 ExtendScript atomic.
+   ```
+   add_text_with_sfx(
+     text = "Tiết kiệm 30% điện",
+     mogrt_path = "/path/to/PopText.mogrt",   # từ tglt-asset-library
+     start_seconds = 12.5,
+     video_track = 2,
+     text_slot = "Source Text",                # default; tuỳ MOGRT
+     sfx_path = "/path/to/whoosh-pop.wav",     # optional
+     audio_track = 2
+   )
+   ```
+   Reveal animation baked vào MOGRT chọn (Pop / Fade / Slide). SFX library →
+   `tglt-asset-library` (`--category sfx --tag premiere-composer`).
 3. **Cắt chuyển cảnh khớp beat nhạc — lâu hơn nhưng đáng** (ĐỨC: "Mấy video
    nào mà anh cắt chuyển cảnh cho khớp với beat nhạc luôn thì sẽ lâu hơn chút,
-   bù lại thì video coi sẽ có nhịp độ hơn, đỡ đều đều"). ĐỨC chấp nhận trade-off
-   thời gian vì nhịp độ. Quy trình hiện tại: đánh marker tay tại beat → razor.
-   Wrapper cần: `cut_to_markers(marker_type)` — razor all tracks tại mọi
-   marker loại chỉ định. Chi tiết → `tglt-cut-rhythm` cut-to-beat workflow.
+   bù lại thì video coi sẽ có nhịp độ hơn, đỡ đều đều"). **✅ Đầy đủ 2 wrapper:**
+   `add_markers_from_beat_list` (v1.2.46) đặt marker từ beat-detection ngoài
+   + `cut_to_markers` (v1.2.43) razor đồng loạt. Chi tiết workflow → `tglt-cut-rhythm`
+   §"Cut-to-beat workflow".
+
+### Bonus: punch-in whip-zoom cho cảnh tem hãng / cổng kết nối
+
+**✅ Dùng wrapper `apply_punch_in_with_blur` (shipped v1.2.45)** — Transform
+Scale W/H keyframed from→to với motion-blur shutter, ease-out bezier mặc định.
+Style A unboxing đặc trưng.
+```
+apply_punch_in_with_blur(
+  node_id = "<clip nodeId>",
+  start_seconds = 2.3,
+  duration_seconds = 0.2,     # 0.2s = whip-zoom snap; 0.5s = slower push-in
+  from_scale = 100, to_scale = 130,
+  anchor_x = 0.5, anchor_y = 0.5,
+  shutter_angle = 180,         # filmic blur; 0 = no blur
+  ease = "bezier"
+)
+```
