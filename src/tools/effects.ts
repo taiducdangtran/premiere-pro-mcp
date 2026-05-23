@@ -2187,6 +2187,112 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    apply_track_matte_key: {
+      description:
+        "Apply Track Matte Key effect to a video clip and point its Matte property at another video track. " +
+        "Lets you constrain a clip's visibility to a shape/text/gradient defined on another track — the canonical workaround for non-rectangular mattes on Premiere 25.4+ (where addMask/bezier API is gone, see BLOCKED.md §\"Mask API gone\"). Companion to `apply_crop_mask` (rectangular) and `apply_edge_feather`. " +
+        "Effect matchName: AE.ADBE Legacy Key Track Matte. Three properties: Matte (track number, 1-based UI), Composite Using (0=Alpha, 1=Luma), and a reverse boolean. The matte track must have content at the same timeline range as the target clip — usually placed directly above. Reapplying on a clip that already has Track Matte Key updates the same component (no duplicate).",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          node_id: { type: "string", description: "Node ID of the target video clip (matte applied here)" },
+          matte_video_track: {
+            type: "number",
+            description: "1-based video track NUMBER as shown in Premiere UI (Video 1 = 1, Video 2 = 2, ...). Maps directly to the Matte property dropdown. If omitted, Matte stays at its current value (None = 4294967295 when first applied).",
+          },
+          composite_using: {
+            type: "string",
+            enum: ["alpha", "luma"],
+            description: "How to interpret the matte source: 'alpha' (default) reads matte's alpha channel; 'luma' reads matte's luminance.",
+          },
+          reverse: { type: "boolean", description: "Invert the matte (default false)" },
+        },
+        required: ["node_id"],
+      },
+      handler: async (args: {
+        node_id: string;
+        matte_video_track?: number;
+        composite_using?: "alpha" | "luma";
+        reverse?: boolean;
+      }) => {
+        const setLines: string[] = [];
+        if (args.matte_video_track !== undefined) {
+          // Property 0 ("Matte:") accepts the 1-based UI track number. 4294967295 = None sentinel.
+          setLines.push(
+            `if (tm.properties[0]) { tm.properties[0].setValue(${args.matte_video_track}, true); changes.matte_video_track = ${args.matte_video_track}; }`
+          );
+        }
+        if (args.composite_using !== undefined) {
+          const cuVal = args.composite_using === "luma" ? 1 : 0;
+          setLines.push(
+            `if (tm.properties[1]) { tm.properties[1].setValue(${cuVal}, true); changes.composite_using = "${args.composite_using}"; }`
+          );
+        }
+        if (args.reverse !== undefined) {
+          setLines.push(
+            `if (tm.properties[2]) { tm.properties[2].setValue(${args.reverse ? "true" : "false"}, true); changes.reverse = ${args.reverse}; }`
+          );
+        }
+
+        const script = buildToolScript(`
+          app.enableQE();
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("No active sequence (QE)");
+          var result = __findClip("${escapeForExtendScript(args.node_id)}");
+          if (!result) return __error("Clip not found");
+          if (result.trackType !== "video") return __error("Track Matte Key requires a video clip");
+
+          var qeClip = __getQEClip(result);
+          if (!qeClip) return __error("QE clip not found");
+
+          var clip = result.clip;
+          var already = false;
+          for (var i = 0; i < clip.components.numItems; i++) {
+            if (clip.components[i].displayName === "Track Matte Key") { already = true; break; }
+          }
+          if (!already) {
+            var eff = qe.project.getVideoEffectByName("Track Matte Key");
+            if (!eff || !eff.name) return __error("Track Matte Key effect not found via QE");
+            qeClip.addVideoEffect(eff);
+          }
+
+          var tm = null;
+          for (var j = 0; j < clip.components.numItems; j++) {
+            if (clip.components[j].displayName === "Track Matte Key") { tm = clip.components[j]; break; }
+          }
+          if (!tm) return __error("Track Matte Key component not found after apply");
+
+          // Sanity: validate matte_video_track is within current sequence track range when provided.
+          ${args.matte_video_track !== undefined ? `
+          var seq = app.project.activeSequence;
+          var numTracks = seq.videoTracks.numTracks;
+          if (${args.matte_video_track} < 1 || ${args.matte_video_track} > numTracks) {
+            return __error("matte_video_track " + ${args.matte_video_track} + " out of range (sequence has " + numTracks + " video tracks; valid 1.." + numTracks + ")");
+          }
+          ` : ""}
+
+          var changes = { applied: !already };
+          ${setLines.join("\n          ")}
+
+          // Read-back current state of the 3 properties for caller verification.
+          var current = {
+            matte: tm.properties[0] ? tm.properties[0].getValue() : null,
+            compositeUsing: tm.properties[1] ? tm.properties[1].getValue() : null,
+            reverse: tm.properties[2] ? tm.properties[2].getValue() : null
+          };
+
+          return __result({
+            clipName: clip.name,
+            trackIndex: result.trackIndex,
+            changes: changes,
+            current: current,
+            note: "Matte property uses 1-based UI track numbering (Video 1=1, Video 2=2, ...). Sentinel 4294967295 = None. Composite Using: 0=Alpha, 1=Luma."
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     set_lumetri_creative: {
       description:
         "Set Lumetri Color → Creative section parameters (Faded Film, Sharpen, Vibrance, Saturation, Tint Balance). " +

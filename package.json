@@ -1,7 +1,7 @@
 {
   "name": "premiere-pro-mcp",
-  "version": "1.2.53",
-  "description": "MCP server for controlling Adobe Premiere Pro via CEP/ExtendScript — 456 tools for AI-driven video editing",
+  "version": "1.2.54",
+  "description": "MCP server for controlling Adobe Premiere Pro via CEP/ExtendScript — 457 tools for AI-driven video editing",
   "main": "dist/index.js",
   "type": "module",
   "bin": {

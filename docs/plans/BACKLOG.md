@@ -1,8 +1,8 @@
-# BACKLOG — Actionable feature work (cập nhật 2026-05-23, sau v1.2.53 revert)
+# BACKLOG — Actionable feature work (cập nhật 2026-05-23, sau v1.2.54 ship apply_track_matte_key)
 
 > **Cách đọc:** đây là DANH MỤC việc CHƯA làm. Item nào ship thì xoá khỏi đây + thêm vào [DONE.md](DONE.md). Item bị Adobe API chặn thì chuyển sang [../bugs/BLOCKED.md](../bugs/BLOCKED.md). Lịch sử chi tiết của từng plan gốc nằm trong [`archive/`](archive/).
 
-**Tool count hiện tại:** 456 (v1.2.52 ship +3 caption orchestrator, v1.2.53 revert sau verify-live phát hiện BLOCKER → 459 → 456).
+**Tool count hiện tại:** 457 (v1.2.52: 456→459, v1.2.53 revert: 459→456, v1.2.54: 456→457).
 
 ---
 
@@ -23,11 +23,11 @@ Mỗi suite gồm 4-6 tool. Khi build cần spike API trước trên Premiere 26
 | `set_mask_feather` (per-mask) | ❌ BLOCKED — same |
 | `set_mask_expansion` | ❌ BLOCKED — same |
 | `enable_mask_tracking` | ❌ BLOCKED — tracking UI-only, không có ExtendScript path |
-| **`apply_track_matte_key`** | ✅ **ACTIONABLE** — `qe.project.getVideoEffectByName("Track Matte Key")` resolved. Ergonomic wrapper: apply effect + set "Matte Layer" property to target V-track index |
+| ~~`apply_track_matte_key`~~ | ✅ **SHIPPED v1.2.54** — non-rectangular matte qua Track Matte Key effect + Matte property |
 
-**Workaround sẵn có:** [`apply_crop_mask`](../../src/tools/effects.ts#L2116) (rectangular mask qua Crop effect) + [`apply_edge_feather`](../../src/tools/effects.ts#L8832). Mask CUSTOM/bezier/tracking phải dùng UI. Xem [BLOCKED.md](../bugs/BLOCKED.md) §"Mask API gone".
+**Workaround sẵn có:** [`apply_crop_mask`](../../src/tools/effects.ts#L2116) (rectangular mask qua Crop effect) + [`apply_track_matte_key`](../../src/tools/effects.ts) (non-rectangular qua track matte) + [`apply_edge_feather`](../../src/tools/effects.ts#L8832). Mask CUSTOM/bezier/tracking phải dùng UI. Xem [BLOCKED.md](../bugs/BLOCKED.md) §"Mask API gone".
 
-**Còn 1 tool actionable:** `apply_track_matte_key` — ~0.5 ngày build.
+**B0-2 suite exhausted of actionable items** — 5/6 BLOCKED, 1/6 SHIPPED.
 
 ### ~~B0-3. Chroma Key~~ → DONE (đã tồn tại) + 1 tool BLOCKED
 
@@ -111,6 +111,7 @@ Chunk 73 TGLT project (~280 word/chunk), embeddings all-MiniLM-L6-v2 384-dim, hy
 | `stabilize_with_freeze_fallback` freeze branch | [src/tools/effects.ts](../../src/tools/effects.ts) | `force_freeze=true` path chưa probe live trên 26.2.2 |
 | `move_clip_to_track` (v1.2.51) | [src/tools/advanced.ts:106](../../src/tools/advanced.ts#L106) | Verify gate: (a) basic V1→V2 keeps name+start+trim, (b) effects re-applied at defaults, (c) `force_qe_first=true` fallback works |
 | `build_rough_cut_from_script` happy-path | [src/tools/timeline.ts](../../src/tools/timeline.ts) | Bin lookup verified; happy-path overwriteClip cần test sequence sạch (production sequence có 21 marker, không thể test) |
+| `apply_track_matte_key` (v1.2.54) | [src/tools/effects.ts](../../src/tools/effects.ts) | Sandbox DOM/QE desync sau probe — defer verify. Cần fresh clip: (a) V1 clip + V2 matte content → set `matte_video_track=2`, confirm reveal; (b) re-apply không tạo duplicate; (c) toggle alpha↔luma; (d) error path `matte_video_track > numTracks` |
 
 ---
 
@@ -124,18 +125,17 @@ Chunk 73 TGLT project (~280 word/chunk), embeddings all-MiniLM-L6-v2 384-dim, hy
 
 ## Khuyến nghị thứ tự build (cập nhật 2026-05-23 sau 4 spike batch)
 
-### Tóm tắt sau spike + verify-live (2026-05-23)
+### Tóm tắt sau spike + verify-live + ship (2026-05-23)
 - ❌ B0-6 Time Remapping → BLOCKED (5/5 tool gone trừ Optical Flow đã có)
 - ❌ B0-1 Multicam → BLOCKED (4/4 tool gone, không có UI command fallback)
 - ❌ B0-4 Audio Mixer → BLOCKED (6/6 tool gone, workaround `finalize_audio_chain` đã có)
-- 🟡 B0-2 Masking → 5/6 BLOCKED, 1 actionable (`apply_track_matte_key`)
+- ✅ B0-2 Masking → 5/6 BLOCKED, 1/6 SHIPPED v1.2.54 (`apply_track_matte_key`)
 - ✅ B0-3 Chroma Key → 4/5 ALREADY EXISTS, 1/5 BLOCKED (frame export zombie)
 - ❌ B0-5 Text-based → BLOCKED v1.2.53 (verify-live phát hiện `seq.captionTracks` undefined trên 26.2.2; v1.2.52 reverted)
 
 ### Actionable items thật còn lại
-1. **`apply_track_matte_key`** wrapper (B0-2) — ~0.5 ngày. ROI thấp-trung bình.
-2. **B1-1 + B1-2 + B1-3** robustness — ~1 ngày. Không tăng tool count, tăng tin cậy.
-3. **B1-4 → B1-7** — robustness tiếp theo (resilientFetch, falErrorParser, binary chunk). ~0.5-1 ngày.
+1. **B1-1 + B1-2 + B1-3** robustness — ~1 ngày. Không tăng tool count, tăng tin cậy. ROI cao nhất khi P0 features đã hết actionable.
+2. **B1-4 → B1-7** — robustness tiếp theo (resilientFetch, falErrorParser, binary chunk). ~0.5-1 ngày.
 
 ### Bài học (đã ghi nhận sau 4 spike + B0-5 verify-live revert)
 - **Adobe ExtendScript surface trên 26.2.2 nhỏ hơn nhiều plan.md gốc assume.** Track-level audio mixer, multicam, time-remap keyframe, custom mask, frame export, **caption track collection** — đều rút.

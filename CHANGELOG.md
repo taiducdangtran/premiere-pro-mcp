@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.54] - 2026-05-23 — B0-2 last actionable: `apply_track_matte_key` wrapper (non-rectangular matte workaround)
+
+After v1.2.53 BLOCKED audit reduced BACKLOG to actual API surface, the last actionable item from suite B0-2 Masking was `apply_track_matte_key` (5/6 other masking tools BLOCKED — see [docs/bugs/BLOCKED.md](docs/bugs/BLOCKED.md) §"Mask API gone"). This release ships that wrapper.
+
+### Added
+
+- **`apply_track_matte_key`** ([src/tools/effects.ts](src/tools/effects.ts)) — apply Track Matte Key effect to a target video clip and set its Matte property to point at another video track. Lets editor confine a clip's visibility to shape/text/gradient on another track — canonical workaround for non-rectangular mattes on Premiere 25.4+ (where addMask/bezier API is gone). Effect matchName `AE.ADBE Legacy Key Track Matte`, probed live on 26.2.2. Three properties wrapped: Matte (1-based UI track number, sentinel 4294967295 = None), Composite Using (`"alpha"` → 0, `"luma"` → 1), and a reverse boolean. Reapplying on a clip that already has Track Matte Key updates the same component in place. Returns `current` field with read-back state for verification. Range validation on `matte_video_track` against `seq.videoTracks.numTracks`.
+
+### Notes
+
+- Tool count: 456 → 457. Test assertion bumped.
+- Companion to existing [`apply_crop_mask`](src/tools/effects.ts) (rectangular Crop-based mask) + [`apply_edge_feather`](src/tools/effects.ts). Mask coverage on 25.4+ is now: rectangular (Crop) + non-rectangular-via-track-matte (this tool). Bezier/freehand mask remains BLOCKED (`comp.addMask` undefined since 25.4).
+- Probe output 2026-05-23: applied to clean clip, `qe.project.getVideoEffectByName("Track Matte Key")` resolved, 3 properties enumerated, all setValue() round-trips passed (Matte accepts int, Composite Using clamps to [0,1], Reverse is boolean).
+- **Verify-live gate deferred (P2):** sandbox state on user's host became DOM/QE desynced during exploratory probes (intermittent `addVideoEffect` no-ops on already-touched clips). Wrapper structure mirrors shipped `apply_crop_mask` line-for-line (same `__findClip` + `__getQEClip` + `qeClip.addVideoEffect` + `clip.components` lookup + `setValue` pattern), so structural risk is low. User should verify on a fresh clip after reconnecting MCP: (a) apply with `matte_video_track=2` to a V1 clip with content on V2, confirm V1 reveals only where V2 has content; (b) re-apply (no duplicate component); (c) update `composite_using` between alpha/luma; (d) error path: `matte_video_track > numTracks`.
+- B0-2 suite is now exhausted of actionable items. Remaining masking work BLOCKED on Adobe restoring `comp.addMask` / `addBezierMask` API.
+
 ## [1.2.53] - 2026-05-23 — B0-5 BLOCKED revert: remove 3 caption orchestrator + degrade framework with honest-fail guards
 
 Verify-live gate cho v1.2.52 (caption orchestrators shipped earlier same day) hit BLOCKER: trên Premiere 26.2.2 sequence DOM CHỈ còn 4 enumerable collection (`audioTracks`, `markers`, `projectItem`, `videoTracks`). `seq.captionTracks` typeof `"undefined"`. `seq.createCaptionTrack` zombie (returns truthy, không tạo gì enumerable). Reproduced live với `/tmp/v1252-verify-captions.srt` 8 caption → `create_caption_track` returned `{created:true, captionTracksBefore:0, captionTracksAfter:0}`; `find_in_captions(0, "Karofi")` returned `"No caption tracks in this sequence"` (guard short-circuit). User chose: BLOCKED.md + revert + degrade framework (not 25.4 probe).

@@ -1,8 +1,8 @@
-# DONE — Plans đã hoàn tất (cập nhật 2026-05-23 sau v1.2.53)
+# DONE — Plans đã hoàn tất (cập nhật 2026-05-23 sau v1.2.54)
 
 > **Cách đọc:** mỗi dòng tóm tắt 1 plan/phase/sprint đã ship. Chi tiết kỹ thuật + decisions ghi trong CHANGELOG; plan gốc nằm trong [`archive/`](archive/).
 
-**Tool count progression:** 0 → 130 (Phase 0) → 297 (Phase 1+2) → 343 (Phase 3.5+3.8) → 422 (Phase 4 batch 1-18) → 443 (post-cleanup) → **456 (v1.2.49)** → 456 (v1.2.51 rewrite) → 459 (v1.2.52 caption orchestrators) → **456 (v1.2.53 caption orchestrators REVERTED — BLOCKED on 26.2.2)**.
+**Tool count progression:** 0 → 130 (Phase 0) → 297 (Phase 1+2) → 343 (Phase 3.5+3.8) → 422 (Phase 4 batch 1-18) → 443 (post-cleanup) → **456 (v1.2.49)** → 456 (v1.2.51 rewrite) → 459 (v1.2.52 caption orchestrators) → 456 (v1.2.53 caption orchestrators REVERTED — BLOCKED on 26.2.2) → **457 (v1.2.54 `apply_track_matte_key`)**.
 
 ---
 
@@ -29,6 +29,7 @@
 | **v1.2.51** | 2026-05-23 | **Sweep #41** — `move_clip_to_track` rewrite (snapshot+remove+insertClip workaround); bug #98 RESOLVED | — | [archive/session-journal-2026-05-23.md](archive/session-journal-2026-05-23.md) open-items |
 | **v1.2.52** | 2026-05-23 | **Sprint 4 / B0-5** — 3 caption orchestrator (`find_in_captions`, `delete_caption_range`, `delete_filler_words`) sau 4-suite spike re-shape BACKLOG xuống actual API surface. ⚠️ **REVERTED v1.2.53** — verify-live phát hiện `seq.captionTracks` gone trên 26.2.2 | +3 | [BACKLOG.md](BACKLOG.md) §B0-5 |
 | **v1.2.53** | 2026-05-23 | **B0-5 BLOCKED revert** — remove 3 orchestrator + add honest-fail guards + zombie-detection cho `create_caption_track`. Documented in [BLOCKED.md](../bugs/BLOCKED.md) §"Caption track collection API gone" | -3 (459→456) | [BLOCKED.md](../bugs/BLOCKED.md) |
+| **v1.2.54** | 2026-05-23 | **B0-2 last actionable** — `apply_track_matte_key` wrapper (non-rectangular matte qua Track Matte Key effect; pairs với `apply_crop_mask`). B0-2 suite exhausted of actionable items. | +1 (456→457) | [BACKLOG.md](BACKLOG.md) §B0-2 |
 
 ---
 
