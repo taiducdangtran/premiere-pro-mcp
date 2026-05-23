@@ -19,6 +19,50 @@
 
 ---
 
+## P2 — Nội dung (2026-05-23)
+
+### #9 Index asset-library theo topic ✅ SHIPPED (2026-05-23)
+
+Topic layer added to 144,191-asset catalog. Multi-label tagging (`topics: string[]`) — 1 asset có thể nhiều topic (vd "outdoor + lifestyle"). Pain HOÀ ("tìm stock nguồn nước") giờ trả lời được trực tiếp:
+
+```bash
+node query-assets.mjs --topic water --type video --limit 20   # 2,259 hit
+node query-assets.mjs --topic anatomy --tag karofi            # tìm anatomy MOGRT brand Karofi (sau khi #8 ship)
+```
+
+**Topic distribution sau rebuild:**
+
+| Topic | Asset count | Cover |
+|---|---:|---|
+| product | 28,390 | Máy lọc, máy nướng, máy giặt, on-white, hero shot |
+| lifestyle | 14,718 | Gia đình, người, nhà bếp lifestyle |
+| tech-ui | 3,942 | Màn hình, app, dashboard, smart home |
+| food | 2,364 | Món ăn, bánh, gà, thịt |
+| water | 2,259 | **HOÀ pain "nguồn nước" — 2.2k stock có sẵn** |
+| medical-health | 1,285 | Sức khoẻ, vệ sinh, tinh khiết |
+| kitchen | 545 | Bếp, lò, nồi, chảo |
+| outdoor | 478 | Ngoài trời, thiên nhiên |
+| science-lab | 112 | Phòng thí nghiệm, vi khuẩn, phân tử |
+| anatomy | 43 | **HOÀ pain "cấu tạo máy" — rất ít, cần #8 đầu tư** |
+
+**Files modified:**
+- [MOGRT and Library/scripts/lib/classify.mjs](/Volumes/Hi/#EDITOR/Premiere%20Pro/Premiere%20MCP%20Video%20Editor/MOGRT%20and%20Library/scripts/lib/classify.mjs) — thêm TOPIC_RULES (10 topic) + `topics` field trong return
+- [MOGRT and Library/scripts/index-assets.mjs](/Volumes/Hi/#EDITOR/Premiere%20Pro/Premiere%20MCP%20Video%20Editor/MOGRT%20and%20Library/scripts/index-assets.mjs) — record include `topics`; `--rebuild` giờ re-classify (refresh fields) thay vì pure copy; summary.byTopic
+- [MOGRT and Library/scripts/query-assets.mjs](/Volumes/Hi/#EDITOR/Premiere%20Pro/Premiere%20MCP%20Video%20Editor/MOGRT%20and%20Library/scripts/query-assets.mjs) — `--topic <name>` filter, multi-value AND
+- [MOGRT and Library/skill/tglt-asset-library/SKILL.md](/Volumes/Hi/#EDITOR/Premiere%20Pro/Premiere%20MCP%20Video%20Editor/MOGRT%20and%20Library/skill/tglt-asset-library/SKILL.md) — bảng topic + ví dụ query
+
+### #8 MOGRT anatomy library — BRIEF DELIVERED, motion designer chưa dựng
+
+Catalog đã có topic `anatomy` (43 asset) + tag brand (karofi/cleansui/wells/kangen/fuji/panasonic) — sẵn sàng nhận MOGRT mới. Catalog probe xác nhận chỉ có **1 reference 3D khả dụng** (`LOI LOC VI KHUAN - 3D.mov`) — gap thật, cần motion designer dựng MOGRT mới.
+
+**Deliverable thay cho code**: [MOGRT_ANATOMY_BRIEF.md](/Volumes/Hi/#EDITOR/Premiere%20Pro/Premiere%20MCP%20Video%20Editor/MOGRT%20and%20Library/skill/tglt-asset-library/MOGRT_ANATOMY_BRIEF.md) — designer brief đầy đủ:
+- Brand portfolio chính (Karofi 3.8k / Cleansui 1.8k / Wells 5.3k / Kangen 2.9k / Panasonic 12.7k / Fuji 40.6k asset)
+- 4 MOGRT spec Sprint 1 (Karofi RO 5-stage, Cleansui CSP801, Wells The One, Kangen LeveLuk SD501) + 2 Sprint 2 (Fuji Smart oven, Panasonic Nanoe)
+- Template AE comp 1920×1080 30fps ~6-8s với exploded layers + text slot Essential Graphics + animation timing
+- Naming convention `Anatomy_<Brand>_<Model>.mogrt` để indexer auto-tag
+- Effort 1.5-2 ngày designer/MOGRT, Sprint 1 ≈ 6-8 ngày
+- Sau khi designer ship → drop file vào `library/11_MOGRT/anatomy/` + chạy `index-assets.mjs --rebuild` → query qua `--topic anatomy --tag karofi`
+
 ## Sprint 2 (P1) — Batch A code-shipped v1.2.45 (chờ live verify), Batch B/C chưa build
 
 ### Batch A — Keyframe-on-component family ✅ SHIPPED + VERIFIED LIVE v1.2.45 (2026-05-23, Premiere 26.2.2)
