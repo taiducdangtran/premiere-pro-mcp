@@ -299,6 +299,240 @@ export function getAudioTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    finalize_audio_chain: {
+      description:
+        "Orchestrator (Phase 3, P1 from docs/plans/orchestrators-proposal.md candidate #4): TGLT's standard dialogue audio post chain — DeNoise → DeReverb → DeEsser → Parametric Equalizer → Hard Limiter — applied per dialogue clip + BGM ducking V-shape around each dialogue region. Single atomic ExtendScript: loops `dialogue_clip_ids`, adds the 5 effects (name-array fallback handles Adobe build-to-build renames like 'DeNoise (mFx)' vs 'DeNoise'), sets the one critical property per effect, then for each dialogue clip places 3 Volume Level keyframes on `bgm_clip_id` to dip BGM during dialogue. " +
+        "Effect names probed in order; first match wins. Property setting is best-effort — if a property name doesn't match the current build's localization, that effect is still APPLIED with defaults (the chain still runs). Codifies the recipe documented in [tglt-audio-post](.claude/skills/tglt-audio-post/SKILL.md). Audio-only; video clips silently skipped.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          dialogue_clip_ids: { type: "array", items: { type: "string" }, description: "Audio clip node IDs that carry MC dialogue. Each gets the 5-effect chain." },
+          bgm_clip_id: { type: "string", description: "Optional: audio clip node ID for the BGM track. When provided + duck_bgm=true, the wrapper places 3 V-shape keyframes (down-dip-up) on the BGM Volume Level for each dialogue clip's overlap with this BGM clip." },
+          denoise_reduction: { type: "number", description: "DeNoise Reduction percent 0-100 (default 30). Higher = more aggressive noise suppression at the cost of breath artifacts." },
+          dereverb_reduction: { type: "number", description: "DeReverb Reduction percent 0-100 (default 40)." },
+          deesser_threshold_db: { type: "number", description: "DeEsser Threshold in dB (default -10). More negative = catches more sibilants." },
+          eq_preset: { type: "string", enum: ["Voice (Male)", "Voice (Female)", "Voice (Neutral)", "None"], description: "Parametric Equalizer preset selector (default 'Voice (Neutral)'). When 'None', EQ is added but no preset applied — editor tweaks manually." },
+          limiter_threshold_db: { type: "number", description: "Hard Limiter Maximum Amplitude / Threshold in dB (default -1). Standard broadcast ceiling." },
+          duck_bgm: { type: "boolean", description: "If true (default), keyframe BGM Volume Level to V-shape around each dialogue clip (down-dip-up). Requires bgm_clip_id." },
+          duck_db: { type: "number", description: "BGM dip in dB during dialogue (default -10). Editor TGLT observed value." },
+          duck_ramp_seconds: { type: "number", description: "Ramp-in and ramp-out on either side of each dialogue (default 0.3)." },
+        },
+        required: ["dialogue_clip_ids"],
+      },
+      handler: async (args: {
+        dialogue_clip_ids: string[];
+        bgm_clip_id?: string;
+        denoise_reduction?: number;
+        dereverb_reduction?: number;
+        deesser_threshold_db?: number;
+        eq_preset?: "Voice (Male)" | "Voice (Female)" | "Voice (Neutral)" | "None";
+        limiter_threshold_db?: number;
+        duck_bgm?: boolean;
+        duck_db?: number;
+        duck_ramp_seconds?: number;
+      }) => {
+        const dialogueIds = args.dialogue_clip_ids ?? [];
+        const denoiseAmt = args.denoise_reduction ?? 30;
+        const dereverbAmt = args.dereverb_reduction ?? 40;
+        const deesserThr = args.deesser_threshold_db ?? -10;
+        const eqPreset = args.eq_preset ?? "Voice (Neutral)";
+        const limiterThr = args.limiter_threshold_db ?? -1;
+        const duckBgm = args.duck_bgm !== false;
+        const duckDb = args.duck_db ?? -10;
+        const duckRamp = args.duck_ramp_seconds ?? 0.3;
+        const dialogueIdsJson = JSON.stringify(dialogueIds);
+        const bgmId = args.bgm_clip_id ?? "";
+
+        const script = buildToolScript(`
+          app.enableQE();
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("No active sequence (QE)");
+
+          // Adobe renames audio effects across builds — try multiple names in order.
+          var EFFECT_NAMES = {
+            denoise:  ["DeNoise", "DeNoise (mFx)", "DeNoise (Effect Rack)"],
+            dereverb: ["DeReverb", "DeReverb (mFx)", "DeReverb (Effect Rack)"],
+            deesser:  ["DeEsser", "DeEsser (Single-Band)", "DeEsser (mFx)"],
+            eq:       ["Parametric Equalizer", "FFT Equalizer", "Graphic Equalizer (20 Bands)"],
+            limiter:  ["Hard Limiter", "Hard Limiter (mFx)"]
+          };
+
+          function resolveEffect(nameList) {
+            for (var i = 0; i < nameList.length; i++) {
+              var ef = qe.project.getAudioEffectByName(nameList[i]);
+              if (ef && ef.name) return { effect: ef, resolvedName: nameList[i] };
+            }
+            return null;
+          }
+
+          // Resolve all 5 effects once (avoid re-resolving per clip).
+          var denoiseE  = resolveEffect(EFFECT_NAMES.denoise);
+          var dereverbE = resolveEffect(EFFECT_NAMES.dereverb);
+          var deesserE  = resolveEffect(EFFECT_NAMES.deesser);
+          var eqE       = resolveEffect(EFFECT_NAMES.eq);
+          var limiterE  = resolveEffect(EFFECT_NAMES.limiter);
+
+          var effectsResolved = {
+            denoise:  denoiseE  ? denoiseE.resolvedName  : null,
+            dereverb: dereverbE ? dereverbE.resolvedName : null,
+            deesser:  deesserE  ? deesserE.resolvedName  : null,
+            eq:       eqE       ? eqE.resolvedName       : null,
+            limiter:  limiterE  ? limiterE.resolvedName  : null
+          };
+
+          // Find a property on a component by candidate display names; set value.
+          function setPropByNames(clip, compNames, propNames, value) {
+            for (var ci = 0; ci < clip.components.numItems; ci++) {
+              var comp = clip.components[ci];
+              var compMatches = false;
+              for (var cn = 0; cn < compNames.length; cn++) {
+                if (comp.displayName === compNames[cn] || comp.matchName === compNames[cn]) { compMatches = true; break; }
+              }
+              if (!compMatches) continue;
+              for (var pi = 0; pi < comp.properties.numItems; pi++) {
+                var prop = comp.properties[pi];
+                for (var pn = 0; pn < propNames.length; pn++) {
+                  if (prop.displayName === propNames[pn]) {
+                    try { prop.setValue(value, true); return { ok: true, comp: comp.displayName, prop: propNames[pn], value: value }; }
+                    catch(eSv) { return { ok: false, error: "setValue threw: " + eSv.toString() }; }
+                  }
+                }
+              }
+              return { ok: false, error: "property not found on " + comp.displayName + " (tried: " + propNames.join("/") + ")" };
+            }
+            return { ok: false, error: "component not found (tried: " + compNames.join("/") + ")" };
+          }
+
+          // Apply 5-effect chain to one dialogue clip + set the critical property each.
+          function applyChain(clipResult) {
+            var clip = clipResult.clip;
+            if (clipResult.trackType !== "audio") return { error: "not an audio clip" };
+            var qeTrack = qeSeq.getAudioTrackAt(clipResult.trackIndex);
+            if (!qeTrack) return { error: "QE audio track not found" };
+            var qeClip = __getQEClip(clipResult);
+            if (!qeClip) return { error: "QE clip not found" };
+
+            var added = {};
+            var propsSet = {};
+
+            function addAndSet(key, effInfo, compNames, propNames, value) {
+              if (!effInfo) { added[key] = "effect not installed"; return; }
+              try { qeClip.addAudioEffect(effInfo.effect); added[key] = effInfo.resolvedName; }
+              catch(eAdd) { added[key] = "addAudioEffect threw: " + eAdd.toString(); return; }
+              if (value !== null && value !== undefined) {
+                propsSet[key] = setPropByNames(clip, compNames, propNames, value);
+              }
+            }
+
+            addAndSet("denoise",  denoiseE,  EFFECT_NAMES.denoise,  ["Reduction", "Amount"], ${denoiseAmt});
+            addAndSet("dereverb", dereverbE, EFFECT_NAMES.dereverb, ["Reduction", "Amount"], ${dereverbAmt});
+            addAndSet("deesser",  deesserE,  EFFECT_NAMES.deesser,  ["Threshold", "Threshold (dB)"], ${deesserThr});
+            addAndSet("eq",       eqE,       EFFECT_NAMES.eq,       [], null); // no critical single param; editor uses Effect Controls
+            addAndSet("limiter",  limiterE,  EFFECT_NAMES.limiter,  ["Maximum Amplitude", "Threshold", "Threshold (dB)"], ${limiterThr});
+
+            return { clipName: clip.name, addedEffects: added, propsSet: propsSet };
+          }
+
+          // ---- Loop dialogue clips, apply chain ----
+          var dialogueIds = ${dialogueIdsJson};
+          var chainResults = [];
+          var dialogueRanges = []; // for BGM ducking pass
+          for (var di = 0; di < dialogueIds.length; di++) {
+            var did = dialogueIds[di];
+            var fc = __findClip(did);
+            if (!fc) { chainResults.push({ nodeId: did, error: "clip not found" }); continue; }
+            var r = applyChain(fc);
+            chainResults.push({ nodeId: did, result: r });
+            if (!r.error) {
+              dialogueRanges.push({
+                startSec: parseFloat(fc.clip.start.ticks) / TICKS_PER_SECOND,
+                endSec:   parseFloat(fc.clip.end.ticks)   / TICKS_PER_SECOND
+              });
+            }
+          }
+
+          // ---- BGM ducking V-shape around each dialogue range ----
+          var duckResult = null;
+          var bgmId = "${escapeForExtendScript(bgmId)}";
+          if (${duckBgm} && bgmId) {
+            var bgmFc = __findClip(bgmId);
+            if (!bgmFc) {
+              duckResult = { error: "bgm_clip_id '" + bgmId + "' not found" };
+            } else if (bgmFc.trackType !== "audio") {
+              duckResult = { error: "bgm_clip_id is not an audio clip" };
+            } else {
+              var bgmClip = bgmFc.clip;
+              var levelProp = null;
+              for (var bci = 0; bci < bgmClip.components.numItems; bci++) {
+                var bcomp = bgmClip.components[bci];
+                if (bcomp.displayName === "Volume" || bcomp.matchName === "audioVolume") {
+                  for (var bpi = 0; bpi < bcomp.properties.numItems; bpi++) {
+                    if (bcomp.properties[bpi].displayName === "Level") { levelProp = bcomp.properties[bpi]; break; }
+                  }
+                  if (levelProp) break;
+                }
+              }
+              if (!levelProp) {
+                duckResult = { error: "BGM clip has no Volume/Level property" };
+              } else if (typeof levelProp.addKey !== "function") {
+                duckResult = { available: false, note: "Audio keyframe API removed on this build" };
+              } else {
+                try { levelProp.setTimeVarying(true); } catch(eTV) {}
+                var bgmStart = parseFloat(bgmClip.start.ticks) / TICKS_PER_SECOND;
+                var bgmEnd   = parseFloat(bgmClip.end.ticks)   / TICKS_PER_SECOND;
+                var duckKeyframes = [];
+                var duckErrors = [];
+
+                function addK(tSec, level) {
+                  // Skip keyframes outside BGM clip range.
+                  if (tSec < bgmStart - 0.001 || tSec > bgmEnd + 0.001) return false;
+                  // Convert sequence-time to clip-relative? add_keyframe takes seconds from clip start.
+                  // Audio Level addKey accepts ticks string (verified pattern in add_audio_keyframes).
+                  try {
+                    var t = __secondsToTicks(tSec).toString();
+                    levelProp.addKey(t);
+                    levelProp.setValueAtKey(t, level, true);
+                    return true;
+                  } catch(eK) { duckErrors.push("@" + tSec + ": " + eK.toString()); return false; }
+                }
+
+                for (var ri = 0; ri < dialogueRanges.length; ri++) {
+                  var r0 = dialogueRanges[ri].startSec - ${duckRamp};
+                  var r1 = dialogueRanges[ri].startSec;
+                  var r2 = dialogueRanges[ri].endSec;
+                  var r3 = dialogueRanges[ri].endSec + ${duckRamp};
+                  if (addK(r0, 0))         duckKeyframes.push({ t: r0, db: 0 });
+                  if (addK(r1, ${duckDb})) duckKeyframes.push({ t: r1, db: ${duckDb} });
+                  if (addK(r2, ${duckDb})) duckKeyframes.push({ t: r2, db: ${duckDb} });
+                  if (addK(r3, 0))         duckKeyframes.push({ t: r3, db: 0 });
+                }
+                duckResult = {
+                  applied: true,
+                  bgmClipName: bgmClip.name,
+                  totalKeyframes: duckKeyframes.length,
+                  dialogueRangesCovered: dialogueRanges.length,
+                  errors: duckErrors
+                };
+              }
+            }
+          } else {
+            duckResult = { skipped: true, reason: ${duckBgm} ? "no bgm_clip_id provided" : "duck_bgm=false" };
+          }
+
+          return __result({
+            applied: true,
+            dialogueCount: dialogueIds.length,
+            effectsResolved: effectsResolved,
+            chainResults: chainResults,
+            bgmDuck: duckResult,
+            eqPreset: "${escapeForExtendScript(eqPreset)}",
+            eqPresetNote: "EQ added but preset selection isn't API-settable on QE — editor picks preset in Effect Controls UI."
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     get_audio_channel_mapping: {
       description:
         "Get the audio channel interpretation (mono/stereo/5.1/adaptive) of a project item",

@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.49] - 2026-05-23 — Phase 3 "senior producer": 4 orchestrator wrappers (Sprint 3)
+
+Plan source: [docs/plans/orchestrators-proposal.md](docs/plans/orchestrators-proposal.md) approved 2026-05-23. Tầng wrapper kế tiếp tầng "1 ý đồ → 1 call" (intent-level) — bây giờ "1 cảnh/sequence → 1 call" (orchestrator-level). Each orchestrator chains 3-7 primitives in a single atomic ExtendScript, surfaces per-step results, and is best-effort (one step failing doesn't abort the rest). Distilled from style-profile.json (411 projects analyzed) + the 9 shipped editor-feedback wrappers + tglt-* skill recipes.
+
+### Added
+
+- **`apply_chapter_transition`** ([src/tools/transitions.ts](src/tools/transitions.ts), after `add_transition_to_clip`) — codifies the observed rule "Impact transition CHỈ dùng ở ranh giới chương + LUÔN kèm SFX swoosh" from style-profile. Adds the transition on every video track listed (default V1 + V2), places an SFX clip on the chosen audio track at the same time, and (optionally) keyframes BGM Volume Level to a V-shape (down-dip-up) duck around the transition midpoint. Default transition 'Impact C-Push'; falls back to 'Cross Dissolve' if Impact isn't installed. Premiere 25.4+ ignores transition duration on the underlying `qeClip.addTransition` (2-arg signature) — surfaced in response so caller knows what was requested.
+- **`finalize_audio_chain`** ([src/tools/audio.ts](src/tools/audio.ts), after `apply_audio_crossfade`) — TGLT dialogue audio post chain: DeNoise → DeReverb → DeEsser → Parametric Equalizer → Hard Limiter, applied per dialogue clip, plus BGM ducking V-shape keyframes around each dialogue region on a separate BGM clip. Effect name-array fallback handles Adobe rename across builds ("DeNoise" vs "DeNoise (mFx)" vs "DeNoise (Effect Rack)"). Sets one critical property per effect (Reduction / Threshold / Maximum Amplitude) — best-effort; chain still applies if a property name doesn't match build localization. Codifies the recipe documented in [tglt-audio-post](.claude/skills/tglt-audio-post/SKILL.md).
+- **`build_intro_sequence`** ([src/tools/project.ts](src/tools/project.ts), after `create_bars_and_tone`) — standard intro chain: optional bars-and-tone leader (broadcast/cinema spec) + logo reveal MOGRT + brand/product title MOGRT (with text written into a named slot) + optional BGM with fade-in V-shape keyframes + transition into scene 1. Common to all 3 styles. Asset paths are explicit — caller resolves logo/title MOGRT via `tglt-asset-library` first (no auto-routing by brand to keep the v1 surface predictable). Each step is best-effort; per-step result surfaces in the response so caller knows exactly what landed.
+- **`split_for_vertical_delivery`** ([src/tools/sequence.ts](src/tools/sequence.ts), after `auto_reframe_sequence`) — honors the observed TGLT rule "16:9 (main) + 9:16 (vertical) luôn xuất kèm". Single call: invoke `seq.autoReframeSequence` to produce the 9:16 copy, optionally apply Y-position offsets to graphics on specified V-tracks (lower-thirds often need a -0.2 nudge after 9:16 crop), optionally queue both master + vertical into Adobe Media Encoder with named `.epr` preset paths. Default motion preset 'slower' (gentler tracking for review-style content). Active sequence restored to master after the call so subsequent nodeIds keep working.
+
+### Notes
+
+- Tool count: 452 → 456.
+- 4 orchestrators × ~150-220 lines each = ~700 lines of ExtendScript added.
+- Each orchestrator is **idempotent in chain composition** but NOT in mutation effect — running twice will add transitions/effects/clips twice. Caller responsible for not double-running on the same sequence span.
+- Live verify pending — these orchestrators interact with multiple parts of the timeline (transitions, audio chain, MOGRT placement, sequence creation) so live verify needs the sandbox sequence "MCP Test" the user created.
+
 ## [1.2.48] - 2026-05-23 — Sweep #40: Adobe 26.2.2 signature research — `create_bars_and_tone` FIXED; #96/#98/#100 documented upstream
 
 Probe campaign on Premiere 26.2.2 to find new Adobe API signatures for the four bugs that have been honest-failing since sweep #15 (#95 create_bars_and_tone, #96 add_universal_counting_leader, #98 move_clip_to_track, #100 freeze_frame). One bug fixed; three confirmed as upstream-zombie or undiscoverable via probe-only approach.

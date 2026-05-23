@@ -148,6 +148,217 @@ export function getTransitionsTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    apply_chapter_transition: {
+      description:
+        "Orchestrator (Phase 3, P1 from docs/plans/orchestrators-proposal.md candidate #2): a chapter-boundary cut. Codifies the observed TGLT rule from style-profile.json — 'Impact transition CHỈ dùng ở ranh giới chương + LUÔN kèm SFX swoosh'. Single atomic ExtendScript: adds the transition on every video track listed, places an SFX clip on the chosen audio track at the same time, and (optionally) keyframes BGM Volume Level to a duck-and-recover V-shape around the transition. " +
+        "Default transition is 'Impact C-Push' (per the style-profile's chapter_break list); falls back to 'Cross Dissolve' if Impact isn't installed. Duck V-shape: at time-ramp = 0dB, at time = duck_db, at time+ramp = 0dB. Per the underlying add_transition limitation (Premiere 25.4+: qeClip.addTransition is 2-arg), `transition_duration_seconds` is currently ignored by Premiere itself but surfaced in the response so the caller knows what was requested. Sequence-level; the active sequence is the target.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          time_seconds: { type: "number", description: "Cut point (sequence-time, seconds) where the chapter boundary lands. A clip on each chosen video track must END at this time (transition needs a clip-out side to attach to)." },
+          transition_name: { type: "string", description: "Transition name (default 'Impact C-Push'). Fallback to 'Cross Dissolve' if not found. Other style-profile chapter options: 'Impact Wipe', 'Impact Plateau Wipe', 'Impact Panel Wipe', 'Dip to White' (Style B)." },
+          fallback_transition_name: { type: "string", description: "Backup if `transition_name` isn't installed (default 'Cross Dissolve'). Set to empty string to disable fallback." },
+          video_tracks: { type: "array", items: { type: "number" }, description: "Video track indices to apply transition on (0-based). Default [0, 1] = V1 + V2. Pass [0] for V1-only." },
+          transition_duration_seconds: { type: "number", description: "Requested duration in seconds (default 0.6). Premiere 25.4+ ignores this — surfaced in response so caller knows it was requested." },
+          sfx_path: { type: "string", description: "Absolute path to the SFX swoosh file (.wav / .mp3). Required when the rule mandates SFX — pass empty string to skip (rare). Search tglt-asset-library: `node query-assets.mjs --category sfx --tag premiere-composer`." },
+          sfx_audio_track: { type: "number", description: "0-based audio track index for the SFX (default 2 = A3 per TGLT layout)." },
+          duck_bgm: { type: "boolean", description: "If true (default), V-shape duck BGM Volume Level around the transition." },
+          bgm_audio_track: { type: "number", description: "0-based audio track index where BGM lives (default 3 = A4). The wrapper iterates clips on this track and finds the one containing time_seconds." },
+          duck_db: { type: "number", description: "BGM Level dip in dB (default -3). Editor TGLT observed value." },
+          duck_ramp_seconds: { type: "number", description: "Ramp-in and ramp-out duration on either side of the dip (default 0.3)." },
+        },
+        required: ["time_seconds"],
+      },
+      handler: async (args: {
+        time_seconds: number;
+        transition_name?: string;
+        fallback_transition_name?: string;
+        video_tracks?: number[];
+        transition_duration_seconds?: number;
+        sfx_path?: string;
+        sfx_audio_track?: number;
+        duck_bgm?: boolean;
+        bgm_audio_track?: number;
+        duck_db?: number;
+        duck_ramp_seconds?: number;
+      }) => {
+        const transitionName = args.transition_name ?? "Impact C-Push";
+        const fallbackName = args.fallback_transition_name ?? "Cross Dissolve";
+        const videoTracks = args.video_tracks ?? [0, 1];
+        const transDur = args.transition_duration_seconds ?? 0.6;
+        const sfxPath = args.sfx_path ?? "";
+        const sfxTrack = args.sfx_audio_track ?? 2;
+        const duckBgm = args.duck_bgm !== false;
+        const bgmTrack = args.bgm_audio_track ?? 3;
+        const duckDb = args.duck_db ?? -3;
+        const duckRamp = args.duck_ramp_seconds ?? 0.3;
+        const tracksJson = JSON.stringify(videoTracks);
+
+        const script = buildToolScript(`
+          app.enableQE();
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("No active sequence (QE)");
+          var seq = app.project.activeSequence;
+          if (!seq) return __error("No active sequence");
+
+          // ---- Step 1: resolve transition name (try requested, fall back) ----
+          var wantedName = "${escapeForExtendScript(transitionName)}";
+          var fallback = "${escapeForExtendScript(fallbackName)}";
+          var transQE = qe.project.getVideoTransitionByName(wantedName);
+          var resolvedName = wantedName;
+          var usedFallback = false;
+          if (!transQE || !transQE.name) {
+            if (fallback) {
+              transQE = qe.project.getVideoTransitionByName(fallback);
+              if (transQE && transQE.name) { resolvedName = fallback; usedFallback = true; }
+            }
+            if (!transQE || !transQE.name) {
+              return __error("Neither '" + wantedName + "' nor fallback '" + fallback + "' is installed.");
+            }
+          }
+
+          // ---- Step 2: apply transition on every requested video track ----
+          var tracksWanted = ${tracksJson};
+          var cutTicksNum = __secondsToTicks(${args.time_seconds});
+          var transitionResults = [];
+          for (var ti = 0; ti < tracksWanted.length; ti++) {
+            var trackIdx = tracksWanted[ti];
+            var domTrack = seq.videoTracks[trackIdx];
+            if (!domTrack) {
+              transitionResults.push({ track: trackIdx, added: false, error: "DOM video track not found" });
+              continue;
+            }
+            var pickedIdx = -1;
+            for (var c = 0; c < domTrack.clips.numItems; c++) {
+              var clipEnd = parseFloat(domTrack.clips[c].end.ticks);
+              if (Math.abs(clipEnd - cutTicksNum) < 1) { pickedIdx = c; break; }
+            }
+            if (pickedIdx === -1) {
+              transitionResults.push({ track: trackIdx, added: false, error: "no clip ends at time_seconds=" + ${args.time_seconds} });
+              continue;
+            }
+            var fakeResult = { trackIndex: trackIdx, clipIndex: pickedIdx, trackType: "video", clip: domTrack.clips[pickedIdx] };
+            var qeClip = __getQEClip(fakeResult);
+            if (!qeClip) {
+              transitionResults.push({ track: trackIdx, added: false, error: "QE clip not found at cut" });
+              continue;
+            }
+            try {
+              qeClip.addTransition(transQE, 1);
+              transitionResults.push({ track: trackIdx, added: true, transition: resolvedName });
+            } catch(eTx) {
+              transitionResults.push({ track: trackIdx, added: false, error: "addTransition threw: " + eTx.toString() });
+            }
+          }
+
+          // ---- Step 3: place SFX swoosh on chosen audio track ----
+          var sfxPath = "${escapeForExtendScript(sfxPath)}";
+          var sfxResult = null;
+          if (sfxPath) {
+            try {
+              var imported = app.project.importFiles([sfxPath]);
+              if (imported) {
+                // Find newly imported item
+                var sfxItem = null;
+                for (var bi = app.project.rootItem.children.numItems - 1; bi >= 0; bi--) {
+                  var ch = app.project.rootItem.children[bi];
+                  if (ch && ch.getMediaPath && ch.getMediaPath() === sfxPath) { sfxItem = ch; break; }
+                }
+                if (sfxItem) {
+                  var tlT = new Time(); tlT.seconds = ${args.time_seconds};
+                  // overwriteClip on the chosen audio track
+                  seq.overwriteClip(sfxItem, tlT.ticks, ${sfxTrack}, ${sfxTrack});
+                  sfxResult = { imported: true, placed: true, item: sfxItem.name, audioTrack: ${sfxTrack}, atSeconds: ${args.time_seconds} };
+                } else {
+                  sfxResult = { imported: true, placed: false, error: "SFX imported but item not found in rootItem" };
+                }
+              } else {
+                sfxResult = { imported: false, error: "importFiles returned falsy" };
+              }
+            } catch(eSx) {
+              sfxResult = { error: "SFX import/place threw: " + eSx.toString() };
+            }
+          } else {
+            sfxResult = { skipped: true, reason: "no sfx_path provided" };
+          }
+
+          // ---- Step 4: BGM ducking V-shape keyframes ----
+          var duckResult = null;
+          if (${duckBgm}) {
+            var bgmTrackIdx = ${bgmTrack};
+            var bgmTrack = seq.audioTracks[bgmTrackIdx];
+            if (!bgmTrack) {
+              duckResult = { error: "BGM audio track " + bgmTrackIdx + " not found" };
+            } else {
+              // Find BGM clip containing time_seconds
+              var bgmClip = null;
+              for (var bi = 0; bi < bgmTrack.clips.numItems; bi++) {
+                var cl = bgmTrack.clips[bi];
+                var startSec = parseFloat(cl.start.ticks) / TICKS_PER_SECOND;
+                var endSec   = parseFloat(cl.end.ticks)   / TICKS_PER_SECOND;
+                if (startSec <= ${args.time_seconds} && ${args.time_seconds} < endSec) {
+                  bgmClip = cl;
+                  break;
+                }
+              }
+              if (!bgmClip) {
+                duckResult = { error: "no BGM clip overlaps time_seconds=" + ${args.time_seconds} + " on audio track " + bgmTrackIdx };
+              } else {
+                // Locate Volume / Level property
+                var levelProp = null;
+                for (var ci = 0; ci < bgmClip.components.numItems; ci++) {
+                  var comp = bgmClip.components[ci];
+                  if (comp.displayName === "Volume" || comp.matchName === "audioVolume") {
+                    for (var pi = 0; pi < comp.properties.numItems; pi++) {
+                      if (comp.properties[pi].displayName === "Level") { levelProp = comp.properties[pi]; break; }
+                    }
+                    if (levelProp) break;
+                  }
+                }
+                if (!levelProp) {
+                  duckResult = { error: "BGM clip has no Volume/Level property" };
+                } else if (typeof levelProp.addKey !== "function" || typeof levelProp.setValueAtKey !== "function") {
+                  duckResult = { available: false, note: "Audio level keyframe API removed on this build. Skipping duck (transition + SFX still applied)." };
+                } else {
+                  try { levelProp.setTimeVarying(true); } catch(eTV) {}
+                  function addK(tSec, level) {
+                    var t = __secondsToTicks(tSec).toString();
+                    levelProp.addKey(t);
+                    levelProp.setValueAtKey(t, level, true);
+                  }
+                  var t0 = ${args.time_seconds} - ${duckRamp};
+                  var t1 = ${args.time_seconds};
+                  var t2 = ${args.time_seconds} + ${duckRamp};
+                  try {
+                    addK(t0, 0);
+                    addK(t1, ${duckDb});
+                    addK(t2, 0);
+                    duckResult = { applied: true, clipName: bgmClip.name, keyframes: [{ time: t0, level: 0 }, { time: t1, level: ${duckDb} }, { time: t2, level: 0 }] };
+                  } catch(eKf) {
+                    duckResult = { error: "keyframe add threw: " + eKf.toString() };
+                  }
+                }
+              }
+            }
+          } else {
+            duckResult = { skipped: true, reason: "duck_bgm=false" };
+          }
+
+          return __result({
+            applied: true,
+            transition: resolvedName,
+            usedFallback: usedFallback,
+            requestedDurationSeconds: ${transDur},
+            durationNote: "Premiere 25.4+: qeClip.addTransition is 2-arg, duration_seconds ignored by host.",
+            videoTracksResult: transitionResults,
+            sfx: sfxResult,
+            bgmDuck: duckResult
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     batch_add_transitions: {
       description: "Add the same transition to all cut points on a track",
       parameters: {

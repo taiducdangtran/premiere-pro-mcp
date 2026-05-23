@@ -675,6 +675,195 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    split_for_vertical_delivery: {
+      description:
+        "Orchestrator (Phase 3, P1 from docs/plans/orchestrators-proposal.md candidate #3): TGLT's standard dual-aspect deliverable — `16:9 + 9:16 luôn xuất kèm` (per style-profile.json). Single atomic ExtendScript: calls `seq.autoReframeSequence` on the master to produce a 9:16 sequence, optionally adjusts overlay-graphic positions on specified V-tracks (title/lower-third often need a Y-shift after crop), then optionally queues both master and the new vertical into Adobe Media Encoder with named preset paths. " +
+        "Auto Reframe analysis is background (Adobe AI) — wrapper returns after kickoff; verify the result visually before render. Make-active behavior: master sequence remains active by default (so subsequent calls don't accidentally target the vertical copy).",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          master_sequence_id: { type: "string", description: "Sequence name or ID of the master 16:9 (default = active sequence)." },
+          vertical_sequence_name: { type: "string", description: "Name for the new 9:16 sequence (default `<master> - 9:16`)." },
+          target_width: { type: "number", description: "Vertical target width (default 1080)." },
+          target_height: { type: "number", description: "Vertical target height (default 1920)." },
+          motion_preset: { type: "string", enum: ["slower", "default", "faster"], description: "Auto Reframe motion preset (default 'slower' — gentler tracking for TGLT review-style content)." },
+          use_nested_sequences: { type: "boolean", description: "Auto Reframe uses nested sequences flag (default false)." },
+          graphics_track_offsets: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                v_track: { type: "number", description: "Video track index (0-based) carrying graphics" },
+                offset_y_normalized: { type: "number", description: "Y offset in normalized coordinates (-1 to 1). Negative = shift up. Common: -0.2 for lower-third to bring it into 9:16 safe area." },
+              },
+              required: ["v_track", "offset_y_normalized"],
+            },
+            description: "Apply Y-position offsets to all clips on these V-tracks in the vertical sequence. Use to fix lower-thirds / titles that fell out of frame after the 9:16 crop. Empty array = no offsets applied.",
+          },
+          master_render_output_path: { type: "string", description: "Optional: absolute output file path for master render. Empty = don't queue master." },
+          master_render_preset_path: { type: "string", description: "Required if master_render_output_path is set: absolute path to AME .epr preset file." },
+          vertical_render_output_path: { type: "string", description: "Optional: absolute output file path for vertical render. Empty = don't queue vertical." },
+          vertical_render_preset_path: { type: "string", description: "Required if vertical_render_output_path is set: absolute path to AME .epr preset file." },
+        },
+      },
+      handler: async (args: {
+        master_sequence_id?: string;
+        vertical_sequence_name?: string;
+        target_width?: number;
+        target_height?: number;
+        motion_preset?: "slower" | "default" | "faster";
+        use_nested_sequences?: boolean;
+        graphics_track_offsets?: { v_track: number; offset_y_normalized: number }[];
+        master_render_output_path?: string;
+        master_render_preset_path?: string;
+        vertical_render_output_path?: string;
+        vertical_render_preset_path?: string;
+      }) => {
+        const targetW = args.target_width ?? 1080;
+        const targetH = args.target_height ?? 1920;
+        const motion = args.motion_preset ?? "slower";
+        const useNested = args.use_nested_sequences === true;
+        const vertName = args.vertical_sequence_name ?? "";
+        const offsets = args.graphics_track_offsets ?? [];
+        const offsetsJson = JSON.stringify(offsets);
+        const masterOutPath = args.master_render_output_path ?? "";
+        const masterPreset = args.master_render_preset_path ?? "";
+        const vertOutPath = args.vertical_render_output_path ?? "";
+        const vertPreset = args.vertical_render_preset_path ?? "";
+
+        const masterLookup = args.master_sequence_id
+          ? `var master = __findSequence("${escapeForExtendScript(args.master_sequence_id)}"); if (!master) return __error("Master sequence not found");`
+          : `var master = app.project.activeSequence; if (!master) return __error("No active sequence");`;
+
+        const script = buildToolScript(`
+          ${masterLookup}
+
+          if (typeof master.autoReframeSequence !== "function") {
+            return __error("auto_reframe_sequence: API not exposed in this Premiere build");
+          }
+
+          // ---- Step 1: Auto Reframe ----
+          var w = ${targetW};
+          var h = ${targetH};
+          function gcd(a, b) { return b ? gcd(b, a % b) : a; }
+          var g = gcd(w, h);
+          var num = w / g;
+          var den = h / g;
+          var motion = "${motion}";
+          var newName = "${escapeForExtendScript(vertName)}";
+          if (!newName) newName = master.name + " - 9:16";
+          var sourceId = master.sequenceID;
+          var sourceName = master.name;
+
+          var idsBefore = {};
+          for (var b = 0; b < app.project.sequences.numSequences; b++) {
+            idsBefore[app.project.sequences[b].sequenceID] = true;
+          }
+
+          try {
+            master.autoReframeSequence(num, den, motion, newName, ${useNested});
+          } catch(eAR) {
+            return __error("autoReframeSequence threw: " + eAR.toString());
+          }
+
+          // Find the new sequence
+          var verticalSeq = null;
+          for (var ai = 0; ai < app.project.sequences.numSequences; ai++) {
+            var s = app.project.sequences[ai];
+            if (!idsBefore[s.sequenceID]) { verticalSeq = s; break; }
+          }
+          if (!verticalSeq) return __error("Auto Reframe ran but no new sequence appeared");
+
+          // Restore active to master (Premiere may have switched it)
+          if (app.project.activeSequence && app.project.activeSequence.sequenceID !== sourceId) {
+            try { app.project.activeSequence = master; } catch(eRA) {}
+          }
+
+          // ---- Step 2: graphics Y offsets on vertical sequence ----
+          var offsets = ${offsetsJson};
+          var graphicsResults = [];
+          if (offsets.length > 0) {
+            for (var oi = 0; oi < offsets.length; oi++) {
+              var off = offsets[oi];
+              var vt = verticalSeq.videoTracks[off.v_track];
+              if (!vt) {
+                graphicsResults.push({ v_track: off.v_track, error: "video track not found in vertical sequence" });
+                continue;
+              }
+              var clipsTouched = [];
+              for (var ci = 0; ci < vt.clips.numItems; ci++) {
+                var clip = vt.clips[ci];
+                // Find Motion component, set Position prop
+                for (var mi = 0; mi < clip.components.numItems; mi++) {
+                  var mcomp = clip.components[mi];
+                  if (mcomp.displayName !== "Motion") continue;
+                  for (var mpi = 0; mpi < mcomp.properties.numItems; mpi++) {
+                    if (mcomp.properties[mpi].displayName === "Position") {
+                      try {
+                        // Position is [x, y] normalized. Read current then offset Y.
+                        var curVal = mcomp.properties[mpi].getValue ? mcomp.properties[mpi].getValue() : [0.5, 0.5];
+                        var curX = (curVal && curVal[0] !== undefined) ? curVal[0] : 0.5;
+                        var curY = (curVal && curVal[1] !== undefined) ? curVal[1] : 0.5;
+                        var newY = curY + off.offset_y_normalized;
+                        mcomp.properties[mpi].setValue([curX, newY], true);
+                        clipsTouched.push({ name: clip.name, oldY: curY, newY: newY });
+                      } catch(eP) { clipsTouched.push({ name: clip.name, error: eP.toString() }); }
+                      break;
+                    }
+                  }
+                  break;
+                }
+              }
+              graphicsResults.push({ v_track: off.v_track, offsetY: off.offset_y_normalized, clipsTouched: clipsTouched });
+            }
+          }
+
+          // ---- Step 3: optionally queue both into AME ----
+          var renderResults = { master: null, vertical: null };
+          var encoder = app.encoder;
+          var masterOut = "${escapeForExtendScript(masterOutPath)}";
+          var masterPre = "${escapeForExtendScript(masterPreset)}";
+          var vertOut = "${escapeForExtendScript(vertOutPath)}";
+          var vertPre = "${escapeForExtendScript(vertPreset)}";
+
+          function tryQueue(seq, outPath, presetPath, label) {
+            if (!outPath) return { skipped: true };
+            if (!presetPath) return { queued: false, error: "preset path required (Premiere 25.4+)" };
+            try {
+              var pf = new File(presetPath);
+              if (!pf.exists) return { queued: false, error: "preset not found at: " + presetPath };
+            } catch(ePf) { return { queued: false, error: "preset path verify threw: " + ePf.toString() }; }
+            try {
+              encoder.launchEncoder();
+              encoder.encodeSequence(seq, outPath, presetPath, 0, 1);
+              return { queued: true, output: outPath, preset: presetPath };
+            } catch(eEnc) { return { queued: false, error: "encodeSequence threw: " + eEnc.toString() }; }
+          }
+
+          if (masterOut || vertOut) {
+            if (!encoder) {
+              renderResults = { error: "Adobe Media Encoder not available (app.encoder is null)" };
+            } else {
+              renderResults.master = tryQueue(master, masterOut, masterPre, "master");
+              renderResults.vertical = tryQueue(verticalSeq, vertOut, vertPre, "vertical");
+            }
+          } else {
+            renderResults = { skipped: true, reason: "no render output paths provided" };
+          }
+
+          return __result({
+            built: true,
+            master: { id: master.sequenceID, name: sourceName },
+            vertical: { id: verticalSeq.sequenceID, name: verticalSeq.name, dimensions: w + "x" + h, aspectRatio: num + ":" + den, motion: motion },
+            graphicsOffsets: graphicsResults,
+            render: renderResults,
+            note: "Auto Reframe analysis runs in background (Adobe AI). Verify the vertical sequence visually before trusting the crop."
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     unnest_sequence: {
       description: "Unnest a nested sequence on the timeline, replacing it with the contents of the nested sequence",
       parameters: {

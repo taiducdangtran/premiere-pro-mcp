@@ -691,6 +691,255 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    build_intro_sequence: {
+      description:
+        "Orchestrator (Phase 3, P1 from docs/plans/orchestrators-proposal.md candidate #1): TGLT's standard intro chain — optional bars-and-tone leader + logo reveal MOGRT + brand/product title MOGRT (with text written into a named slot) + optional BGM with fade-in + transition into scene 1. Single atomic ExtendScript: each step is best-effort and honest-fails independently (response surfaces which steps landed). Common to all 3 styles (A showcase / B presenter / C TVC). " +
+        "Asset paths are explicit — caller resolves logo/title MOGRT and BGM via `tglt-asset-library` query first (see SKILL.md). The wrapper does NOT auto-route by brand to keep the v1 surface small and predictable.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          start_seconds: { type: "number", description: "Where the intro starts on the active sequence timeline (default 0)." },
+          logo_mogrt_path: { type: "string", description: "Absolute path to the logo-reveal .mogrt (required when include_logo=true). Skip with empty string." },
+          logo_offset_seconds: { type: "number", description: "Offset from start_seconds where the logo appears (default 0)." },
+          title_mogrt_path: { type: "string", description: "Absolute path to the brand/product title .mogrt." },
+          title_text: { type: "string", description: "Text to write into the title MOGRT's text slot." },
+          title_slot_name: { type: "string", description: "Display name of the text property on the title MOGRT (default 'Source Text'; many TGLT MOGRTs use 'Text 01')." },
+          title_offset_seconds: { type: "number", description: "Offset from start_seconds where the title appears (default 2)." },
+          video_track: { type: "number", description: "Target video track index (0-based, default 1 = V2 — V1 reserved for scene content)." },
+          include_bars_tone: { type: "boolean", description: "If true, place a bars-and-tone leader at start_seconds for broadcast/cinema spec (default false)." },
+          bars_tone_offset_seconds: { type: "number", description: "Offset from start_seconds for the bars (default 0)." },
+          bars_tone_duration_seconds: { type: "number", description: "How long the bars hold before logo (default 1.5)." },
+          bgm_path: { type: "string", description: "Optional BGM file path. Empty string = no BGM placed." },
+          bgm_audio_track: { type: "number", description: "BGM audio track index (default 3 = A4)." },
+          bgm_fade_in_seconds: { type: "number", description: "BGM fade-in ramp duration (default 1)." },
+          end_transition_name: { type: "string", description: "Transition at intro end (default 'Cross Dissolve'). Pass empty string to skip." },
+          end_transition_at_seconds: { type: "number", description: "Sequence time where the transition out of the intro lands (default = start_seconds + 8). A clip on video_track must end at this time for the transition to attach." },
+        },
+        required: ["title_mogrt_path", "title_text"],
+      },
+      handler: async (args: {
+        start_seconds?: number;
+        logo_mogrt_path?: string;
+        logo_offset_seconds?: number;
+        title_mogrt_path: string;
+        title_text: string;
+        title_slot_name?: string;
+        title_offset_seconds?: number;
+        video_track?: number;
+        include_bars_tone?: boolean;
+        bars_tone_offset_seconds?: number;
+        bars_tone_duration_seconds?: number;
+        bgm_path?: string;
+        bgm_audio_track?: number;
+        bgm_fade_in_seconds?: number;
+        end_transition_name?: string;
+        end_transition_at_seconds?: number;
+      }) => {
+        const start = args.start_seconds ?? 0;
+        const logoPath = args.logo_mogrt_path ?? "";
+        const logoOff = args.logo_offset_seconds ?? 0;
+        const titleSlot = args.title_slot_name ?? "Source Text";
+        const titleOff = args.title_offset_seconds ?? 2;
+        const vTrack = args.video_track ?? 1;
+        const incBars = args.include_bars_tone === true;
+        const barsOff = args.bars_tone_offset_seconds ?? 0;
+        const bgmPath = args.bgm_path ?? "";
+        const bgmTrack = args.bgm_audio_track ?? 3;
+        const bgmFade = args.bgm_fade_in_seconds ?? 1;
+        const endTrans = args.end_transition_name ?? "Cross Dissolve";
+        const endTransAt = args.end_transition_at_seconds ?? (start + 8);
+
+        const script = buildToolScript(`
+          app.enableQE();
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("No active sequence (QE)");
+          var seq = app.project.activeSequence;
+          if (!seq) return __error("No active sequence");
+
+          var startSec = ${start};
+          var vTrack = ${vTrack};
+          var steps = {};
+
+          // ---- Step 1: bars-and-tone (optional) ----
+          if (${incBars}) {
+            try {
+              var rootBefore = app.project.rootItem.children.numItems;
+              app.project.newBarsAndTone();
+              var rootAfter = app.project.rootItem.children.numItems;
+              if (rootAfter > rootBefore) {
+                var barsItem = app.project.rootItem.children[rootAfter - 1];
+                var tlT = new Time(); tlT.seconds = startSec + ${barsOff};
+                seq.overwriteClip(barsItem, tlT.ticks, vTrack, 0);
+                steps.barsTone = { placed: true, atSeconds: startSec + ${barsOff}, itemName: barsItem.name, nodeId: barsItem.nodeId };
+              } else {
+                steps.barsTone = { placed: false, error: "newBarsAndTone returned but no new item appeared" };
+              }
+            } catch(eBT) { steps.barsTone = { placed: false, error: "threw: " + eBT.toString() }; }
+          } else {
+            steps.barsTone = { skipped: true };
+          }
+
+          // ---- Step 2: logo MOGRT (optional) ----
+          var logoPath = "${escapeForExtendScript(logoPath)}";
+          if (logoPath) {
+            try {
+              var logoStartSec = startSec + ${logoOff};
+              var logoStart = new Time(); logoStart.seconds = logoStartSec;
+              var logoMogrt = seq.importMGT(logoPath, logoStart.ticks, vTrack, 0);
+              steps.logo = logoMogrt ? { placed: true, atSeconds: logoStartSec, nodeId: logoMogrt.nodeId } : { placed: false, error: "importMGT returned null" };
+            } catch(eL) { steps.logo = { placed: false, error: "threw: " + eL.toString() }; }
+          } else {
+            steps.logo = { skipped: true, reason: "no logo_mogrt_path" };
+          }
+
+          // ---- Step 3: title MOGRT + text slot ----
+          var titlePath = "${escapeForExtendScript(args.title_mogrt_path)}";
+          var titleSlot = "${escapeForExtendScript(titleSlot)}";
+          var titleText = "${escapeForExtendScript(args.title_text)}";
+          try {
+            var titleStartSec = startSec + ${titleOff};
+            var titleStart = new Time(); titleStart.seconds = titleStartSec;
+            var titleMogrt = seq.importMGT(titlePath, titleStart.ticks, vTrack, 0);
+            if (!titleMogrt) {
+              steps.title = { placed: false, error: "importMGT returned null" };
+            } else {
+              // Write the text slot
+              var slotSet = false;
+              var slotError = null;
+              try {
+                if (titleMogrt.getMGTComponent) {
+                  var mgtComp = titleMogrt.getMGTComponent();
+                  if (mgtComp && mgtComp.properties) {
+                    for (var pp = 0; pp < mgtComp.properties.numItems; pp++) {
+                      var prop = mgtComp.properties[pp];
+                      if (prop.displayName === titleSlot) {
+                        prop.setValue(titleText, 1);
+                        slotSet = true;
+                        break;
+                      }
+                    }
+                    if (!slotSet) slotError = "slot '" + titleSlot + "' not found in title MOGRT properties";
+                  } else {
+                    slotError = "getMGTComponent returned null or no properties";
+                  }
+                } else {
+                  slotError = "MOGRT has no getMGTComponent method on this build";
+                }
+              } catch(eS) { slotError = "slot set threw: " + eS.toString(); }
+              steps.title = { placed: true, atSeconds: titleStartSec, nodeId: titleMogrt.nodeId, textSlot: titleSlot, textApplied: slotSet, slotError: slotError };
+            }
+          } catch(eT) { steps.title = { placed: false, error: "title importMGT threw: " + eT.toString() }; }
+
+          // ---- Step 4: BGM with fade-in (optional) ----
+          var bgmPath = "${escapeForExtendScript(bgmPath)}";
+          if (bgmPath) {
+            try {
+              var bgmStartSec = startSec;
+              var rootBeforeBgm = app.project.rootItem.children.numItems;
+              app.project.importFiles([bgmPath]);
+              var rootAfterBgm = app.project.rootItem.children.numItems;
+              var bgmItem = null;
+              for (var bg = app.project.rootItem.children.numItems - 1; bg >= 0; bg--) {
+                var bch = app.project.rootItem.children[bg];
+                if (bch && bch.getMediaPath && bch.getMediaPath() === bgmPath) { bgmItem = bch; break; }
+              }
+              if (!bgmItem) {
+                steps.bgm = { imported: false, placed: false, error: "imported but item not found in rootItem" };
+              } else {
+                var bgmStart = new Time(); bgmStart.seconds = bgmStartSec;
+                seq.overwriteClip(bgmItem, bgmStart.ticks, ${bgmTrack}, ${bgmTrack});
+                // Find the placed clip on the BGM audio track at bgmStartSec
+                var bgmTrack = seq.audioTracks[${bgmTrack}];
+                var placedBgmClip = null;
+                if (bgmTrack) {
+                  for (var bgi = 0; bgi < bgmTrack.clips.numItems; bgi++) {
+                    var cBg = bgmTrack.clips[bgi];
+                    var cStart = parseFloat(cBg.start.ticks) / TICKS_PER_SECOND;
+                    if (Math.abs(cStart - bgmStartSec) < 0.05) { placedBgmClip = cBg; break; }
+                  }
+                }
+                // Apply fade-in via Volume Level keyframes
+                var fadeApplied = false;
+                var fadeError = null;
+                if (placedBgmClip && ${bgmFade} > 0) {
+                  var levelProp = null;
+                  for (var fci = 0; fci < placedBgmClip.components.numItems; fci++) {
+                    var fcomp = placedBgmClip.components[fci];
+                    if (fcomp.displayName === "Volume" || fcomp.matchName === "audioVolume") {
+                      for (var fpi = 0; fpi < fcomp.properties.numItems; fpi++) {
+                        if (fcomp.properties[fpi].displayName === "Level") { levelProp = fcomp.properties[fpi]; break; }
+                      }
+                      if (levelProp) break;
+                    }
+                  }
+                  if (levelProp && typeof levelProp.addKey === "function") {
+                    try {
+                      levelProp.setTimeVarying(true);
+                      var fStart = __secondsToTicks(bgmStartSec).toString();
+                      var fEnd   = __secondsToTicks(bgmStartSec + ${bgmFade}).toString();
+                      levelProp.addKey(fStart); levelProp.setValueAtKey(fStart, -60, true);
+                      levelProp.addKey(fEnd);   levelProp.setValueAtKey(fEnd, 0, true);
+                      fadeApplied = true;
+                    } catch(eF) { fadeError = "fade kf threw: " + eF.toString(); }
+                  } else {
+                    fadeError = "no Volume/Level property or addKey API";
+                  }
+                }
+                steps.bgm = { imported: true, placed: true, atSeconds: bgmStartSec, itemName: bgmItem.name, audioTrack: ${bgmTrack}, fadeInApplied: fadeApplied, fadeError: fadeError };
+              }
+            } catch(eBGM) { steps.bgm = { imported: false, placed: false, error: "threw: " + eBGM.toString() }; }
+          } else {
+            steps.bgm = { skipped: true, reason: "no bgm_path" };
+          }
+
+          // ---- Step 5: end transition (optional) ----
+          var endName = "${escapeForExtendScript(endTrans)}";
+          if (endName) {
+            try {
+              var transQE = qe.project.getVideoTransitionByName(endName);
+              if (!transQE || !transQE.name) {
+                steps.endTransition = { added: false, error: "transition not found: " + endName };
+              } else {
+                var domTrack = seq.videoTracks[vTrack];
+                if (!domTrack) {
+                  steps.endTransition = { added: false, error: "video track " + vTrack + " not found" };
+                } else {
+                  var cutTicksNum = __secondsToTicks(${endTransAt});
+                  var pickedIdx = -1;
+                  for (var ec = 0; ec < domTrack.clips.numItems; ec++) {
+                    var ceEnd = parseFloat(domTrack.clips[ec].end.ticks);
+                    if (Math.abs(ceEnd - cutTicksNum) < 1) { pickedIdx = ec; break; }
+                  }
+                  if (pickedIdx === -1) {
+                    steps.endTransition = { added: false, error: "no clip ends at end_transition_at_seconds=" + ${endTransAt} };
+                  } else {
+                    var fakeR = { trackIndex: vTrack, clipIndex: pickedIdx, trackType: "video", clip: domTrack.clips[pickedIdx] };
+                    var qeC = __getQEClip(fakeR);
+                    if (!qeC) {
+                      steps.endTransition = { added: false, error: "QE clip not found" };
+                    } else {
+                      qeC.addTransition(transQE, 1);
+                      steps.endTransition = { added: true, transition: endName, atSeconds: ${endTransAt} };
+                    }
+                  }
+                }
+              }
+            } catch(eET) { steps.endTransition = { added: false, error: "threw: " + eET.toString() }; }
+          } else {
+            steps.endTransition = { skipped: true };
+          }
+
+          return __result({
+            built: true,
+            startSeconds: startSec,
+            videoTrack: vTrack,
+            steps: steps
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     import_fcp_xml: {
       description:
         "Import a Final Cut Pro XML file into the current project. " +
