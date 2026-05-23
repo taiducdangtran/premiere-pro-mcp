@@ -440,6 +440,13 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
         const result = await sendCommand(script, bridgeOptions);
         if (!result.success) return result;
 
+        // v1.2.44 — the ExtendScript returns __result({failed:true, deprecated:true, ...})
+        // when both seq.exportFramePNG and seq.exportFrameJPEG are unavailable (26.2.2).
+        // Without this check the next block would block 2s waiting for a file that the
+        // honest-fail script never wrote, then return a misleading "file not found" error.
+        const data = (result as { data?: { failed?: boolean } }).data;
+        if (data && data.failed === true) return result;
+
         // Read the exported PNG and return as base64 image content
         // Wait a moment for the file to be written
         let attempts = 0;

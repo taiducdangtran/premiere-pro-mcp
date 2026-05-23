@@ -2,6 +2,22 @@
 
 > ## ✅ RESOLVED — toàn bộ 5 bug đã fix (cập nhật 2026-05-22, HEAD v1.2.42)
 >
+> ### Post-verify update 2026-05-23 (HEAD v1.2.44, Premiere 26.2.2 live retest)
+>
+> Re-tested cả 4 bug tài liệu trước nói "chưa re-test live trên 26.2.2 phiên đó". **Kết quả tinh tế:** probe-chain fix v1.2.20–23 hoạt động đúng (zero false-positive), NHƯNG underlying Adobe API vẫn broken trên 26.2.2 — tool vẫn không thực hiện được chức năng gốc, chỉ surface honest-fail trung thực.
+>
+> | Bug | Wrapper behavior 26.2.2 | API trạng thái |
+> |---|---|---|
+> | **#95** `create_bars_and_tone` | ✅ honest-fail: 4-arg + 8-arg + 7-arg đều "Illegal Parameter type", `fnLength:0` | ❌ Adobe API broken (signature mới chưa rõ) |
+> | **#96** `add_universal_counting_leader` | ✅ honest-fail: 2-arg "Not Enough Parameters", 4-arg + 7-arg "Illegal Parameter type" | ❌ Adobe API broken |
+> | **#98** `move_clip_to_track` | ✅ honest-fail: 1/2-arg "Not Enough Parameters", 5-arg-legacy "Illegal Parameter type" | ❌ Adobe API broken |
+> | **#100** `freeze_frame` | ✅ honest-fail: `exportFramePNG` + `exportFrameJPEG` cả 2 đều `undefined` | ❌ Adobe gỡ cả PNG lẫn JPEG export API |
+> | **#101** `undo`/`multiple_undo` | ✅ functional (PASS): `qe.project.undo` chạy, `undone:N, partial:false` | ✅ API hoạt động |
+>
+> **Sub-bug phát hiện trong verify-3 (đã fix v1.2.44):** `capture_frame` TS handler [export.ts](../../src/tools/export.ts) không detect `__result({failed:true})` payload — chỉ check `result.success` (luôn true khi wrap qua `__result`). Trên 26.2.2 honest-fail payload chạy qua nhánh wait-for-file, báo "Frame export completed but file not found" gây nhiễu thay vì surface đúng "API removed". Fix: thêm check `data.failed === true` ngay sau `sendCommand` để surface honest-fail của script-side cho caller.
+>
+> **Diễn giải:** "fix landed" ≠ "tool functional". 4 bug DOM-signature (#95/#96/#98/#100) probe đến đáy các chữ ký Adobe historical → đụng giới hạn upstream. Muốn "khôi phục tool functional" cần research signature MỚI của 26.2.2 (out of scope verify; sweep mới).
+>
 > File này là **worksheet PRE-FIX** (thời v1.2.19→v1.2.20) — giữ lại các probe-script + signature analysis làm tham khảo. Trạng thái fix hiện tại:
 >
 > | Bug | Tool | Fix landed | Bằng chứng code |

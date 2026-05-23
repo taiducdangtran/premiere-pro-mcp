@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.44] - 2026-05-23 — `capture_frame` honest-fail masking (sweep #15 post-verify)
+
+Sweep #15 post-verify retest on Premiere 26.2.2 surfaced a TS-side defect in `capture_frame`: the ExtendScript portion correctly returns `__result({failed:true, deprecated:true, error:"... both unavailable ..."})` when both `seq.exportFramePNG` and `seq.exportFrameJPEG` are missing (the 26.2.2 reality), but the handler's only top-level check was `if (!result.success) return result;` — and `__result(...)` always wraps with `success:true`. So the honest-fail payload slipped past, the handler waited 2s for a file that the script never wrote, and returned a misleading `"Frame export completed but file not found at: ..."` error.
+
+### Fixed
+
+- **`capture_frame` failed-payload masking ([src/tools/export.ts](src/tools/export.ts))** — added an explicit `result.data.failed === true` check immediately after `sendCommand`. When the script reports honest-fail, the handler returns that payload directly to the caller instead of falling through to the file-wait + read-base64 branch. `freeze_frame` was unaffected (it returns the `failed:true` payload directly without a TS post-step).
+
 ## [1.2.43] - 2026-05-23 — Editor-feedback Sprint 1 (P0): 3 composition wrappers from TGLT editor interviews
 
 Plan source: [docs/plans/editor-feedback-2026-05.md](docs/plans/editor-feedback-2026-05.md) — distilled from interviews with editors HUY DƯƠNG (Style B presenter), ĐỨC (Style A showcase), HOÀ (anatomy). Each wrapper composes existing tools' logic in a single atomic ExtendScript (matching the codebase's 443-tool monolithic pattern — no new composition layer introduced). All three verified live on Premiere 26.2.2 build 3 on the SANDBOX sequence; tested clips restored via undo.
