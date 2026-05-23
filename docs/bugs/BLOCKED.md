@@ -66,6 +66,29 @@
 - **Resolution path:** cần Adobe restore multicam API hoặc expose qua menu command. Hiện tại workflow multicam phải làm 100% trong Premiere UI.
 - **Reference:** Spike output 2026-05-23, commit pending.
 
+### Caption track collection API gone — verified Premiere 26.2.2 verify-live 2026-05-23 (post v1.2.52)
+- **Premiere version probed:** `app.version` returned `"26.2.2"`. Discovered during verify-live gate cho v1.2.52 caption orchestrators — turns out the underlying framework (existing trong [src/tools/captions.ts](../../src/tools/captions.ts) từ v1.x) cũng gone trên 26.2.2.
+- **Probe output:**
+  - `seq.captionTracks` → `typeof "undefined"` (collection completely removed from sequence DOM)
+  - `seq.numCaptionTracks` / `seq.getCaptionTracks` / `qeSeq.numCaptionTracks` → ALL undefined
+  - `seq.createCaptionTrack` → `typeof "function"` BUT ZOMBIE: returns truthy, `captionTracksBefore===0 && captionTracksAfter===0` (no track materializes anywhere reachable)
+  - Sequence-level enumerable collections shrunk to ONLY 4: `audioTracks`, `markers`, `projectItem`, `videoTracks`
+  - `app.executeCommand` undefined → no UI command fallback
+  - `app.project` / `app` level scanned for "caption" — ZERO keys
+- **Live test reproduction (2026-05-23):** Created `/tmp/v1252-verify-captions.srt` with 8 captions (incl. "ơ", "ừm", "uh" filler + "Karofi" keyword) → `import_media` OK → `create_caption_track` returned `{created:true, captionTracksBefore:0, captionTracksAfter:0}` (silent zombie) → `find_in_captions(0, "Karofi")` returned `"No caption tracks in this sequence"` (guard short-circuits because `seq.captionTracks` is undefined).
+- **Tools không khả thi trên 26.2.2:**
+  - ❌ `find_in_captions` — REVERTED v1.2.53 (depends on `seq.captionTracks[i]`)
+  - ❌ `delete_caption_range` — REVERTED v1.2.53
+  - ❌ `delete_filler_words` — REVERTED v1.2.53
+  - ⚠️ `create_caption_track` — wrapper kept but surfaces `zombieDetected:true` + `apiAvailable:false` + warning
+  - ⚠️ `get_caption_tracks` — returns `note: "Caption tracks API not available in this Premiere Pro version."`
+  - ⚠️ `get_captions` / `add_caption` / `update_caption` / `remove_caption` — wrappers kept, all gated by honest-fail guard when `seq.captionTracks === undefined`
+  - ⚠️ `transcribe_sequence` — `seq.transcribe` already documented missing trên 25.4 (Bug #64)
+  - 🟢 `import_captions` / `export_captions` — may still work (use `seq.importCaptionFile` / `seq.exportCaptionFile` directly, not the collection). Not re-verified — kept as-is.
+- **Resolution path:** cần Adobe restore `seq.captionTracks` collection HOẶC expose alt-API. Until then, all caption editing workflow phải làm 100% trong Premiere UI (Window > Text > Transcript / Captions panel).
+- **Cross-version note:** Bug #44 trong [src/tools/captions.ts:137](../../src/tools/captions.ts#L137) đã từng document "25.4 (Bug #44): seq.captionTracks may be undefined when sequence has no caption track" — that's the SAME pattern, just confirmed deeper on 26.2.2: collection is ALWAYS undefined regardless of caption tracks existing. Framework may still work on Premiere 25.4 (untested in this verify gate — user chose to stay on 26.2.2).
+- **Reference:** Verify-live output 2026-05-23 (v1.2.52 → v1.2.53 revert); [archive/bug.md](archive/bug.md) Bug #44 / #45.
+
 ### Time Remapping keyframe API gone — verified Premiere 26.2.2 spike 2026-05-23
 - **Premiere version probed:** `app.version` returned `"26.2.2"` (host hiện tại, không phải 25.4). Regression có từ 25.4 (warning ở [src/tools/timeline.ts:1167](../../src/tools/timeline.ts#L1167)) — spike 2026-05-23 confirm 26.2.2 KHÔNG restore.
 - **Probe output:** Adobe đã gỡ Time Remap component khỏi clip components list (chỉ Motion + Opacity intrinsic còn lại). DOM `clip.timeRemapEnabled` / `clip.enableTimeRemap` / `clip.timeRemap` đều undefined. QE `qeClip.enableTimeRemap` / `qeClip.setTimeRemap` đều undefined. `qe.project.getVideoEffectByName("Time Remapping")` resolve được nhưng đó chỉ là effect lookup, không phải toggle time-remap mode.

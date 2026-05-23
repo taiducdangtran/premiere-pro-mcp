@@ -5,7 +5,8 @@ export function getCaptionTools(bridgeOptions: BridgeOptions) {
   return {
     create_caption_track: {
       description:
-        "Create a caption/subtitle track in the active sequence from an imported caption file (e.g., .srt, .vtt)",
+        "Create a caption/subtitle track in the active sequence from an imported caption file (e.g., .srt, .vtt). " +
+        "v1.2.53 BLOCKED-pattern guard: on Premiere 26.2.2 `seq.captionTracks` is undefined and `seq.createCaptionTrack` is a zombie (callable, returns truthy, no track materializes). When detected (captionTracksAfter===0 with `captionTracks` undefined), the response surfaces `apiAvailable:false` + a warning so callers don't proceed against a no-op. May still work on Premiere 25.4 — caller can re-probe via `apiAvailable` field.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -65,6 +66,7 @@ export function getCaptionTools(bridgeOptions: BridgeOptions) {
           var afterTrackCount = 0;
           var newTrackIndex = null;
           var newTrackName = null;
+          var captionTracksApiAvailable = (typeof seq.captionTracks !== "undefined" && !!seq.captionTracks);
           try {
             afterTrackCount = seq.captionTracks.numTracks;
             if (afterTrackCount > beforeTrackCount) {
@@ -73,8 +75,17 @@ export function getCaptionTools(bridgeOptions: BridgeOptions) {
             }
           } catch (eAT) {}
 
+          // Zombie-detection (Premiere 26.2.2): createCaptionTrack returns truthy but
+          // captionTracks collection is undefined OR after===before===0 — track did NOT
+          // materialize in any reachable form. Surface honest result so caller doesn't
+          // proceed against a no-op.
+          var zombieDetected = (!captionTracksApiAvailable) || (afterTrackCount === 0 && beforeTrackCount === 0);
+
           return __result({
-            created: true,
+            created: !zombieDetected,
+            apiAvailable: captionTracksApiAvailable,
+            zombieDetected: zombieDetected,
+            warning: zombieDetected ? "Caption track collection API gone on this Premiere build (likely 26.2.2). seq.createCaptionTrack returned truthy but no enumerable track exists. Workaround: build captions in Premiere UI (Window > Text > Transcript)." : null,
             item: item.name,
             startSeconds: ${startSeconds},
             format: "${args.caption_format || "subtitle"}",
@@ -252,6 +263,14 @@ export function getCaptionTools(bridgeOptions: BridgeOptions) {
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
 
+          // v1.2.53: caption track collection gone on Premiere 26.2.2 — honest-fail before
+          // dereferencing seq.captionTracks[i] (which would TypeError).
+          if (typeof seq.captionTracks === "undefined" || !seq.captionTracks) {
+            return __error(
+              "update_caption: caption track collection API gone on this Premiere build (likely 26.2.2). " +
+              "seq.captionTracks is undefined. Workaround: edit captions in Premiere UI (Window > Text)."
+            );
+          }
           try {
             var captionTrack = seq.captionTracks[${args.track_index}];
             if (!captionTrack) return __error("Caption track not found");
@@ -297,6 +316,14 @@ export function getCaptionTools(bridgeOptions: BridgeOptions) {
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
 
+          // v1.2.53: caption track collection gone on Premiere 26.2.2 — honest-fail before
+          // dereferencing seq.captionTracks[i] (which would TypeError).
+          if (typeof seq.captionTracks === "undefined" || !seq.captionTracks) {
+            return __error(
+              "remove_caption: caption track collection API gone on this Premiere build (likely 26.2.2). " +
+              "seq.captionTracks is undefined. Workaround: remove captions in Premiere UI (Window > Text)."
+            );
+          }
           try {
             var captionTrack = seq.captionTracks[${args.track_index}];
             if (!captionTrack) return __error("Caption track not found");
@@ -385,374 +412,6 @@ export function getCaptionTools(bridgeOptions: BridgeOptions) {
           } catch (ex) {
             return __error("Failed to export captions: " + ex.toString());
           }
-        `);
-        return sendCommand(script, bridgeOptions);
-      },
-    },
-
-    find_in_captions: {
-      description:
-        "Search captions on a caption track for a text pattern. Read-only orchestrator (Sprint 4, B0-5 from docs/plans/BACKLOG.md): scans `track.clips[].name` and returns every match with caption_index + text + startSeconds + endSeconds. Pattern can be substring (default) or regex. " +
-        "Use case: editor wants to find every spot where MC says \"Karofi\" / \"công nghệ RO\" → tool returns timeline positions → editor jumps to each via `set_playhead_position`. Pairs with `delete_caption_range` (delete found ranges) and `delete_filler_words` (delete known fillers).",
-      parameters: {
-        type: "object" as const,
-        properties: {
-          track_index: { type: "number", description: "Caption track index (0-based)" },
-          pattern: { type: "string", description: "Search pattern (substring by default; set `regex:true` for regex)" },
-          regex: { type: "boolean", description: "If true, treat `pattern` as a JavaScript regex source. Default false (plain substring match)." },
-          case_insensitive: { type: "boolean", description: "Case-insensitive match. Default true." },
-        },
-        required: ["track_index", "pattern"],
-      },
-      handler: async (args: {
-        track_index: number;
-        pattern: string;
-        regex?: boolean;
-        case_insensitive?: boolean;
-      }) => {
-        const isRegex = args.regex === true;
-        const caseInsensitive = args.case_insensitive !== false;
-        const script = buildToolScript(`
-          var seq = app.project.activeSequence;
-          if (!seq) return __error("No active sequence");
-          if (typeof seq.captionTracks === "undefined" || !seq.captionTracks) {
-            return __result({ matches: [], count: 0, totalCaptions: 0, note: "No caption tracks in this sequence" });
-          }
-          if (${args.track_index} < 0 || ${args.track_index} >= seq.captionTracks.numTracks) {
-            return __error("track_index " + ${args.track_index} + " out of range (have " + seq.captionTracks.numTracks + " tracks)");
-          }
-          var track = seq.captionTracks[${args.track_index}];
-          if (!track || !track.clips) return __result({ matches: [], count: 0, totalCaptions: 0, note: "Track has no clips" });
-
-          var pattern = "${escapeForExtendScript(args.pattern)}";
-          var isRegex = ${isRegex ? "true" : "false"};
-          var caseInsensitive = ${caseInsensitive ? "true" : "false"};
-          var matcher = null;
-          if (isRegex) {
-            try { matcher = new RegExp(pattern, caseInsensitive ? "i" : ""); }
-            catch(eR) { return __error("Invalid regex pattern: " + eR.toString()); }
-          }
-          var needle = caseInsensitive && !isRegex ? pattern.toLowerCase() : pattern;
-
-          var matches = [];
-          for (var i = 0; i < track.clips.numItems; i++) {
-            var c = track.clips[i];
-            var text = c.name || "";
-            var hit = false;
-            if (isRegex) {
-              hit = matcher.test(text);
-            } else {
-              var hay = caseInsensitive ? text.toLowerCase() : text;
-              hit = hay.indexOf(needle) !== -1;
-            }
-            if (hit) {
-              matches.push({
-                captionIndex: i,
-                text: text,
-                startSeconds: __ticksToSeconds(c.start.ticks),
-                endSeconds: __ticksToSeconds(c.end.ticks)
-              });
-            }
-          }
-          return __result({
-            matches: matches,
-            count: matches.length,
-            totalCaptions: track.clips.numItems,
-            trackIndex: ${args.track_index},
-            pattern: pattern,
-            regex: isRegex,
-            caseInsensitive: caseInsensitive
-          });
-        `);
-        return sendCommand(script, bridgeOptions);
-      },
-    },
-
-    delete_caption_range: {
-      description:
-        "Delete every caption on a caption track whose start/end falls within [start_seconds, end_seconds]. Orchestrator (Sprint 4, B0-5 from docs/plans/BACKLOG.md): iterates caption clips back-to-front so indices stay valid during removal, calls `clip.remove(false, false)` per caption, read-back verifies the post-remove count. Optionally also razors-and-removes timeline clips in the same time range (`also_remove_timeline_clips=true`) — useful for text-based editing where deleting a transcript sentence should also lift the corresponding video. " +
-        "Match policy: a caption is in range if BOTH its start AND end fall within [start, end] (default, conservative — won't partial-delete). Set `partial_overlap=true` to also delete captions that overlap the range edges.",
-      parameters: {
-        type: "object" as const,
-        properties: {
-          track_index: { type: "number", description: "Caption track index (0-based)" },
-          start_seconds: { type: "number", description: "Range start in seconds" },
-          end_seconds: { type: "number", description: "Range end in seconds" },
-          partial_overlap: { type: "boolean", description: "If true, also delete captions whose start OR end falls in [start, end]. Default false (must be fully contained)." },
-          also_remove_timeline_clips: { type: "boolean", description: "If true, also razor + ripple-delete timeline clips on V1/A1 within the range. Default false (captions only)." },
-          auto_save: { type: "boolean", description: "If true, call app.project.save() after removal. Default false." },
-        },
-        required: ["track_index", "start_seconds", "end_seconds"],
-      },
-      handler: async (args: {
-        track_index: number;
-        start_seconds: number;
-        end_seconds: number;
-        partial_overlap?: boolean;
-        also_remove_timeline_clips?: boolean;
-        auto_save?: boolean;
-      }) => {
-        const partial = args.partial_overlap === true;
-        const removeTimeline = args.also_remove_timeline_clips === true;
-        const autoSave = args.auto_save === true;
-        const script = buildToolScript(`
-          var seq = app.project.activeSequence;
-          if (!seq) return __error("No active sequence");
-          if (typeof seq.captionTracks === "undefined" || !seq.captionTracks) {
-            return __error("No caption tracks in this sequence");
-          }
-          if (${args.track_index} < 0 || ${args.track_index} >= seq.captionTracks.numTracks) {
-            return __error("track_index out of range (have " + seq.captionTracks.numTracks + " tracks)");
-          }
-          var track = seq.captionTracks[${args.track_index}];
-          if (!track || !track.clips) return __error("Track has no clips");
-
-          var rangeStart = ${args.start_seconds};
-          var rangeEnd = ${args.end_seconds};
-          if (rangeEnd <= rangeStart) return __error("end_seconds must be > start_seconds");
-          var partial = ${partial ? "true" : "false"};
-
-          var captionsBefore = track.clips.numItems;
-          // Walk back-to-front so removing earlier captions doesn't shift later indices we still need to visit.
-          var removedCaptions = [];
-          for (var i = track.clips.numItems - 1; i >= 0; i--) {
-            var c = track.clips[i];
-            var s = __ticksToSeconds(c.start.ticks);
-            var e = __ticksToSeconds(c.end.ticks);
-            var inRange = false;
-            if (partial) {
-              // Overlap if not entirely outside range.
-              inRange = !(e <= rangeStart || s >= rangeEnd);
-            } else {
-              // Fully contained.
-              inRange = (s >= rangeStart && e <= rangeEnd);
-            }
-            if (inRange) {
-              try {
-                var text = c.name || "";
-                c.remove(false, false);
-                removedCaptions.push({ originalIndex: i, text: text, startSeconds: s, endSeconds: e });
-              } catch(eR) {
-                removedCaptions.push({ originalIndex: i, text: c.name, error: eR.toString() });
-              }
-            }
-          }
-          var captionsAfter = track.clips.numItems;
-          var expected = captionsBefore - removedCaptions.length;
-          var readBackOK = (captionsAfter === expected);
-
-          var timelineResult = null;
-          ${removeTimeline ? `
-          // Razor + remove timeline clips on V1 + A1 inside the range.
-          try {
-            var startTicks = __secondsToTicks(rangeStart).toString();
-            var endTicks = __secondsToTicks(rangeEnd).toString();
-            app.enableQE();
-            var qeSeq = qe.project.getActiveSequence();
-            var tlRemoved = { videoClipsRemoved: 0, audioClipsRemoved: 0, attempts: [] };
-            // Helper: razor a track at the given ticks-string and return TRUE if a split happened.
-            function razorTrack(qeT, ticksStr, label) {
-              try {
-                var beforeN = qeT.numItems;
-                qeT.razor(ticksStr);
-                var afterN = qeT.numItems;
-                tlRemoved.attempts.push(label + " razor@" + ticksStr + ": " + beforeN + "->" + afterN);
-                return afterN > beforeN;
-              } catch(eRz) { tlRemoved.attempts.push(label + " razor@" + ticksStr + " err: " + eRz.toString()); return false; }
-            }
-            var qeV = qeSeq.getVideoTrackAt(0);
-            var qeA = qeSeq.getAudioTrackAt(0);
-            if (qeV) { razorTrack(qeV, startTicks, "V1"); razorTrack(qeV, endTicks, "V1"); }
-            if (qeA) { razorTrack(qeA, startTicks, "A1"); razorTrack(qeA, endTicks, "A1"); }
-            // Now remove video clips fully inside [rangeStart, rangeEnd].
-            var vTrack = seq.videoTracks[0];
-            if (vTrack) {
-              for (var vi = vTrack.clips.numItems - 1; vi >= 0; vi--) {
-                var vc = vTrack.clips[vi];
-                var vs = __ticksToSeconds(vc.start.ticks);
-                var ve = __ticksToSeconds(vc.end.ticks);
-                if (vs >= rangeStart && ve <= rangeEnd) {
-                  try { vc.remove(false, false); tlRemoved.videoClipsRemoved++; } catch(eVc) {}
-                }
-              }
-            }
-            var aTrack = seq.audioTracks[0];
-            if (aTrack) {
-              for (var ai = aTrack.clips.numItems - 1; ai >= 0; ai--) {
-                var ac = aTrack.clips[ai];
-                var as = __ticksToSeconds(ac.start.ticks);
-                var ae = __ticksToSeconds(ac.end.ticks);
-                if (as >= rangeStart && ae <= rangeEnd) {
-                  try { ac.remove(false, false); tlRemoved.audioClipsRemoved++; } catch(eAc) {}
-                }
-              }
-            }
-            timelineResult = tlRemoved;
-          } catch(eTl) { timelineResult = { error: eTl.toString() }; }
-          ` : ""}
-
-          return __finalizeDestructive({
-            trackIndex: ${args.track_index},
-            range: { startSeconds: rangeStart, endSeconds: rangeEnd },
-            partialOverlap: partial,
-            captionsBefore: captionsBefore,
-            captionsAfter: captionsAfter,
-            removedCount: removedCaptions.length,
-            readBackOK: readBackOK,
-            removedCaptions: removedCaptions,
-            timelineRemoval: timelineResult
-          }, ${autoSave ? "true" : "false"});
-        `);
-        return sendCommand(script, bridgeOptions);
-      },
-    },
-
-    delete_filler_words: {
-      description:
-        "Delete caption clips whose text is purely a filler word (\"ơ\", \"ừm\", \"uh\", \"um\", etc.). Orchestrator (Sprint 4, B0-5 from docs/plans/BACKLOG.md): iterates back-to-front, matches each caption text against a default Vietnamese+English filler set (caller can override via `filler_patterns`). " +
-        "Match policy: by default the WHOLE caption text must equal a filler (after trim + optional case-fold). For more aggressive cleanup, set `match_mode='contains'` to delete any caption that contains a filler word anywhere. Set `also_remove_timeline_clips=true` to also razor+remove timeline clips on V1/A1 covering each removed caption's time range.",
-      parameters: {
-        type: "object" as const,
-        properties: {
-          track_index: { type: "number", description: "Caption track index (0-based)" },
-          filler_patterns: {
-            type: "array",
-            description: "Override filler word list. Default: [\"ơ\",\"ờ\",\"ừm\",\"ừ\",\"à\",\"uhm\",\"uh\",\"um\",\"er\",\"ah\",\"hmm\",\"eh\"]",
-          },
-          match_mode: {
-            type: "string",
-            enum: ["exact", "contains"],
-            description: "'exact' (default) — whole caption text equals a filler. 'contains' — caption text contains a filler substring (more aggressive).",
-          },
-          case_insensitive: { type: "boolean", description: "Case-insensitive match. Default true." },
-          also_remove_timeline_clips: { type: "boolean", description: "If true, also razor+remove timeline clips on V1/A1 in each removed caption's range. Default false." },
-          auto_save: { type: "boolean", description: "If true, call app.project.save() after removal. Default false." },
-        },
-        required: ["track_index"],
-      },
-      handler: async (args: {
-        track_index: number;
-        filler_patterns?: string[];
-        match_mode?: string;
-        case_insensitive?: boolean;
-        also_remove_timeline_clips?: boolean;
-        auto_save?: boolean;
-      }) => {
-        const fillers = (args.filler_patterns && args.filler_patterns.length > 0)
-          ? args.filler_patterns
-          : ["ơ", "ờ", "ừm", "ừ", "à", "uhm", "uh", "um", "er", "ah", "hmm", "eh"];
-        const mode = args.match_mode === "contains" ? "contains" : "exact";
-        const caseInsensitive = args.case_insensitive !== false;
-        const removeTimeline = args.also_remove_timeline_clips === true;
-        const autoSave = args.auto_save === true;
-        const fillersJSON = JSON.stringify(fillers.map((s) => s.toString()));
-        const script = buildToolScript(`
-          var seq = app.project.activeSequence;
-          if (!seq) return __error("No active sequence");
-          if (typeof seq.captionTracks === "undefined" || !seq.captionTracks) {
-            return __error("No caption tracks in this sequence");
-          }
-          if (${args.track_index} < 0 || ${args.track_index} >= seq.captionTracks.numTracks) {
-            return __error("track_index out of range (have " + seq.captionTracks.numTracks + " tracks)");
-          }
-          var track = seq.captionTracks[${args.track_index}];
-          if (!track || !track.clips) return __error("Track has no clips");
-
-          var fillers = ${fillersJSON};
-          var mode = "${mode}";
-          var caseInsensitive = ${caseInsensitive ? "true" : "false"};
-          var caseFold = caseInsensitive ? function(s){return s.toLowerCase();} : function(s){return s;};
-          var foldedFillers = [];
-          for (var fi = 0; fi < fillers.length; fi++) foldedFillers.push(caseFold(fillers[fi]));
-
-          var captionsBefore = track.clips.numItems;
-          var removedCaptions = [];
-          var removedRanges = [];
-          for (var i = track.clips.numItems - 1; i >= 0; i--) {
-            var c = track.clips[i];
-            var raw = (c.name || "").replace(/^\\s+|\\s+$/g, ""); // ES3-safe trim
-            var text = caseFold(raw);
-            var isFiller = false;
-            if (mode === "exact") {
-              for (var ei = 0; ei < foldedFillers.length; ei++) {
-                if (text === foldedFillers[ei]) { isFiller = true; break; }
-              }
-            } else {
-              for (var ci = 0; ci < foldedFillers.length; ci++) {
-                if (text.indexOf(foldedFillers[ci]) !== -1) { isFiller = true; break; }
-              }
-            }
-            if (isFiller) {
-              var s = __ticksToSeconds(c.start.ticks);
-              var e = __ticksToSeconds(c.end.ticks);
-              try {
-                c.remove(false, false);
-                removedCaptions.push({ originalIndex: i, text: raw, startSeconds: s, endSeconds: e });
-                removedRanges.push({ startSeconds: s, endSeconds: e });
-              } catch(eR) {
-                removedCaptions.push({ originalIndex: i, text: raw, error: eR.toString() });
-              }
-            }
-          }
-          var captionsAfter = track.clips.numItems;
-
-          var timelineResult = null;
-          ${removeTimeline ? `
-          if (removedRanges.length > 0) {
-            try {
-              app.enableQE();
-              var qeSeq = qe.project.getActiveSequence();
-              var tlRemoved = { videoClipsRemoved: 0, audioClipsRemoved: 0 };
-              var qeV = qeSeq.getVideoTrackAt(0);
-              var qeA = qeSeq.getAudioTrackAt(0);
-              for (var ri = 0; ri < removedRanges.length; ri++) {
-                var rng = removedRanges[ri];
-                var st = __secondsToTicks(rng.startSeconds).toString();
-                var et = __secondsToTicks(rng.endSeconds).toString();
-                try { if (qeV) { qeV.razor(st); qeV.razor(et); } } catch(eRz1) {}
-                try { if (qeA) { qeA.razor(st); qeA.razor(et); } } catch(eRz2) {}
-              }
-              // Remove clips fully inside any removed range.
-              function inAnyRange(s, e) {
-                for (var k = 0; k < removedRanges.length; k++) {
-                  if (s >= removedRanges[k].startSeconds && e <= removedRanges[k].endSeconds) return true;
-                }
-                return false;
-              }
-              var vTrack = seq.videoTracks[0];
-              if (vTrack) {
-                for (var vi = vTrack.clips.numItems - 1; vi >= 0; vi--) {
-                  var vc = vTrack.clips[vi];
-                  var vs = __ticksToSeconds(vc.start.ticks);
-                  var ve = __ticksToSeconds(vc.end.ticks);
-                  if (inAnyRange(vs, ve)) { try { vc.remove(false, false); tlRemoved.videoClipsRemoved++; } catch(eVc) {} }
-                }
-              }
-              var aTrack = seq.audioTracks[0];
-              if (aTrack) {
-                for (var ai = aTrack.clips.numItems - 1; ai >= 0; ai--) {
-                  var ac = aTrack.clips[ai];
-                  var as = __ticksToSeconds(ac.start.ticks);
-                  var ae = __ticksToSeconds(ac.end.ticks);
-                  if (inAnyRange(as, ae)) { try { ac.remove(false, false); tlRemoved.audioClipsRemoved++; } catch(eAc) {} }
-                }
-              }
-              timelineResult = tlRemoved;
-            } catch(eTl) { timelineResult = { error: eTl.toString() }; }
-          }
-          ` : ""}
-
-          return __finalizeDestructive({
-            trackIndex: ${args.track_index},
-            mode: mode,
-            caseInsensitive: caseInsensitive,
-            fillerPatterns: fillers,
-            captionsBefore: captionsBefore,
-            captionsAfter: captionsAfter,
-            removedCount: removedCaptions.length,
-            removedCaptions: removedCaptions,
-            timelineRemoval: timelineResult
-          }, ${autoSave ? "true" : "false"});
         `);
         return sendCommand(script, bridgeOptions);
       },

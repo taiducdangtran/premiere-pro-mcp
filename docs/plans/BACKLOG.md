@@ -1,8 +1,8 @@
-# BACKLOG — Actionable feature work (cập nhật 2026-05-23, sau v1.2.51)
+# BACKLOG — Actionable feature work (cập nhật 2026-05-23, sau v1.2.53 revert)
 
 > **Cách đọc:** đây là DANH MỤC việc CHƯA làm. Item nào ship thì xoá khỏi đây + thêm vào [DONE.md](DONE.md). Item bị Adobe API chặn thì chuyển sang [../bugs/BLOCKED.md](../bugs/BLOCKED.md). Lịch sử chi tiết của từng plan gốc nằm trong [`archive/`](archive/).
 
-**Tool count hiện tại:** 456 (sau v1.2.51).
+**Tool count hiện tại:** 456 (v1.2.52 ship +3 caption orchestrator, v1.2.53 revert sau verify-live phát hiện BLOCKER → 459 → 456).
 
 ---
 
@@ -49,27 +49,19 @@ Mỗi suite gồm 4-6 tool. Khi build cần spike API trước trên Premiere 26
 
 **Workaround đã có sẵn:** auto-ducking use case ĐÃ COVER bởi [`finalize_audio_chain`](../../src/tools/audio.ts) (v1.2.49) — dùng CLIP-level Volume keyframe thay vì track mixer. Clip-level audio (`set_clip_volume`, keyframes) vẫn full work. Xem [BLOCKED.md](../bugs/BLOCKED.md) §"Audio Mixer + Essential Sound API gone".
 
-### ~~B0-5. Text-based Editing~~ → 3/3 orchestrator SHIPPED v1.2.52 (2026-05-23)
+### ~~B0-5. Text-based Editing~~ → MOVED to [../bugs/BLOCKED.md](../bugs/BLOCKED.md) (v1.2.52 REVERTED in v1.2.53)
 
-3 orchestrator shipped trên caption framework: `find_in_captions`, `delete_caption_range`, `delete_filler_words`. Tool count 456 → 459. `cut_at_word_boundary` defer (caption clips là sentence-level, không phải word-level — cần caller import Whisper JSON với word timing).
+**Verify-live 2026-05-23 trên Premiere 26.2.2 phát hiện BLOCKER:** spike batch (2026-05-23 sáng) check "framework có sẵn" chỉ ở mức code-existence, KHÔNG live-probe. Khi verify v1.2.52 orchestrator bằng `/tmp/v1252-verify-captions.srt` → `seq.captionTracks` typeof `"undefined"`, `seq.createCaptionTrack` zombie (returns truthy, không tạo gì enumerable), sequence chỉ còn 4 collection: audioTracks/markers/projectItem/videoTracks.
 
-Chi tiết [DONE.md](DONE.md) v1.2.52.
+**Result:**
+- v1.2.52 3 orchestrator (`find_in_captions`, `delete_caption_range`, `delete_filler_words`) REVERTED ở v1.2.53. Tool count 459 → 456.
+- Framework cũ (`get_captions`, `add/update/remove_caption`, `create_caption_track`, `get_caption_tracks`) — wrappers kept nhưng add honest-fail guard cho `seq.captionTracks === undefined`. Trên 26.2.2 tất cả return error/warning instead of silent misbehavior.
+- `import_captions` / `export_captions` may still work (use `seq.importCaptionFile/exportCaptionFile` directly) — không re-verified.
+- Framework may still work trên 25.4 — untested (user chose to stay on 26.2.2).
 
-### ~~B0-5 historical plan~~ (đã ship)
+Xem [BLOCKED.md](../bugs/BLOCKED.md) §"Caption track collection API gone" + [DONE.md](DONE.md) v1.2.53 revert entry.
 
-**Spike 2026-05-23 trên Premiere 26.2.2:**
-
-| Tool | Status |
-|---|---|
-| `get_transcript_with_timecodes` | ✅ ALREADY EXISTS — [`get_captions`](../../src/tools/captions.ts#L119) trả text + startSeconds + endSeconds per caption clip |
-| `delete_transcript_range` | 🟢 **ACTIONABLE ORCHESTRATOR** — compose `get_captions` (lọc range) + `remove_caption` + `remove_from_timeline` |
-| `delete_filler_words` | 🟢 **ACTIONABLE ORCHESTRATOR** — compose `get_captions` (regex match `^(ơ|ừm|ờ|à|uh|um)\\.?$`) + `remove_caption` + ripple |
-| `find_in_transcript` | 🟢 **ACTIONABLE ORCHESTRATOR** — compose `get_captions` + regex/substring match → return matched positions |
-| `cut_at_word_boundary` | 🟡 PARTIAL — caption clips là SENTENCE-level, không phải WORD-level. Cần caller import transcript có word-level timing (từ Whisper/Speech-to-Text JSON) thay vì dùng Premiere transcript |
-
-**Framework có sẵn:** [`captions.ts`](../../src/tools/captions.ts) đã có `create_caption_track`, `add/update/remove_caption`, `get_caption_tracks`, `transcribe_sequence`, `import_captions`, `export_captions`.
-
-**Còn 3-4 orchestrator actionable** — ~1 ngày build. Caveat: chỉ work khi sequence có caption track (`create_caption_track` trước HOẶC import .srt/.vtt).
+**Lesson learned:** spike-first không đủ nếu chỉ check code existence — phải live-probe cả framework có sẵn lẫn tool mới. Đã áp dụng pattern này lên các BLOCKED khác (B0-1/B0-4/B0-6) nhưng B0-5 trượt vì "framework đã có v1.x". Memo: verify-live PHẢI là gate trước khi đếm tool count tăng.
 
 ### ~~B0-6. Time Remapping~~ → MOVED to [../bugs/BLOCKED.md](../bugs/BLOCKED.md)
 
@@ -132,21 +124,21 @@ Chunk 73 TGLT project (~280 word/chunk), embeddings all-MiniLM-L6-v2 384-dim, hy
 
 ## Khuyến nghị thứ tự build (cập nhật 2026-05-23 sau 4 spike batch)
 
-### Tóm tắt sau spike
+### Tóm tắt sau spike + verify-live (2026-05-23)
 - ❌ B0-6 Time Remapping → BLOCKED (5/5 tool gone trừ Optical Flow đã có)
 - ❌ B0-1 Multicam → BLOCKED (4/4 tool gone, không có UI command fallback)
 - ❌ B0-4 Audio Mixer → BLOCKED (6/6 tool gone, workaround `finalize_audio_chain` đã có)
 - 🟡 B0-2 Masking → 5/6 BLOCKED, 1 actionable (`apply_track_matte_key`)
 - ✅ B0-3 Chroma Key → 4/5 ALREADY EXISTS, 1/5 BLOCKED (frame export zombie)
-- 🟢 B0-5 Text-based → caption framework có sẵn, 3 orchestrator actionable
+- ❌ B0-5 Text-based → BLOCKED v1.2.53 (verify-live phát hiện `seq.captionTracks` undefined trên 26.2.2; v1.2.52 reverted)
 
 ### Actionable items thật còn lại
 1. **`apply_track_matte_key`** wrapper (B0-2) — ~0.5 ngày. ROI thấp-trung bình.
-2. **3 orchestrator text-based** (B0-5: `delete_caption_range`, `delete_filler_words`, `find_in_captions`) — ~1 ngày. ROI cao cho text-based workflow.
-3. **B1-1 + B1-2 + B1-3** robustness — ~1 ngày. Không tăng tool count, tăng tin cậy.
-4. **B1-4 → B1-7** — robustness tiếp theo (resilientFetch, falErrorParser, binary chunk). ~0.5-1 ngày.
+2. **B1-1 + B1-2 + B1-3** robustness — ~1 ngày. Không tăng tool count, tăng tin cậy.
+3. **B1-4 → B1-7** — robustness tiếp theo (resilientFetch, falErrorParser, binary chunk). ~0.5-1 ngày.
 
-### Bài học (đã ghi nhận sau 4 spike)
-- **Adobe ExtendScript surface trên 26.2.2 nhỏ hơn nhiều plan.md gốc assume.** Track-level audio mixer, multicam, time-remap keyframe, custom mask, frame export — đều rút.
+### Bài học (đã ghi nhận sau 4 spike + B0-5 verify-live revert)
+- **Adobe ExtendScript surface trên 26.2.2 nhỏ hơn nhiều plan.md gốc assume.** Track-level audio mixer, multicam, time-remap keyframe, custom mask, frame export, **caption track collection** — đều rút.
 - **Pattern spike-first đáng đầu tư:** 15-30 phút probe API surface tiết kiệm 1-2 ngày code dead-end.
-- **Hướng tăng giá trị KHÔNG bị BLOCK:** (a) orchestrator compose từ tool có sẵn, (b) robustness/tooling improvements, (c) effect wrapper mở rộng. Tránh: API surface mới Adobe chưa expose.
+- **Spike code-existence ≠ verify-live.** B0-5 (v1.2.52 → revert v1.2.53) — spike check "framework có sẵn từ v1.x" nhưng không live-probe trên 26.2.2 → orchestrator ship rồi mới phát hiện framework cũng dead. Verify-live PHẢI là gate trước khi count +tool.
+- **Hướng tăng giá trị KHÔNG bị BLOCK:** (a) orchestrator compose từ tool **đã verify-live**, (b) robustness/tooling improvements, (c) effect wrapper mở rộng. Tránh: API surface mới Adobe chưa expose.

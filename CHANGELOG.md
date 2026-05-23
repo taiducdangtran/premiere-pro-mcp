@@ -4,7 +4,27 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.2.52] - 2026-05-23 — Sprint 4 / B0-5: 3 caption orchestrator wrappers (text-based editing)
+## [1.2.53] - 2026-05-23 — B0-5 BLOCKED revert: remove 3 caption orchestrator + degrade framework with honest-fail guards
+
+Verify-live gate cho v1.2.52 (caption orchestrators shipped earlier same day) hit BLOCKER: trên Premiere 26.2.2 sequence DOM CHỈ còn 4 enumerable collection (`audioTracks`, `markers`, `projectItem`, `videoTracks`). `seq.captionTracks` typeof `"undefined"`. `seq.createCaptionTrack` zombie (returns truthy, không tạo gì enumerable). Reproduced live với `/tmp/v1252-verify-captions.srt` 8 caption → `create_caption_track` returned `{created:true, captionTracksBefore:0, captionTracksAfter:0}`; `find_in_captions(0, "Karofi")` returned `"No caption tracks in this sequence"` (guard short-circuit). User chose: BLOCKED.md + revert + degrade framework (not 25.4 probe).
+
+### Removed
+
+- **`find_in_captions`**, **`delete_caption_range`**, **`delete_filler_words`** ([src/tools/captions.ts](src/tools/captions.ts)) — all 3 depended on `seq.captionTracks[i].clips` enumeration which can't happen on 26.2.2. Reverting cleaner than shipping wrappers that always honest-fail on the current host.
+
+### Changed
+
+- **`create_caption_track`** ([src/tools/captions.ts](src/tools/captions.ts)) — added zombie-detection: when `seq.captionTracks` undefined OR `captionTracksAfter===0 && captionTracksBefore===0` after `seq.createCaptionTrack` returns truthy, surfaces `created:false, apiAvailable:false, zombieDetected:true, warning:"Caption track collection API gone..."` instead of falsely claiming success. May still report `created:true` on Premiere 25.4 if the underlying API works there.
+- **`update_caption`**, **`remove_caption`** ([src/tools/captions.ts](src/tools/captions.ts)) — added honest-fail guard for `typeof seq.captionTracks === "undefined"` before indexing. Previously would TypeError; now returns clear actionable error pointing to UI workaround.
+
+### Notes
+
+- Tool count: 459 → 456 (test assertion bumped back). 3 caption modules deleted; 1 minimum from `getCaptionTools` assertion remains met (still 8 caption tools).
+- `get_captions`, `add_caption`, `get_caption_tracks` — already had guards (Bug #44 / #45 pre-existing); behavior unchanged. `transcribe_sequence` already had `seq.transcribe` guard (Bug #64). `import_captions` / `export_captions` use separate `seq.importCaptionFile` / `seq.exportCaptionFile` methods — not re-verified on 26.2.2, kept as-is.
+- BLOCKED.md entry added: §"Caption track collection API gone — verified Premiere 26.2.2 verify-live 2026-05-23 (post v1.2.52)".
+- Lesson: spike-first pass earlier today verified existing framework "đã có v1.x" by code existence, NOT live-probe. B0-5 slipped through because of that — same code that worked on 25.4 when it shipped is now dead on 26.2.2. Future spikes must include a 30-second live API-presence probe for any framework dependency, even when the wrapper code already exists.
+
+## [1.2.52] - 2026-05-23 — Sprint 4 / B0-5: 3 caption orchestrator wrappers (text-based editing) — REVERTED in 1.2.53
 
 Plan source: [docs/plans/BACKLOG.md](docs/plans/BACKLOG.md) §B0-5 after batch spike 2026-05-23 confirmed the caption framework in [captions.ts](src/tools/captions.ts) is already shipped (`get_captions` / `create_caption_track` / `add/update/remove_caption` / `transcribe_sequence` / `import/export_captions`). The remaining "text-based editing" workflow items become orchestrators on top of that framework — read caption clips, filter by predicate, call `remove(false, false)` back-to-front, optionally razor+ripple matching timeline clips.
 
