@@ -43,9 +43,9 @@ một bộ năng lực dựng video hoàn chỉnh — và dễ bổ sung mảnh 
    └────────────────┘
 ```
 
-## Danh mục skill (21)
+## Danh mục skill (22)
 
-### Lớp 1 — Hub + Style + Khâu chính (14 skill)
+### Lớp 1 — Hub + Style + Khâu chính (15 skill)
 
 | Skill | Lớp | Nhiệm vụ |
 |---|---|---|
@@ -63,6 +63,7 @@ một bộ năng lực dựng video hoàn chỉnh — và dễ bổ sung mảnh 
 | `tglt-export-delivery` | Khâu 8b | Render 16:9 + bản dọc 9:16 |
 | `tglt-asset-library` | Asset | Tra cứu catalog MOGRT/SFX/LUT/overlay |
 | `tglt-ae-from-idea` | Asset | Build MOGRT mới qua AE-MCP từ ý tưởng tiếng Việt |
+| `tglt-effects-palette` | Khâu 5c | 10 nhóm effect (Mosaic, Echo, Posterize, Basic 3D, Track Matte, Flip, Noise, Wipe reveal, Timecode…) |
 
 ### Lớp 2 — Rescue + Reference + QC (7 skill, ship 2026-05-24 Phase A của B5 roadmap)
 
@@ -88,7 +89,7 @@ một bộ năng lực dựng video hoàn chỉnh — và dễ bổ sung mảnh 
 
 - Skill thật: `premiere-pro-mcp/.claude/skills/tglt-*` (versioned bằng git).
 - Symlink global: `~/.claude/skills/tglt-*` → dùng được ở mọi workspace.
-- `tglt-asset-library` trỏ về `MOGRT and Library/skill/` (gần catalog dữ liệu).
+- `tglt-asset-library` — SKILL.md trong repo; symlink global trỏ vào repo (không còn phụ thuộc /Volumes/Hi).
 
 ## Mở rộng — thêm mảnh ghép mới
 

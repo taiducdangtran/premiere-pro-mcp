@@ -590,5 +590,78 @@ export function getMediaTools(bridgeOptions: BridgeOptions) {
         return sendCommand(script, bridgeOptions);
       },
     },
+
+    // ─── B5-B Compose tool (v1.2.63) ─────────────────────────────────────────
+
+    batch_relink_media: {
+      description:
+        "Compose tool (v1.2.63 B5-B): relink multiple offline items by replacing a root path prefix. " +
+        "Finds all project items whose mediaPath starts with `old_root`, then calls changeMediaPath replacing `old_root` with `new_root`. " +
+        "Optional `pattern` filters which items to relink (substring match on mediaPath). " +
+        "Useful when moving a project between machines or drives — run once with the old drive path and new drive path.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          old_root: {
+            type: "string",
+            description: "Old path prefix to match and replace (e.g. '/Volumes/OldDrive/Project')",
+          },
+          new_root: {
+            type: "string",
+            description: "New path prefix to substitute in (e.g. '/Volumes/NewDrive/Project')",
+          },
+          pattern: {
+            type: "string",
+            description: "Optional substring filter on mediaPath — only relink items matching this (e.g. '.mp4', 'Interview'). Omit to relink all items under old_root.",
+          },
+          dry_run: {
+            type: "boolean",
+            description: "If true, report what would be relinked without actually changing paths (default false)",
+          },
+        },
+        required: ["old_root", "new_root"],
+      },
+      handler: async (args: { old_root: string; new_root: string; pattern?: string; dry_run?: boolean }) => {
+        const pattern = args.pattern ?? "";
+        const dryRun = args.dry_run === true;
+        const script = buildToolScript(`
+          var oldRoot = "${escapeForExtendScript(args.old_root)}";
+          var newRoot = "${escapeForExtendScript(args.new_root)}";
+          var filterPattern = "${escapeForExtendScript(pattern)}";
+          var dryRun = ${dryRun};
+
+          var results = [];
+          var rootItem = app.project.rootItem;
+
+          function processItem(item) {
+            if (!item) return;
+            if (item.type === ProjectItemType.CLIP) {
+              var mp = item.getMediaPath ? item.getMediaPath() : "";
+              if (mp && mp.indexOf(oldRoot) === 0) {
+                if (!filterPattern || mp.indexOf(filterPattern) !== -1) {
+                  var newPath = newRoot + mp.substring(oldRoot.length);
+                  var relinked = false;
+                  if (!dryRun) {
+                    try { relinked = item.changeMediaPath(newPath, true); }
+                    catch(e) { relinked = false; }
+                  }
+                  results.push({ name: item.name, oldPath: mp, newPath: newPath, relinked: dryRun ? "dry_run" : relinked });
+                }
+              }
+            }
+            if (item.children) {
+              for (var i = 0; i < item.children.numItems; i++) {
+                processItem(item.children[i]);
+              }
+            }
+          }
+
+          processItem(rootItem);
+          return __result({ dryRun: dryRun, matched: results.length, results: results });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
   };
 }

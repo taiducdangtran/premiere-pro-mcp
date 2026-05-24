@@ -127,6 +127,8 @@ async function pollForResponse(
   const start = Date.now();
 
   return new Promise((resolve, reject) => {
+    let parseAttempt = 0;
+
     const check = () => {
       if (existsSync(resFile)) {
         try {
@@ -134,6 +136,12 @@ async function pollForResponse(
           const result = JSON.parse(raw) as CommandResult;
           resolve(result);
         } catch (e) {
+          // CEP writer may be mid-write (partial file). Single retry after 50ms.
+          if (parseAttempt === 0) {
+            parseAttempt++;
+            setTimeout(check, 50);
+            return;
+          }
           resolve({
             success: false,
             error: `Failed to parse response: ${e instanceof Error ? e.message : String(e)}`,

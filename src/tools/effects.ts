@@ -2471,8 +2471,9 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
 
     apply_mc_look: {
       description:
-        "Editor-feedback wrapper (v1.2.43, P0 from docs/plans/archive/editor-feedback-2026-05.md): the MC color + skin pipeline TGLT editors run on every Style B (presenter) video. Single atomic ExtendScript: applies Lumetri Color to the adjustment layer if not already present, writes the Creative-section preset for the chosen `intensity` (subtle / normal / strong) plus a slight warm `Tint Balance` when `preserve_warmth`, then loops over `mc_clip_ids` and inlines the Camera Blur skin-smoothing chain. " +
-        "Limitations: does NOT set the HSL Secondary key range (hue/sat/lum picker) — Adobe exposes no DOM API for the color picker, so editors still pick the skin hue range manually in the Lumetri UI before running this tool. The Lumetri Creative + Tint Balance values land on the adjustment layer; skin smoothing lands on the MC clips themselves (per-clip Camera Blur).",
+        "Editor-feedback wrapper (v1.2.43, extended v1.2.63 B4-1): the MC color + skin pipeline TGLT editors run on every Style B (presenter) video. Single atomic ExtendScript: applies Lumetri Color to the adjustment layer if not already present, writes the Creative-section preset for the chosen `intensity` (subtle / normal / strong) plus a slight warm `Tint Balance` when `preserve_warmth`, then loops over `mc_clip_ids` and inlines the Camera Blur skin-smoothing chain. " +
+        "v1.2.63 additions: `add_detail_pass` (default true) chains Unsharp Mask with high threshold after Camera Blur to recover detail on eyes/lips/hair without sharpening smooth skin; `add_vignette` (default false) writes a subtle Lumetri Vignette on the adjustment layer. Re-apply guard: if Camera Blur already exists on a MC clip, mutates the Percent Blur value instead of stacking a duplicate. " +
+        "Limitations: does NOT set the HSL Secondary key range (hue/sat/lum picker) — Adobe exposes no DOM API for the color picker, so editors still pick the skin hue range manually in the Lumetri UI before running this tool. The Lumetri Creative + Tint Balance values land on the adjustment layer; skin smoothing lands on the MC clips themselves (per-clip Camera Blur + optional Unsharp Mask).",
       parameters: {
         type: "object" as const,
         properties: {
@@ -2498,6 +2499,14 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
             type: "number",
             description: "Camera Blur Percent Blur for the skin smoothing pass (0-100, default 20). Mirrors the apply_skin_tone_smoothing default — keep low to retain detail.",
           },
+          add_detail_pass: {
+            type: "boolean",
+            description: "If true (default), chains Unsharp Mask (Amount=70, Radius=1.5, Threshold=20) after Camera Blur on each MC clip to recover micro-detail on eyes/lips/hair. High threshold prevents sharpening smooth skin areas. Set false to skip.",
+          },
+          add_vignette: {
+            type: "boolean",
+            description: "If true, writes a subtle Lumetri Vignette (Amount=-1.0, Midpoint=50) on the adjustment layer to focus attention on the MC. Default false.",
+          },
         },
         required: ["adjustment_layer_id"],
       },
@@ -2507,10 +2516,14 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
         intensity?: "subtle" | "normal" | "strong";
         preserve_warmth?: boolean;
         skin_smoothing_intensity?: number;
+        add_detail_pass?: boolean;
+        add_vignette?: boolean;
       }) => {
         const intensity = args.intensity ?? "normal";
         const preserveWarmth = args.preserve_warmth !== false;
         const smoothingIntensity = args.skin_smoothing_intensity ?? 20;
+        const addDetailPass = args.add_detail_pass !== false;
+        const addVignette = args.add_vignette === true;
         const mcClipIds = args.mc_clip_ids ?? [];
 
         // Look preset table — derived from the editor-feedback plan (P0 #1).
@@ -2564,6 +2577,12 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
           setLumetri(43, "Saturation", ${preset.saturation}, "saturation");
           if (${tintBalance} !== 0) setLumetri(45, "Tint Balance", ${tintBalance}, "tint_balance");
 
+          // Step 2b — optional Vignette on adjustment layer (B4-1 add_vignette).
+          if (${addVignette}) {
+            setLumetri(110, "Amount",   -1.0, "vignette_amount");
+            setLumetri(111, "Midpoint", 50,   "vignette_midpoint");
+          }
+
           // Step 3 — per-MC-clip skin smoothing (inline Camera Blur, mirrors apply_skin_tone_smoothing).
           var mcIds = ${mcIdsLiteral};
           var smoothing = ${smoothingIntensity};
@@ -2599,7 +2618,32 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
               }
               break;
             }
-            mcResults.push({ nodeId: mid, clipName: mcClip.name, smoothed: blurSet, addedCameraBlur: !hadCamBlur, percentBlur: smoothing });
+            // Step 3b — optional Unsharp Mask detail pass (B4-1 add_detail_pass).
+            // High threshold (~20) prevents sharpening flat skin; recovers eyes/lips/hair.
+            var detailApplied = false;
+            if (${addDetailPass}) {
+              var hadUnsharp = false;
+              for (var uk = 0; uk < mcClip.components.numItems; uk++) {
+                if (mcClip.components[uk].displayName === "Unsharp Mask") { hadUnsharp = true; break; }
+              }
+              if (!hadUnsharp) {
+                var unsharpEff = qe.project.getVideoEffectByName("Unsharp Mask");
+                if (unsharpEff && unsharpEff.name) qeMC.addVideoEffect(unsharpEff);
+              }
+              for (var uj = 0; uj < mcClip.components.numItems; uj++) {
+                var uc = mcClip.components[uj];
+                if (uc.displayName !== "Unsharp Mask") continue;
+                for (var up = 0; up < uc.properties.numItems; up++) {
+                  var uprop = uc.properties[up];
+                  if (uprop.displayName === "Amount")    { try { uprop.setValue(70,  true); } catch(e){} }
+                  if (uprop.displayName === "Radius")    { try { uprop.setValue(1.5, true); } catch(e){} }
+                  if (uprop.displayName === "Threshold") { try { uprop.setValue(20,  true); detailApplied = true; } catch(e){} }
+                }
+                break;
+              }
+            }
+
+            mcResults.push({ nodeId: mid, clipName: mcClip.name, smoothed: blurSet, addedCameraBlur: !hadCamBlur, percentBlur: smoothing, detailPass: detailApplied });
           }
 
           return __result({
@@ -2607,6 +2651,8 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
             adjustmentLayer: { nodeId: adjResult.clip.nodeId, clipName: adjClip.name },
             intensity: "${intensity}",
             preserveWarmth: ${preserveWarmth},
+            addDetailPass: ${addDetailPass},
+            addVignette: ${addVignette},
             lumetriChanges: lumetriChanges,
             mcClipsSmoothed: mcResults.filter ? mcResults.filter(function(r){return r.smoothed;}).length : mcResults.length,
             mcClipsAttempted: mcIds.length,
@@ -9930,5 +9976,245 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
         return sendCommand(script, bridgeOptions);
       },
     },
+
+    // ─── B5-B Compose tools (v1.2.63) ────────────────────────────────────────
+
+    rescue_exposure: {
+      description:
+        "Compose tool (v1.2.63 B5-B): quick exposure rescue for a single clip. " +
+        "Applies Lumetri Color Basic Correction delta — direction 'over' pulls back blown highlights (Exposure -0.5 to -1.5, Highlights -30, Whites -20); " +
+        "direction 'under' lifts crushed shadows (Exposure +0.5 to +1.5, Shadows +30, Blacks +15). " +
+        "Strength 'light'=half-delta, 'normal'=full delta (default), 'strong'=1.5× delta. " +
+        "If Lumetri not present, applies it first. Safe to run multiple times — subsequent runs overwrite same properties.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          clip_id: { type: "string", description: "Node ID of the clip to rescue" },
+          direction: {
+            type: "string",
+            enum: ["over", "under"],
+            description: "'over' = overexposed/blown highlights; 'under' = underexposed/crushed shadows",
+          },
+          strength: {
+            type: "string",
+            enum: ["light", "normal", "strong"],
+            description: "Correction strength — 'normal' (default) covers most cases; 'strong' for heavily clipped footage",
+          },
+        },
+        required: ["clip_id", "direction"],
+      },
+      handler: async (args: { clip_id: string; direction: "over" | "under"; strength?: string }) => {
+        const s = args.strength ?? "normal";
+        const mult = s === "light" ? 0.5 : s === "strong" ? 1.5 : 1.0;
+        const isOver = args.direction === "over";
+        const exposure   = isOver ? -0.8 * mult :  0.8 * mult;
+        const highlights = isOver ? -30  * mult :  0;
+        const whites     = isOver ? -20  * mult :  0;
+        const shadows    = isOver ?  0          :  30 * mult;
+        const blacks     = isOver ?  0          :  15 * mult;
+
+        const script = buildToolScript(`
+          app.enableQE();
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("No active sequence (QE)");
+          var res = __findClip("${escapeForExtendScript(args.clip_id)}");
+          if (!res) return __error("Clip not found");
+          if (res.trackType !== "video") return __error("rescue_exposure is video-only");
+          var clip = res.clip;
+          var qeClip = __getQEClip(res);
+          if (!qeClip) return __error("QE clip not found");
+
+          var lumetri = null;
+          for (var i = 0; i < clip.components.numItems; i++) {
+            if (clip.components[i].displayName === "Lumetri Color") { lumetri = clip.components[i]; break; }
+          }
+          if (!lumetri) {
+            var lEff = qe.project.getVideoEffectByName("Lumetri Color");
+            if (!lEff || !lEff.name) return __error("Lumetri Color not available");
+            qeClip.addVideoEffect(lEff);
+            for (var j = 0; j < clip.components.numItems; j++) {
+              if (clip.components[j].displayName === "Lumetri Color") { lumetri = clip.components[j]; break; }
+            }
+          }
+          if (!lumetri) return __error("Lumetri Color applied but not readable");
+
+          // Basic Correction indices (verified by color_correct tool):
+          // 1=Exposure, 2=Contrast, 3=Highlights, 4=Shadows, 5=Whites, 6=Blacks
+          var changes = {};
+          function setBC(idx, name, value) {
+            if (lumetri.properties[idx] && lumetri.properties[idx].displayName === name) {
+              try { lumetri.properties[idx].setValue(value, true); changes[name] = value; }
+              catch(e) { changes[name] = "err:" + e; }
+            }
+          }
+          setBC(1,  "Exposure",   ${exposure});
+          setBC(3,  "Highlights", ${highlights});
+          setBC(5,  "Whites",     ${whites});
+          setBC(4,  "Shadows",    ${shadows});
+          setBC(6,  "Blacks",     ${blacks});
+
+          return __result({ clipName: clip.name, direction: "${args.direction}", strength: "${s}", changes: changes });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
+    smooth_judder: {
+      description:
+        "Compose tool (v1.2.63 B5-B): reduce motion judder on a clip by combining frame interpolation + light pixel motion blur. " +
+        "Sets Time Interpolation to Optical Flow (smooth motion from low-fps footage) and optionally adds Pixel Motion Blur " +
+        "for natural-looking motion blur on fast-moving content. Use on slow-motion footage that looks choppy, or drone footage with micro-jitter.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          clip_id: { type: "string", description: "Node ID of the clip" },
+          add_pixel_motion_blur: {
+            type: "boolean",
+            description: "If true (default false), also applies Pixel Motion Blur effect (Shutter Angle=90, Samples=8) for natural motion blur",
+          },
+          shutter_angle: {
+            type: "number",
+            description: "Pixel Motion Blur shutter angle 0-720 (default 90). Only used when add_pixel_motion_blur=true.",
+          },
+        },
+        required: ["clip_id"],
+      },
+      handler: async (args: { clip_id: string; add_pixel_motion_blur?: boolean; shutter_angle?: number }) => {
+        const addPMB = args.add_pixel_motion_blur === true;
+        const shutterAngle = args.shutter_angle ?? 90;
+        const script = buildToolScript(`
+          var result = __findClip("${escapeForExtendScript(args.clip_id)}");
+          if (!result) return __error("Clip not found");
+          if (result.trackType !== "video") return __error("smooth_judder is video-only");
+          var clip = result.clip;
+
+          // Set Time Interpolation to Optical Flow
+          // timeInterpolation: 0=None, 1=Frame Blend, 2=Optical Flow
+          clip.setTimeInterpolation(2);
+
+          var pmbApplied = false;
+          if (${addPMB}) {
+            app.enableQE();
+            var qeClip = __getQEClip(result);
+            var hadPMB = false;
+            for (var i = 0; i < clip.components.numItems; i++) {
+              if (clip.components[i].displayName === "Pixel Motion Blur") { hadPMB = true; break; }
+            }
+            if (!hadPMB && qeClip) {
+              var pmbEff = qe.project.getVideoEffectByName("Pixel Motion Blur");
+              if (pmbEff && pmbEff.name) {
+                qeClip.addVideoEffect(pmbEff);
+                for (var j = 0; j < clip.components.numItems; j++) {
+                  var c = clip.components[j];
+                  if (c.displayName !== "Pixel Motion Blur") continue;
+                  for (var p = 0; p < c.properties.numItems; p++) {
+                    var prop = c.properties[p];
+                    if (prop.displayName === "Shutter Angle") { try { prop.setValue(${shutterAngle}, true); } catch(e){} }
+                    if (prop.displayName === "Samples")       { try { prop.setValue(8, true); } catch(e){} }
+                  }
+                  pmbApplied = true;
+                  break;
+                }
+              }
+            } else if (hadPMB) {
+              pmbApplied = true;
+            }
+          }
+
+          return __result({ clipName: clip.name, timeInterpolation: "Optical Flow", pixelMotionBlur: pmbApplied, shutterAngle: ${shutterAngle} });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
+    shot_match_to_reference: {
+      description:
+        "Compose tool (v1.2.63 B5-B): copy Lumetri Creative look from a reference clip to one or more target clips. " +
+        "Reads the Lumetri Creative section (Faded Film, Vibrance, Saturation, Tint Balance, Sharpen) from the reference clip " +
+        "and writes the same values to each target. Use after color_correct to propagate a finished look across multiple clips. " +
+        "Only copies Creative section — Basic Correction (exposure, white balance) is intentionally left untouched on targets.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          reference_clip_id: {
+            type: "string",
+            description: "Node ID of the clip with the finished Lumetri Creative look to copy from",
+          },
+          target_clip_ids: {
+            type: "array",
+            items: { type: "string" },
+            description: "Node IDs of clips to receive the same Creative look",
+          },
+        },
+        required: ["reference_clip_id", "target_clip_ids"],
+      },
+      handler: async (args: { reference_clip_id: string; target_clip_ids: string[] }) => {
+        const targetIdsLiteral = JSON.stringify(args.target_clip_ids);
+        const script = buildToolScript(`
+          app.enableQE();
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("No active sequence (QE)");
+
+          // Read Creative values from reference clip
+          var refRes = __findClip("${escapeForExtendScript(args.reference_clip_id)}");
+          if (!refRes) return __error("Reference clip not found");
+          var refClip = refRes.clip;
+          var refLumetri = null;
+          for (var i = 0; i < refClip.components.numItems; i++) {
+            if (refClip.components[i].displayName === "Lumetri Color") { refLumetri = refClip.components[i]; break; }
+          }
+          if (!refLumetri) return __error("Reference clip has no Lumetri Color");
+
+          // Creative indices 40-45 (verified in set_lumetri_creative + apply_mc_look)
+          var creativeIdx = { "Faded Film": 40, "Sharpen": 41, "Vibrance": 42, "Saturation": 43, "Tint Balance": 45 };
+          var refValues = {};
+          for (var propName in creativeIdx) {
+            var idx = creativeIdx[propName];
+            if (refLumetri.properties[idx] && refLumetri.properties[idx].displayName === propName) {
+              try { refValues[propName] = refLumetri.properties[idx].getValue(); } catch(e) {}
+            }
+          }
+          if (Object.keys(refValues).length === 0) return __error("Could not read any Creative properties from reference");
+
+          // Apply to each target
+          var targetIds = ${targetIdsLiteral};
+          var results = [];
+          for (var ti = 0; ti < targetIds.length; ti++) {
+            var tRes = __findClip(targetIds[ti]);
+            if (!tRes) { results.push({ nodeId: targetIds[ti], applied: false, error: "clip not found" }); continue; }
+            var tClip = tRes.clip;
+            var tQe = __getQEClip(tRes);
+
+            var tLumetri = null;
+            for (var k = 0; k < tClip.components.numItems; k++) {
+              if (tClip.components[k].displayName === "Lumetri Color") { tLumetri = tClip.components[k]; break; }
+            }
+            if (!tLumetri && tQe) {
+              var lEff = qe.project.getVideoEffectByName("Lumetri Color");
+              if (lEff && lEff.name) {
+                tQe.addVideoEffect(lEff);
+                for (var m = 0; m < tClip.components.numItems; m++) {
+                  if (tClip.components[m].displayName === "Lumetri Color") { tLumetri = tClip.components[m]; break; }
+                }
+              }
+            }
+            if (!tLumetri) { results.push({ nodeId: targetIds[ti], applied: false, error: "could not apply Lumetri" }); continue; }
+
+            var written = {};
+            for (var pn in refValues) {
+              var pIdx = creativeIdx[pn];
+              if (tLumetri.properties[pIdx] && tLumetri.properties[pIdx].displayName === pn) {
+                try { tLumetri.properties[pIdx].setValue(refValues[pn], true); written[pn] = refValues[pn]; } catch(e) {}
+              }
+            }
+            results.push({ nodeId: targetIds[ti], clipName: tClip.name, applied: true, written: written });
+          }
+
+          return __result({ referenceClip: refClip.name, valuesRead: refValues, targetCount: targetIds.length, results: results });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
   };
 }

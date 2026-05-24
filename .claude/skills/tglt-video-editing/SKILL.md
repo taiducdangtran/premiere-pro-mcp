@@ -8,7 +8,7 @@ description: |
   "làm video review/đập hộp/TVC/hướng dẫn", "setup project Premiere", hoặc
   chưa rõ cần khâu nào. Skill này XÁC ĐỊNH style + khâu rồi chỉ sang skill con
   chuyên biệt (tglt-style-*, tglt-project-setup, tglt-cut-rhythm, tglt-transitions,
-  tglt-motion-effects, tglt-color-grading, tglt-audio-post, tglt-graphics-mogrt,
+  tglt-motion-effects, tglt-effects-palette, tglt-color-grading, tglt-audio-post, tglt-graphics-mogrt,
   tglt-export-delivery, tglt-asset-library). Tự động hoá qua Premiere Pro MCP.
   KHÔNG dùng cho: tạo ảnh/video AI, chỉnh sửa code MCP server.
 argument-hint: "[tác-vụ hoặc loại video] [đường-dẫn-project]"
@@ -48,6 +48,7 @@ technique skills bên dưới.
 | 2–3 | Dựng thô + cắt tinh theo nhịp / lời nói | `tglt-cut-rhythm` |
 | 4 | Ráp transition (Cross Dissolve, Impact, audio xfade) | `tglt-transitions` |
 | 5 | Effect & motion (Transform, Mask, Ultra Key, Stabilizer) | `tglt-motion-effects` |
+| 5c | Effect palette (Mosaic, Echo, Posterize, Basic 3D, Wipe, Noise…) | `tglt-effects-palette` |
 | 5b | Stabilization QC (rung gimbal, Warp confidence) | `tglt-stabilization-qc` |
 | 6 | Color grading (Lumetri, adjustment layer, shot match) | `tglt-color-grading` |
 | 6b | Exposure rescue (cháy/tối/log footage) | `tglt-exposure-rescue` |

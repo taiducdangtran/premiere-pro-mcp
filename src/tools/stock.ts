@@ -14,6 +14,7 @@ import { pexels } from "../lib/stock/pexels.js";
 import { pixabay } from "../lib/stock/pixabay.js";
 import { freesound } from "../lib/stock/freesound.js";
 import { unsplash } from "../lib/stock/unsplash.js";
+import { icons8 } from "../lib/stock/icons8.js";
 import { getOutputDir } from "../lib/stock/env.js";
 import {
   StockProvider,
@@ -28,27 +29,31 @@ const PROVIDERS: Record<StockSource, StockProvider> = {
   pixabay,
   freesound,
   unsplash,
+  icons8,
 };
 
 /**
  * Default routing: which provider to try first for each asset type.
  *
- * V1 final (verified 2026-05-24): Pixabay REMOVED from auto routing because
- * Cloudflare anti-bot challenge rejects all scripted Node fetch with HTTP 403
- * after the first 1-2 requests, even with a browser User-Agent. The adapter
- * code remains so callers can still explicitly request `source="pixabay"`
- * (will error honestly) — if/when a Cloudflare bypass ships (curl-impersonate
- * spike), this routing table is the single place to re-enable Pixabay.
+ * v1.2.63: Pixabay re-added to auto routing for sfx/music only (Freesound primary).
+ * Pixabay now routes requests through a curl subprocess instead of Node fetch —
+ * macOS curl (LibreSSL) has a different TLS fingerprint than Node, which avoids
+ * Cloudflare's bot challenge. curl-impersonate (Chrome fingerprint) is preferred
+ * when installed: brew install curl-impersonate
+ *
+ * Pixabay stays OUT of auto-route for photo/video (Pexels/Unsplash are cleaner
+ * for product shots). Set source="pixabay" explicitly to query it for photos/video.
  *
  * Pexels covers video + photo. Freesound covers sfx + music (has a music tag).
+ * Icons8 is explicitly-selected only (source="icons8" + type="photo").
  */
 const AUTO_ROUTE: Record<StockType, StockSource[]> = {
   video: ["pexels"],
   // Photo: Pexels first (more product/commercial style, license clean), Unsplash
   // second (more lifestyle/artistic). Set aggregate=true to query both.
   photo: ["pexels", "unsplash"],
-  sfx: ["freesound"],
-  music: ["freesound"],
+  sfx: ["freesound", "pixabay"],
+  music: ["freesound", "pixabay"],
 };
 
 function ok(data: unknown): CommandResult {
@@ -128,15 +133,18 @@ export function getStockTools(bridgeOptions: BridgeOptions) {
   return {
     stock_search: {
       description:
-        "Search free stock libraries (Pexels, Unsplash, Freesound) for video, photo, music, or SFX. " +
+        "Search free stock libraries (Pexels, Unsplash, Icons8, Freesound) for video, photo, icon/illustration, music, or SFX. " +
         "Returns up to `limit` results. Use `source=auto` (default) — video → Pexels; photo → Pexels then Unsplash (set `aggregate=true` to query both for variety); sfx/music → Freesound. " +
+        "For icons and 3D illustrations use `source='icons8'` with `type='photo'` — prefix query with style: '3d home', 'ios search', 'fluent star', etc. Requires ICONS8_API_KEY. Attribution required: 'Icon by Icons8'. " +
         "Returns array of `{ id, source, type, title, download_url, preview_url, license, width, height, duration_seconds, author, page_url }` — caller picks one and passes `id` + `source` + `type` to `stock_download`. " +
-        "Requires API tokens in <repo>/.env (PEXELS_API_KEY, UNSPLASH_ACCESS_KEY, FREESOUND_API_KEY). " +
-        "V1 limitations: " +
-        "(1) Pixabay deprecated in auto-routing — Cloudflare blocks scripted clients (HTTP 403). Set `source=\"pixabay\"` explicitly if you want to attempt; will likely error. " +
-        "(2) Freesound returns HQ MP3 preview URL (free, ~256kbps); original-format WAV/FLAC needs OAuth2 (planned V2). " +
-        "(3) Envato not yet supported (requires subscription). " +
-        "(4) Unsplash is photos-only (no video/audio).",
+        "Requires API tokens in <repo>/.env (PEXELS_API_KEY, UNSPLASH_ACCESS_KEY, FREESOUND_API_KEY, ICONS8_API_KEY). " +
+        "Limitations: " +
+        "(1) Pixabay uses curl subprocess (not Node fetch) to bypass Cloudflare — install curl-impersonate for best results: `brew install curl-impersonate`. Falls back to system curl. " +
+        "(2) Pixabay not in auto-route for photo/video (use source='pixabay' explicitly); in auto-route as sfx/music fallback. " +
+        "(3) Freesound returns HQ MP3 preview URL (free, ~256kbps); original-format WAV/FLAC needs OAuth2 (planned V2). " +
+        "(4) Envato not yet supported (requires subscription). " +
+        "(5) Unsplash is photos-only (no video/audio). " +
+        "(6) Icons8 is icon/illustration source only (type='photo'); attribution required.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -151,10 +159,10 @@ export function getStockTools(bridgeOptions: BridgeOptions) {
           },
           source: {
             type: "string",
-            enum: ["auto", "pexels", "pixabay", "freesound", "unsplash"],
+            enum: ["auto", "pexels", "pixabay", "freesound", "unsplash", "icons8"],
             description:
               "Provider to query. 'auto' (default) tries best-match provider for the type, then fallback. " +
-              "Set explicit (e.g. 'pixabay') to bypass router.",
+              "Set explicit (e.g. 'icons8') to bypass router. Icons8 requires type='photo'.",
           },
           limit: {
             type: "number",
@@ -251,7 +259,7 @@ export function getStockTools(bridgeOptions: BridgeOptions) {
           },
           source: {
             type: "string",
-            enum: ["pexels", "pixabay", "freesound", "unsplash"],
+            enum: ["pexels", "pixabay", "freesound", "unsplash", "icons8"],
             description: "Provider that returned the asset (must match stock_search result.source).",
           },
           type: {

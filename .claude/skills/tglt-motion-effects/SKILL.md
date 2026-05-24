@@ -113,3 +113,27 @@ stabilize_with_freeze_fallback(
 
 Workflow editor: gọi default trước, render preview, nếu wobble nặng → undo →
 gọi lại với `force_freeze:true`.
+
+---
+
+## Distort group (thêm 2026-05-25, từ spreadsheet TGLT)
+
+| Effect | Tool | Params TGLT | Tình huống |
+|---|---|---|---|
+| Mirror | `apply_mirror` | reflection_center=960 (giữa frame), reflection_angle=0 | Đối xứng ngang cho TVC hình học, b-roll nghệ thuật |
+| Spherize | `apply_spherize` | radius=100, mode="Normal" | Gương lồi / fisheye nhẹ (50-80%) cho product lens effect |
+| Lens Distortion | `apply_lens_distortion` | curvature=-20 đến -40 | Undo barrel distortion GoPro/wide-angle; âm = khử bầu, dương = thêm bầu |
+| Sharpen | `apply_sharpen` | sharpen_amount=40 | Lấy lại nét footage bị mờ nhẹ (Amount 30-60; KHÔNG dùng trên footage mờ nặng — tạo noise) |
+
+### ⚠️ Constraint Warp Stabilizer
+
+**Warp Stabilizer KHÔNG stack với effect khác trên cùng clip.** Premiere block
+và báo lỗi khi có effect nào khác trên clip đang Warp.
+
+**Cách xử lý:**
+1. **Pre-comp:** Nest clip vào Sequence mới → áp Warp lên clip gốc trong nested
+   seq → về outer seq áp effect trên nested clip
+2. **Hoặc:** Render clip đã Warp → Replace footage = file render → áp effect lên
+   rendered file (không còn Warp layer)
+
+Ưu tiên cách 1 (non-destructive). Cách 2 khi cần xuất ngay.

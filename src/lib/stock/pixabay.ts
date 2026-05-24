@@ -1,6 +1,14 @@
 // Pixabay adapter — https://pixabay.com/api/docs/
 // Supports photo, video, music, and SFX. Single API endpoint with `?key=`.
+//
+// Cloudflare bypass: Pixabay sits behind CF bot management that rejects Node fetch
+// (TLS fingerprint mismatch). We route through a curl subprocess instead:
+//   1. curl-impersonate-chrome — perfect Chrome TLS+H2 fingerprint (preferred)
+//   2. System curl — LibreSSL TLS fingerprint (passes most CF configs)
+// Install: brew install curl-impersonate   (one-time; falls back to system curl)
 
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import {
   StockProvider,
   StockResult,
@@ -48,29 +56,77 @@ interface PixabayAudioHit {
   preview: string;
 }
 
-// Pixabay sits behind Cloudflare anti-bot and rejects the default Node fetch
-// User-Agent with HTTP 403. Send a browser UA + Accept header so the request
-// looks like a normal API client.
-const PIXABAY_HEADERS = {
-  "User-Agent":
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-  Accept: "application/json",
-};
+// Resolve which curl binary to use: prefer curl-impersonate (Chrome TLS fingerprint),
+// fall back to system curl (LibreSSL — different but not blocked by most CF configs).
+function resolveCurlBin(): string {
+  for (const candidate of [
+    "/opt/homebrew/bin/curl-impersonate-chrome",
+    "/usr/local/bin/curl-impersonate-chrome",
+    "curl-impersonate-chrome",
+  ]) {
+    try {
+      if (candidate.startsWith("/") ? existsSync(candidate) : true) {
+        execFileSync(candidate, ["--version"], { timeout: 2000, stdio: "ignore" });
+        return candidate;
+      }
+    } catch {
+      // Not available — try next.
+    }
+  }
+  return "curl"; // system curl fallback
+}
 
-async function pixabayFetch<T>(endpoint: string, params: Record<string, string>): Promise<T> {
+let _curlBin: string | null = null;
+function getCurlBin(): string {
+  if (!_curlBin) _curlBin = resolveCurlBin();
+  return _curlBin;
+}
+
+const CURL_HEADERS = [
+  "-H", "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+  "-H", "Accept: application/json,*/*;q=0.9",
+  "-H", "Accept-Language: en-US,en;q=0.9",
+  "-H", "Referer: https://pixabay.com/",
+  "-H", "sec-fetch-dest: empty",
+  "-H", "sec-fetch-mode: cors",
+  "-H", "sec-fetch-site: same-site",
+];
+
+function pixabayFetchSync<T>(endpoint: string, params: Record<string, string>): T {
   const key = requireEnv("PIXABAY_API_KEY", "pixabay");
   const url = new URL(`https://pixabay.com/api/${endpoint}`);
   url.searchParams.set("key", key);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-  const res = await fetch(url, { headers: PIXABAY_HEADERS });
-  if (!res.ok) {
+
+  const curlBin = getCurlBin();
+  let stdout: string;
+  try {
+    stdout = execFileSync(
+      curlBin,
+      ["-s", "--fail", "--http2", "--compressed", ...CURL_HEADERS, url.toString()],
+      { encoding: "utf8", timeout: 20000 },
+    );
+  } catch (err: unknown) {
+    const status = (err as { status?: number }).status;
     throw new StockApiError(
       "pixabay",
-      res.status,
-      `GET ${endpoint} failed: ${res.status} ${res.statusText}`,
+      status ?? null,
+      `curl ${curlBin} failed for ${endpoint}: exit ${status}. ` +
+        `Install curl-impersonate for reliable CF bypass: brew install curl-impersonate`,
     );
   }
-  return (await res.json()) as T;
+
+  try {
+    return JSON.parse(stdout) as T;
+  } catch {
+    throw new StockApiError("pixabay", null, `Pixabay response was not JSON — CF challenge likely returned HTML. Install curl-impersonate: brew install curl-impersonate`);
+  }
+}
+
+// Async wrapper — pixabayFetchSync is synchronous (execFileSync) but the provider
+// interface is async, so we wrap in a resolved promise.
+async function pixabayFetch<T>(endpoint: string, params: Record<string, string>): Promise<T> {
+  return pixabayFetchSync<T>(endpoint, params);
 }
 
 function pickBestPixabayVideo(v: PixabayVideoHit): PixabayVideoSize | null {

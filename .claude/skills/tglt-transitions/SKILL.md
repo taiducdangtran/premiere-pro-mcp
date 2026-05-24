@@ -41,7 +41,38 @@ tiếng "bụp". Fade đầu/cuối đoạn: Exponential Fade / Custom Fade.
 - **B** — Cross Dissolve + Dip to White ngắt chủ đề.
 - **C** — Cross Dissolve + C-Push + Stroke FX.
 
+## Reveal effects (effect, KHÔNG phải transition type)
+
+Dùng khi muốn **text/product/overlay xuất hiện theo hướng quét** — áp trực tiếp
+trên clip/layer cần reveal, thêm keyframe `Transition Completion` 100%→0%.
+Khác hoàn toàn với transition giữa 2 clip.
+
+### Linear Wipe — reveal theo đường thẳng
+```
+apply_linear_wipe(clip_id, transition_completion=100, wipe_angle=90, feather=0)
+# → add keyframe Transition Completion: 100% tại frame 0 → 0% tại frame 15 (~0.5s)
+# wipe_angle: 90 = phải→trái, 270 = trái→phải, 0 = dưới→trên
+# feather 20-50 = soft edge; 0 = hard (cắt gọn)
+```
+
+### Gradient Wipe — reveal theo shape gradient
+```
+apply_gradient_wipe(
+  clip_id, transition_completion=100,
+  transition_softness=50,            # 0 = hard, 50 = soft blend
+  gradient_layer=<gradient_source_clip_id>
+)
+```
+
+> Linear Wipe = đơn giản, dùng nhiều nhất cho text reveal và lower-third slide-in.
+> Gradient Wipe = phức tạp hơn, cần layer gradient làm map.
+> Cả hai thuộc `tglt-effects-palette` nếu cần recipe chi tiết hơn.
+
+---
+
 ## Lưu ý thực thi
 - Plugin bên thứ ba (Premiere Composer) có thể không expose hết qua MCP — khi đó
   hướng dẫn kéo preset thủ công, hoặc `execute_extendscript`.
 - Mỗi Impact transition rơi đúng beat BGM/SFX; ghép SFX swoosh từ `tglt-asset-library`.
+- **Effects Obsolete trên 26.2.2** (zombie — apply trả true nhưng không apply):
+  Channel Mixer, Color Balance HLS, Color Balance RGB — xem BLOCKED.md.

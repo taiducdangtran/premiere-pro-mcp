@@ -1118,5 +1118,88 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
         return sendCommand(script, bridgeOptions);
       },
     },
+
+    // ─── B5-B Compose tool (v1.2.63) ─────────────────────────────────────────
+
+    auto_create_proxies: {
+      description:
+        "Compose tool (v1.2.63 B5-B): scan project items in a bin (or all items) and create proxies for those that need them. " +
+        "Identifies items that are 4K+ resolution or large files. Calls manage_proxies action='create' on each candidate. " +
+        "Note: item.createProxy API was removed in Premiere 25.4+ — on affected builds, returns a list of items that need proxies with a UI workaround instruction. " +
+        "Useful for getting a report of what needs proxying even when the API is unavailable.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          bin_id: {
+            type: "string",
+            description: "Node ID or name of the bin to scan. Omit to scan all project items.",
+          },
+          min_width: {
+            type: "number",
+            description: "Minimum width in pixels to consider as needing a proxy (default 3840 for 4K). Items narrower than this are skipped.",
+          },
+          dry_run: {
+            type: "boolean",
+            description: "If true (default false), report candidates without actually creating proxies.",
+          },
+        },
+        required: [],
+      },
+      handler: async (args: { bin_id?: string; min_width?: number; dry_run?: boolean }) => {
+        const minWidth = args.min_width ?? 3840;
+        const dryRun = args.dry_run === true;
+        const binIdArg = args.bin_id ?? "";
+        const script = buildToolScript(`
+          var binId = "${escapeForExtendScript(binIdArg)}";
+          var minWidth = ${minWidth};
+          var dryRun = ${dryRun};
+
+          var root = app.project.rootItem;
+          var startItem = root;
+          if (binId) {
+            var found = __findProjectItem(binId);
+            if (!found) return __error("Bin not found: " + binId);
+            startItem = found;
+          }
+
+          var candidates = [];
+          var processed = [];
+
+          function scanItem(item) {
+            if (!item) return;
+            if (item.type === ProjectItemType.CLIP) {
+              var mp = item.getMediaPath ? item.getMediaPath() : "";
+              var w = item.getFrameWidth ? item.getFrameWidth() : 0;
+              var h = item.getFrameHeight ? item.getFrameHeight() : 0;
+              if (w >= minWidth) {
+                candidates.push({ name: item.name, width: w, height: h, path: mp });
+                if (!dryRun) {
+                  if (typeof item.createProxy === "function") {
+                    try { item.createProxy("", 0); processed.push({ name: item.name, status: "proxy_started" }); }
+                    catch(e) { processed.push({ name: item.name, status: "error", error: e.toString() }); }
+                  } else {
+                    processed.push({ name: item.name, status: "api_removed", note: "createProxy removed in 25.4. Use Project menu > Proxies > Create Proxies in UI." });
+                  }
+                }
+              }
+            }
+            if (item.children) {
+              for (var i = 0; i < item.children.numItems; i++) scanItem(item.children[i]);
+            }
+          }
+
+          scanItem(startItem);
+          return __result({
+            dryRun: dryRun,
+            candidateCount: candidates.length,
+            minWidthFilter: minWidth,
+            candidates: candidates,
+            processed: dryRun ? [] : processed
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
   };
 }

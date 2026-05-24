@@ -2,7 +2,7 @@
 
 > **Cách đọc:** đây là DANH MỤC việc CHƯA làm. Item nào ship thì xoá khỏi đây + thêm vào [DONE.md](DONE.md). Item bị Adobe API chặn thì chuyển sang [../bugs/BLOCKED.md](../bugs/BLOCKED.md). Lịch sử chi tiết của từng plan gốc nằm trong [`archive/`](archive/).
 
-**Tool count hiện tại:** 459 (v1.2.52: 456→459, v1.2.53 revert: 459→456, v1.2.54: 456→457, v1.2.58: extract_frame_from_source, v1.2.60: stock_search + stock_download = 457→459, v1.2.61: stock_download default → project dir).
+**Tool count hiện tại:** 465 (v1.2.52: 456→459, v1.2.53 revert: 459→456, v1.2.54: 456→457, v1.2.58: extract_frame_from_source, v1.2.60: stock_search + stock_download = 457→459, v1.2.61: stock_download default → project dir, **v1.2.63: +6 compose tools** = rescue_exposure + smooth_judder + shot_match_to_reference + batch_relink_media + auto_create_proxies + apply_mc_look extended = 459→465).
 
 ---
 
@@ -214,7 +214,7 @@ Session sau v1.2.59. Editor hỏi tool "cà da / chỉnh da cho MC" — đối c
 | `apply_unsharp_mask` | [effects.ts:1200](../../src/tools/effects.ts#L1200) | Threshold-based, không đụng skin |
 | `apply_track_matte_key` | [effects.ts](../../src/tools/effects.ts) (v1.2.54) | Non-rectangular matte qua track matte — workaround mask khi có matte content sẵn |
 
-### B4-1. `beautify_presenter` v2 — extend `apply_mc_look` 🟢 ACTIONABLE
+### ~~B4-1. `beautify_presenter` v2 — extend `apply_mc_look`~~ → DONE v1.2.63
 **Vấn đề:** `apply_mc_look` đã cover skin smoothing + grading nhưng còn thiếu:
 - Unsharp pass cho mắt/môi/tóc (giữ chi tiết sau khi blur tone da).
 - Vignette nhẹ focus vào MC (gắn vào adjustment layer cùng Lumetri).
@@ -301,7 +301,7 @@ User TGLT là NON-editor muốn dựng video pro qua đối thoại MCP. Plan đ
 - Pixabay 403 verified-broken (Cloudflare); memory note saved
 - Skill triggers tiếng Việt + English đều route đúng `tglt-stock-fetch`
 
-### B5-B — Compose orchestrator tools (Phase B — pending, relaxed verify)
+### ~~B5-B — Compose orchestrator tools (Phase B)~~ → DONE v1.2.63
 Tool compose từ tool đã verify-live. Tool count delta: +5 new + 1 extend.
 
 | Tool | Compose | File |
@@ -344,7 +344,7 @@ predictable + license cho phép automated download.
 | Platform | Asset | API | License | Effort | Status |
 |---|---|---|---|---|---|
 | ~~Unsplash~~ | Photo (free) | ✅ Official `api.unsplash.com` | Unsplash License (free commercial) | — | ✅ **SHIPPED v1.2.62** — adapter [src/lib/stock/unsplash.ts](../../src/lib/stock/unsplash.ts), auto-route photo: Pexels → Unsplash, `aggregate=true` queries both. Skill triggers updated. |
-| **Icons8** ([icons8.com](https://icons8.com)) | Icons + 3D illustrations | ✅ Official `api.icons8.com` — free static, paid prod | Per-asset (mostly attribution required free tier) | ~3h | 🟢 MEDIUM — icons useful cho UI/infographic Style A |
+| ~~**Icons8**~~ ([icons8.com](https://icons8.com)) | Icons + 3D illustrations | ✅ Official `api.icons8.com` | Attribution required free tier | — | ✅ **SHIPPED v1.2.63** — adapter [src/lib/stock/icons8.ts](../../src/lib/stock/icons8.ts), query "3d home"/"ios star" prefixes. ICONS8_API_KEY required. |
 
 #### Tier 2 — DEFER (need paid sub or business deal)
 
@@ -354,7 +354,7 @@ predictable + license cho phép automated download.
 | **Freepik** ([freepik.com](https://freepik.com)) | API yêu cầu Premium sub. Resource overlap với Pexels (photo) + Unsplash. |
 | **iStockphoto** ([istockphoto.com](https://istockphoto.com)) | Getty enterprise API only. Paid. Skip. |
 | **Artgrid** ([artgrid.io](https://artgrid.io)) | Premium sub-based, no public API. |
-| **Pixabay** ([pixabay.com](https://pixabay.com/vi/)) | API tồn tại nhưng Cloudflare block scripted client → V2 với curl-impersonate bypass (xem [pixabay-cloudflare-block memo](/Users/tai.ddtran/.claude/projects/-Users-tai-ddtran-premiere-pro-mcp/memory/pixabay-cloudflare-block.md)). |
+| ~~**Pixabay**~~ ([pixabay.com](https://pixabay.com/vi/)) | ~~Cloudflare blocked Node fetch~~ → **SHIPPED v1.2.63** — adapter now routes via curl subprocess (curl-impersonate preferred: `brew install curl-impersonate`; falls back to system curl). Re-added to sfx/music auto-route. |
 | **Pikbest** ([vn.pikbest.com](https://vn.pikbest.com)) | Asian template platform, paid sub, no public API. |
 | **Behance** ([behance.net](https://behance.net)) | Adobe Behance API deprecated 2019. Skip. |
 | **Pixcap** ([pixcap.com](https://pixcap.com)) | 3D mockup, paid plans, no public API discovered. |
@@ -390,13 +390,13 @@ predictable + license cho phép automated download.
 #### Recommended build order
 
 1. ~~**Unsplash adapter**~~ → ✅ SHIPPED v1.2.62 (~1h actual). Same pattern Pexels, free API.
-2. **Next:** Icons8 — icons + 3D illustrations cho infographic Style A (~3h).
-3. **V2 với Cloudflare bypass:** Pixabay (adapter đã sẵn, chỉ cần switch HTTP stack qua curl-impersonate, ~2-3h).
+2. ~~**Next:** Icons8~~ → ✅ SHIPPED v1.2.63.
+3. ~~**V2 với Cloudflare bypass:** Pixabay~~ → ✅ SHIPPED v1.2.63 (curl subprocess).
 4. **Cân nhắc scrape:** Mixkit OR Coverr — 1 trong 2, không cả 2 (overlap video). Mixkit thắng vì có thêm SFX + music. Effort 6-8h + brittle.
 5. **Skip:** mọi platform Tier 4 + Tier 2 paid.
 
 **Effort tổng còn lại (Icons8 + Pixabay bypass + Mixkit):** ~2 ngày.
-**Tool count delta:** vẫn 459 — extend `stock_search` + `stock_download` qua provider chain. Skill `tglt-stock-fetch` update routing table mỗi lần.
+**Tool count delta:** 0 new tools — extend `stock_search` + `stock_download` qua provider chain (Icons8 + Pixabay curl bypass, v1.2.63).
 
 ---
 
@@ -404,7 +404,7 @@ predictable + license cho phép automated download.
 
 Đúc kết từ spreadsheet 16-category common effects của TGLT editors. Tất cả tool đã tồn tại — gap hoàn toàn ở tầng SKILL (recipe + use-case). Không có MCP code cần viết. Zombie probe 2026-05-24 confirm 3 effects Obsolete không apply được trên 26.2.2 → BLOCKED.md.
 
-### B6-1. Skill mới `tglt-effects-palette` 🟢 ACTIONABLE (~1.5h)
+### ~~B6-1. Skill mới `tglt-effects-palette`~~ → DONE v1.2.63
 
 **Vấn đề:** 10+ effects trong spreadsheet (Generate, Stylize, Time, Noise, Image Control, Perspective, Keying, Transform effect group, Transition effects, Video category) hoàn toàn không có skill recipe nào. Non-editor user không biết khi nào gọi `apply_mosaic`, `apply_echo`, `apply_ramp`, `apply_basic_3d`.
 
@@ -430,7 +430,7 @@ Thêm 1 dòng vào bảng danh mục `TGLT-SKILL-LIBRARY.md` và nhắc trong `t
 
 ---
 
-### B6-2. Update `tglt-motion-effects` — Distort group đầy đủ + Warp constraint 🟢 ACTIONABLE (~30 min)
+### ~~B6-2. Update `tglt-motion-effects` — Distort group đầy đủ + Warp constraint~~ → DONE v1.2.63
 
 **Vấn đề:** Skill hiện có Corner Pin + Transform + Warp nhưng thiếu Mirror, Spherize, Lens Distortion. Warp Stabilizer constraint "*không dùng chung với hiệu ứng khác, bị lỗi*" (từ spreadsheet) chưa được document.
 
@@ -443,7 +443,7 @@ Thêm 1 dòng vào bảng danh mục `TGLT-SKILL-LIBRARY.md` và nhắc trong `t
 
 ---
 
-### B6-3. Update `tglt-color-grading` — quick-grade section không dùng Lumetri 🟢 ACTIONABLE (~20 min)
+### ~~B6-3. Update `tglt-color-grading` — quick-grade section không dùng Lumetri~~ → DONE v1.2.63
 
 **Vấn đề:** Skill tập trung Lumetri pipeline — không có recipe cho các quick-fix 1-effect dùng khi không cần full Lumetri.
 
@@ -459,7 +459,7 @@ Thêm 1 dòng vào bảng danh mục `TGLT-SKILL-LIBRARY.md` và nhắc trong `t
 
 ---
 
-### B6-4. Update `tglt-transitions` — Transition effect group + note Obsolete removed 🟢 ACTIONABLE (~15 min)
+### ~~B6-4. Update `tglt-transitions` — Transition effect group + note Obsolete removed~~ → DONE v1.2.63
 
 **Vấn đề:** `tglt-transitions` cover transition *type* (Cross Dissolve, Impact) nhưng không nhắc Gradient Wipe / Linear Wipe — hai effect này dùng như *reveal animation* (khác với transition giữa 2 clip), thường áp khi muốn text/product xuất hiện theo hướng quét.
 
@@ -512,15 +512,15 @@ Thêm 1 dòng vào bảng danh mục `TGLT-SKILL-LIBRARY.md` và nhắc trong `t
 1. ~~**B1-1 + B1-2 + B1-3** robustness~~ → DONE v1.2.55 (master in/out save+restore + helpers + fps fallback; verify-live PASS).
 2. ~~**B1-4 → B1-6**~~ → N/A architecture mismatch (CVP patterns không port vào file-bridge MCP).
 3. **B3-1** Blend Mode enum mapping — small, in-progress.
-4. **B4-1** `beautify_presenter` v2 (extend `apply_mc_look`) — native chain, ~1.5h.
+4. ~~**B4-1** `beautify_presenter` v2 (extend `apply_mc_look`)~~ → DONE v1.2.63.
 5. **B4-3 spike** Face Detection API — 30 phút probe, có thể unlock face-track mask hoặc xác nhận BLOCKED.
 6. ~~**P2 verify-live sweep**~~ → DONE 2026-05-24, 9/9 gate PASS trên Premiere 26.2.2 (commit 966925a). Checklist archived: [archive/P2_VERIFY_CHECKLIST.md](archive/P2_VERIFY_CHECKLIST.md).
 7. **B1-7 RAG local cho skill TGLT** — META, defer indefinite.
-8. **Adjacent robustness chưa scope:** file-bridge `pollForResponse` retry-on-parse-error (CEP writer race condition). Nhỏ. Cân nhắc sau verify sweep.
-9. **B6-1** `tglt-effects-palette` skill mới — orphan effects từ spreadsheet, ~1.5h, zero API risk.
-10. **B6-2** `tglt-motion-effects` update — Distort group + Warp constraint, ~30 min.
-11. **B6-3** `tglt-color-grading` update — quick-grade section, ~20 min.
-12. **B6-4** `tglt-transitions` update — Reveal effects + Obsolete note, ~15 min.
+8. ~~**Adjacent robustness:** file-bridge `pollForResponse` retry-on-parse-error~~ → DONE v1.2.63 (50ms backoff, single retry on JSON.parse failure).
+9. ~~**B6-1** `tglt-effects-palette` skill mới~~ → DONE v1.2.63.
+10. ~~**B6-2** `tglt-motion-effects` update~~ → DONE v1.2.63.
+11. ~~**B6-3** `tglt-color-grading` update~~ → DONE v1.2.63.
+12. ~~**B6-4** `tglt-transitions` update~~ → DONE v1.2.63.
 
 ### Bài học (đã ghi nhận sau 4 spike + B0-5 verify-live revert)
 - **Adobe ExtendScript surface trên 26.2.2 nhỏ hơn nhiều plan.md gốc assume.** Track-level audio mixer, multicam, time-remap keyframe, custom mask, frame export, **caption track collection** — đều rút.

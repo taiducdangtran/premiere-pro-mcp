@@ -96,3 +96,20 @@ apply_mc_look(
 có DOM API. Editor vẫn phải pick skin hue range thủ công trong Lumetri UI
 TRƯỚC khi gọi tool — wrapper chỉ lo Creative + Tint Balance + Camera Blur,
 không tự khoá vùng skin.
+
+---
+
+## Quick Grade (non-Lumetri) — khi deadline tight hoặc fix nhanh
+
+Dành cho các trường hợp không cần full Lumetri pipeline — 1 effect, 1 clip.
+
+| Use case | Tool | Params TGLT |
+|---|---|---|
+| Flash 1-frame (nhấn mạnh cao trào) | `apply_levels` | White Input → 180, áp trên 1-2 frame bằng keyframe |
+| Tăng sáng + tương phản nhanh | `apply_brightness_contrast` | Brightness +20, Contrast +15 |
+| Trắng đen + tone màu brand | `apply_black_white` → `apply_tint` | B&W default; Tint Map White → màu brand TGLT |
+| Warm/cool wash nhanh | `apply_tint` | Map White → warm [255,220,180] hoặc cool [180,210,255] |
+| Midtone lift không chạm highlight | `apply_gamma_correction` | Gamma 1.2–1.4 |
+
+> Full Lumetri Creative vẫn là standard — Quick Grade chỉ dùng khi deadline gấp
+> hoặc cần fix 1 clip đơn lẻ mà không muốn thêm adjustment layer.
