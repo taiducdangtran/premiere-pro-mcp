@@ -73,20 +73,14 @@ Xem [BLOCKED.md](../bugs/BLOCKED.md) §"Caption track collection API gone" + [DO
 
 Bài học rút từ ChatVideoPro v3.1.8 — apply về MCP. Không tăng tool count, tăng tin cậy.
 
-### B1-1. Insert-tool ProjectItem mutation audit
-Audit `add_to_timeline`, `overwrite_clip`, `insert_from_source`, `three_point_edit`, `four_point_edit` xem có mutate master `projItem.getInPoint()/getOutPoint()` không. Áp save/restore pattern từ CVP. Tham khảo [archive/update_for_chatvideopro.md:15-26](archive/update_for_chatvideopro.md).
+### ~~B1-1. Insert-tool ProjectItem mutation audit~~ → DONE v1.2.55
+Audit kết quả 2026-05-24: 4 insert tool (`add_to_timeline`/`overwrite_clip`/`insert_from_source`/`overwrite_from_source`) clean (chỉ gọi `seq.insertClip/overwriteClip`); 3 tool dirty (`three_point_edit`, `four_point_edit`, `build_rough_cut_from_script`) đã add save+restore in/out trên master. `edit_subclip_boundaries` intentional mutate, không patch.
 
-### B1-2. 5 ES helper utility vào `script-builder.ts`
-- `cvpSafeStringify` (circular reference safe)
-- `findSequenceByName` fuzzy với scoring
-- `findQeClipByTrackItem`
-- Binary search clip by ticks
-- `_cvpComputeTrackTopologySig` (track topology fingerprint)
+### ~~B1-2. ES helper utility vào `script-builder.ts`~~ → DONE v1.2.55 (subset)
+Ship subset có call site ngay: `__findClipByStartTicks` (binary search + linear fallback, replace 9-dòng linear scan trong `four_point_edit`) và `__getSequenceFps` (cùng B1-3). Skip (không call site): `cvpSafeStringify`, `findSequenceByName` fuzzy, `findQeClipByTrackItem`, topology fingerprint — có thể add khi cần.
 
-Tham khảo [archive/update_for_chatvideopro.md:32-50](archive/update_for_chatvideopro.md).
-
-### B1-3. `_cvp_getSequenceFps` 2-tier fallback
-`seq.timebase` → `seq.getSettings().videoFrameRate` → default 30. Robust hoá mọi tool đọc fps. Tham khảo [archive/update_for_chatvideopro.md:102-109](archive/update_for_chatvideopro.md).
+### ~~B1-3. `_cvp_getSequenceFps` 2-tier fallback~~ → DONE v1.2.55
+`__getSequenceFps(seq)`: tries `seq.timebase` (>120 = ticks/frame, ≤120 = fps trực tiếp) → `seq.getSettings().videoFrameRate` (number / Time-like / seconds) → 30. Replace 4 inline patterns (track-targeting ×2, timeline `apply_clip_name_burn_in`, transitions `remove_transition`).
 
 ### B1-4. `resilientFetch` cho HTTP calls
 3x retry, exponential backoff với ±25% jitter, endpoint failover, no-timeout cho upload/long-poll. `dns.setDefaultResultOrder('ipv4first')`. Tham khảo [archive/update_for_chatvideopro.md:123-139](archive/update_for_chatvideopro.md).

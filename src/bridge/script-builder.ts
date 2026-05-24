@@ -274,6 +274,81 @@ function __getAllClips(seq) {
   return clips;
 }
 
+// B1-3 (v1.2.55): centralized sequence FPS resolver. Replaces inline
+// \`seq.timebase ? (TPS/parseInt(seq.timebase,10)) : 30\` patterns scattered
+// across tools. Tries seq.timebase (ticks-per-frame, the cheap path), falls
+// back to seq.getSettings().videoFrameRate (returns fps directly or a Time
+// object on some hosts), final fallback 30. Modelled after CVP's
+// _cvp_getSequenceFps. Returns a plain number.
+function __getSequenceFps(seq) {
+  if (!seq) return 30;
+  try {
+    var tb = seq.timebase;
+    if (tb) {
+      var tbNum = parseFloat(tb);
+      if (tbNum > 0) {
+        // CVP heuristic: a value >120 is ticks-per-frame; ≤120 is fps directly.
+        var fps = tbNum > 120 ? (TICKS_PER_SECOND / tbNum) : tbNum;
+        if (fps > 0 && fps < 1000) return fps;
+      }
+    }
+  } catch (eTB) {}
+  try {
+    if (typeof seq.getSettings === "function") {
+      var s = seq.getSettings();
+      if (s && s.videoFrameRate) {
+        var vfr = s.videoFrameRate;
+        if (typeof vfr === "number" && vfr > 0) return vfr;
+        // Some hosts return Time-like: { ticks, seconds }
+        if (vfr.ticks) {
+          var tps = parseFloat(vfr.ticks);
+          if (tps > 0) return TICKS_PER_SECOND / tps;
+        }
+        if (typeof vfr.seconds === "number" && vfr.seconds > 0) return 1 / vfr.seconds;
+      }
+    }
+  } catch (eGS) {}
+  return 30;
+}
+
+// B1-2 (v1.2.55): locate a clip on a track by its start ticks with
+// frame-level tolerance. Used after seq.insertClip/overwriteClip to find
+// the newly-placed clip so we can take it from DOM into QE. Binary search
+// because track.clips is start-sorted; falls back to linear when an entry
+// throws on .start access. \`toleranceTicks\` defaults to TICKS_PER_SECOND
+// (~1s) to absorb sub-frame snapping. Returns { clip, index } or null.
+function __findClipByStartTicks(track, targetTicks, toleranceTicks) {
+  if (!track || !track.clips) return null;
+  var count = 0;
+  try { count = track.clips.numItems; } catch (eN) { return null; }
+  if (count === 0) return null;
+  var tol = (typeof toleranceTicks === "number" && toleranceTicks >= 0) ? toleranceTicks : TICKS_PER_SECOND;
+  var target = parseFloat(targetTicks);
+
+  // Binary search — clips is sorted by start ticks.
+  var lo = 0, hi = count - 1;
+  while (lo <= hi) {
+    var mid = (lo + hi) >> 1;
+    var cc = null;
+    try { cc = track.clips[mid]; } catch (eCB) { break; }
+    var s = null;
+    try { s = parseFloat(cc.start.ticks); } catch (eSB) { break; }
+    if (s === null) break;
+    if (Math.abs(s - target) <= tol) return { clip: cc, index: mid };
+    if (s < target) lo = mid + 1; else hi = mid - 1;
+  }
+
+  // Linear fallback (entry threw, or near-tolerance neighbours).
+  for (var i = 0; i < count; i++) {
+    var ci = null;
+    try { ci = track.clips[i]; } catch (eCL) { continue; }
+    var si = null;
+    try { si = parseFloat(ci.start.ticks); } catch (eSL) { continue; }
+    if (si !== null && Math.abs(si - target) <= tol) return { clip: ci, index: i };
+  }
+  return null;
+}
+
 // Map a Premiere ProjectItemType numeric value to a string label.
 // CLIP=1, BIN=2, ROOT=3, FILE=4. A type-1 item that isSequence() returns "sequence".
 function __projectItemType(item) {

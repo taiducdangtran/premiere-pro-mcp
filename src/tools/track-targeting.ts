@@ -284,7 +284,7 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
 
           // Timecode-string form (the signature razor_timeline_at_time uses) — needed as a
           // fallback because on Premiere 25.4 QE razor() can no-op on the raw ticks form.
-          var fps = seq.timebase ? (254016000000 / parseInt(seq.timebase, 10)) : 30;
+          var fps = __getSequenceFps(seq);
           var tcStr = __ticksToTimecode(ticks, fps);
 
           // Razor one track: try ticks form, verify DOM clip count grew, else retry timecode form.
@@ -405,7 +405,7 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
           var qeSeq = qe.project.getActiveSequence();
           if (!qeSeq) return __error("QE active sequence unavailable");
 
-          var fps = seq.timebase ? (254016000000 / parseInt(seq.timebase, 10)) : 30;
+          var fps = __getSequenceFps(seq);
           var typeFilter = ${typeFilter};
           var offset = ${offset};
 

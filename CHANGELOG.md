@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.55] - 2026-05-24 — Robustness pack B1-1+B1-2+B1-3 (CVP lessons): master in/out save+restore + 2 helpers + centralized fps
+
+Internal robustness pass after B0 suites went BLOCKED. No tool count change; cleans up CVP-flagged bugs across 3 active insert tools, factors duplicated patterns into 2 helpers, and centralizes the `seq.timebase ? …` boilerplate scattered across 4 call sites.
+
+### Fixed (B1-1)
+
+- **`three_point_edit`**, **`four_point_edit`**, **`build_rough_cut_from_script`** ([src/tools/timeline.ts](src/tools/timeline.ts)) — these called `setInPoint`/`setOutPoint` on the master `ProjectItem` (the bin entry, not the timeline `TrackItem`) before `insertClip`/`overwriteClip`, then never restored. Result: a single 3-pt edit permanently rewrote the source's bin in/out, so future drags from the Project panel started at the last-used range. Reported by CVP (Chat Video Pro v3.1.8) analysis as the #1 latent bug. Each handler now snapshots `getInPoint()/getOutPoint().ticks` via `String(...)` before the mutate, runs the edit in a guarded block, and restores in a `try/catch` per direction so a thrown edit still leaves the project clean. `four_point_edit`'s suppressed-dialogs body returns a JSON string (`__result`'s shape), so the restore happens *outside* the inner `__withDialogsSuppressed` wrapper — safeguard is the restore itself, not a payload field.
+- Audit clean on `add_to_timeline`, `overwrite_clip`, `insert_from_source`, `overwrite_from_source` (all call `seq.insertClip(item, …)` / `seq.overwriteClip(item, …)` directly, no master mutation). `edit_subclip_boundaries` is intentional in-place mutation — left as-is.
+
+### Added (B1-2)
+
+- **`__findClipByStartTicks(track, targetTicks, toleranceTicks?)`** ([src/bridge/script-builder.ts](src/bridge/script-builder.ts)) — binary search a track's `clips` collection by `start.ticks` (sorted), with linear fallback when a host entry throws on `.start` access. Default tolerance `TICKS_PER_SECOND` (~1s) absorbs sub-frame snapping. Returns `{ clip, index }` or `null`. `four_point_edit` migrated from its inline 9-line linear scan.
+- **`__getSequenceFps(seq)`** ([src/bridge/script-builder.ts](src/bridge/script-builder.ts)) — see B1-3.
+- Skipped (no current call site): `cvpSafeStringify`, fuzzy `findSequenceByName`, `findQeClipByTrackItem`, topology fingerprint. Will add when an actual consumer lands.
+
+### Changed (B1-3)
+
+- 4 inline `seq.timebase ? (TPS / parseInt(seq.timebase, 10)) : 30` patterns → `__getSequenceFps(seq)` ([src/tools/track-targeting.ts:287](src/tools/track-targeting.ts#L287), [:408](src/tools/track-targeting.ts#L408), [src/tools/timeline.ts apply_clip_name_burn_in](src/tools/timeline.ts), [src/tools/transitions.ts](src/tools/transitions.ts) — the last one rewritten as `TICKS_PER_SECOND / __getSequenceFps(seq)` since it wanted frame-ticks, not fps).
+- `__getSequenceFps` does 2-tier fallback per CVP `_cvp_getSequenceFps`: `seq.timebase` (>120 = ticks-per-frame, ≤120 = direct fps) → `seq.getSettings().videoFrameRate` (handles number, Time-like `{ticks}`, and `{seconds}` shapes) → default 30. Robust to host-version drift between Premiere 25.4 and 26.2.x.
+
+### Notes
+
+- Tool count unchanged (457). All 308 unit tests pass.
+- `seq.timebase` direct passthrough (as opaque ticks-per-frame string to QE APIs) in [src/tools/generators.ts](src/tools/generators.ts) and [src/tools/project.ts](src/tools/project.ts) left as-is — not an fps computation.
+- Helpers are ES3-compatible (var, no arrow/let/const, no array destructuring), consistent with the rest of `script-builder.ts`.
+- **Verify-live gate deferred (P2):** B1-1's mutation fix is structural (snapshot → mutate → restore), but the user-visible effect (bin item's in/out preserved across rough-cut runs) needs a fresh probe. Open the Project panel, drag a master to Source, run `three_point_edit`, then drag the master again — old behaviour started at the last-set in-point; new behaviour starts at the original. `four_point_edit` binary-search migration verified equivalent by inspection (single new clip, target ticks known, tolerance unchanged). `__getSequenceFps` 2-tier fallback path covered by 25.4 + 26.2.2 host data already in inspection.ts (`s.videoFrameRate`).
+
 ## [1.2.54] - 2026-05-23 — B0-2 last actionable: `apply_track_matte_key` wrapper (non-rectangular matte workaround)
 
 After v1.2.53 BLOCKED audit reduced BACKLOG to actual API surface, the last actionable item from suite B0-2 Masking was `apply_track_matte_key` (5/6 other masking tools BLOCKED — see [docs/bugs/BLOCKED.md](docs/bugs/BLOCKED.md) §"Mask API gone"). This release ships that wrapper.

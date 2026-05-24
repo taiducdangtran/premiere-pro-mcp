@@ -582,7 +582,7 @@ export function getTransitionsTools(bridgeOptions: BridgeOptions) {
               // billions of ticks. Use one frame of slack and check the boundary
               // sits inside the transition span — covers start/centered/end
               // alignments in one rule.
-              var frameTicks = seq.timebase ? parseFloat(seq.timebase) : (TICKS_PER_SECOND / 30);
+              var frameTicks = TICKS_PER_SECOND / __getSequenceFps(seq);
               var beforeCount = domTrack.transitions.numItems;
               var hitIndex = -1;
               for (var ti = 0; ti < beforeCount; ti++) {

@@ -1,4 +1,4 @@
-# DONE — Plans đã hoàn tất (cập nhật 2026-05-23 sau v1.2.54)
+# DONE — Plans đã hoàn tất (cập nhật 2026-05-24 sau v1.2.55)
 
 > **Cách đọc:** mỗi dòng tóm tắt 1 plan/phase/sprint đã ship. Chi tiết kỹ thuật + decisions ghi trong CHANGELOG; plan gốc nằm trong [`archive/`](archive/).
 
@@ -30,6 +30,7 @@
 | **v1.2.52** | 2026-05-23 | **Sprint 4 / B0-5** — 3 caption orchestrator (`find_in_captions`, `delete_caption_range`, `delete_filler_words`) sau 4-suite spike re-shape BACKLOG xuống actual API surface. ⚠️ **REVERTED v1.2.53** — verify-live phát hiện `seq.captionTracks` gone trên 26.2.2 | +3 | [BACKLOG.md](BACKLOG.md) §B0-5 |
 | **v1.2.53** | 2026-05-23 | **B0-5 BLOCKED revert** — remove 3 orchestrator + add honest-fail guards + zombie-detection cho `create_caption_track`. Documented in [BLOCKED.md](../bugs/BLOCKED.md) §"Caption track collection API gone" | -3 (459→456) | [BLOCKED.md](../bugs/BLOCKED.md) |
 | **v1.2.54** | 2026-05-23 | **B0-2 last actionable** — `apply_track_matte_key` wrapper (non-rectangular matte qua Track Matte Key effect; pairs với `apply_crop_mask`). B0-2 suite exhausted of actionable items. | +1 (456→457) | [BACKLOG.md](BACKLOG.md) §B0-2 |
+| **v1.2.55** | 2026-05-24 | **Robustness pack B1-1+B1-2+B1-3** (CVP lessons). B1-1: master ProjectItem in/out save+restore trong `three_point_edit`, `four_point_edit`, `build_rough_cut_from_script` (3 tool trước đây mutate bin item vĩnh viễn). B1-2: 2 helper mới `__findClipByStartTicks` (binary search, replace linear scan trong `four_point_edit`) + `__getSequenceFps` (2-tier fallback). B1-3: 4 inline `seq.timebase ?…` patterns → `__getSequenceFps` (track-targeting ×2, timeline, transitions). Không thay đổi tool count. | 0 (457) | [BACKLOG.md](BACKLOG.md) §B1-1/B1-2/B1-3 + [archive/update_for_chatvideopro.md](archive/update_for_chatvideopro.md) |
 
 ---
 

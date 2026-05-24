@@ -791,17 +791,33 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           var item = __findProjectItem("${escapeForExtendScript(args.source_item_id)}");
           if (!item) return __error("Source item not found: ${escapeForExtendScript(args.source_item_id)}");
 
-          // Apply source in/out
+          // B1-1: snapshot master in/out so the project doesn't get mutated
+          // permanently. Same hazard as overwrite_clip per CVP analysis.
+          var prevInTicks = null, prevOutTicks = null;
+          try { var pIn = item.getInPoint(); if (pIn && pIn.ticks) prevInTicks = String(pIn.ticks); } catch(ePI) {}
+          try { var pOut = item.getOutPoint(); if (pOut && pOut.ticks) prevOutTicks = String(pOut.ticks); } catch(ePO) {}
+
           var inT = new Time(); inT.seconds = ${args.source_in_seconds};
           var outT = new Time(); outT.seconds = ${args.source_out_seconds};
-          item.setInPoint(inT.ticks, 4);
-          item.setOutPoint(outT.ticks, 4);
-
-          // Edit at timeline_in
           var tlT = new Time(); tlT.seconds = ${args.timeline_in_seconds};
-          seq.${editFn}(item, tlT.ticks, ${vTrack}, ${aTrack});
-
           var sourceDuration = ${args.source_out_seconds} - ${args.source_in_seconds};
+
+          var editErr = null;
+          try {
+            item.setInPoint(inT.ticks, 4);
+            item.setOutPoint(outT.ticks, 4);
+            seq.${editFn}(item, tlT.ticks, ${vTrack}, ${aTrack});
+          } catch(eEdit) {
+            editErr = eEdit.toString();
+          }
+
+          // Always restore master in/out — even on error.
+          var restored = { inPoint: false, outPoint: false };
+          try { if (prevInTicks !== null) { item.setInPoint(prevInTicks, 4); restored.inPoint = true; } } catch(eRI) {}
+          try { if (prevOutTicks !== null) { item.setOutPoint(prevOutTicks, 4); restored.outPoint = true; } } catch(eRO) {}
+
+          if (editErr) return __error("three_point_edit failed: " + editErr + " (master in/out restored: " + restored.inPoint + "/" + restored.outPoint + ")");
+
           return __result({
             edited: true,
             mode: "${editType}",
@@ -812,7 +828,8 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
             timelineOut: ${args.timeline_in_seconds} + sourceDuration,
             duration: sourceDuration,
             videoTrack: ${vTrack},
-            audioTrack: ${aTrack}
+            audioTrack: ${aTrack},
+            masterInOutRestored: restored
           });
         `);
         return sendCommand(script, bridgeOptions);
@@ -870,9 +887,15 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           if (timelineDur <= 0) return __error("timeline_out must be greater than timeline_in");
           var speedPercent = (sourceDur / timelineDur) * 100;
 
+          // B1-1: snapshot master in/out so a successful 4-pt edit (or a
+          // partway failure) doesn't permanently mutate the bin item.
+          var prevInTicks = null, prevOutTicks = null;
+          try { var pIn = item.getInPoint(); if (pIn && pIn.ticks) prevInTicks = String(pIn.ticks); } catch(ePI) {}
+          try { var pOut = item.getOutPoint(); if (pOut && pOut.ticks) prevOutTicks = String(pOut.ticks); } catch(ePO) {}
+
           // Suppress any source/timeline mismatch confirmation dialogs (Bug #41 — formerly
           // suspected to crash the bridge but actually a modal-suspend issue).
-          return __withDialogsSuppressed(function() {
+          var __result4pt = __withDialogsSuppressed(function() {
             try {
               // Apply source in/out
               var inT = new Time(); inT.seconds = ${args.source_in_seconds};
@@ -884,23 +907,12 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
               var tlT = new Time(); tlT.seconds = ${args.timeline_in_seconds};
               seq.${editFn}(item, tlT.ticks, ${vTrack}, ${aTrack});
 
-              // Find newly inserted clip with frame-tolerance.
+              // Find newly inserted clip via B1-2 binary-search helper.
               var targetTrack = seq.videoTracks[${vTrack}];
-              var newClip = null;
-              var newClipIndex = -1;
-              var tlInTicks = parseFloat(tlT.ticks);
-              var TOLERANCE = TICKS_PER_SECOND;
-              for (var c = 0; c < targetTrack.clips.numItems; c++) {
-                var cc = targetTrack.clips[c];
-                if (Math.abs(parseFloat(cc.start.ticks) - tlInTicks) < TOLERANCE) {
-                  newClip = cc;
-                  newClipIndex = c;
-                  break;
-                }
-              }
-              if (!newClip) return __error("Newly inserted clip not located on target track");
+              var foundClip = __findClipByStartTicks(targetTrack, tlT.ticks, TICKS_PER_SECOND);
+              if (!foundClip) return __error("Newly inserted clip not located on target track");
 
-              var fakeResult = { trackIndex: ${vTrack}, clipIndex: newClipIndex, trackType: "video", clip: newClip };
+              var fakeResult = { trackIndex: ${vTrack}, clipIndex: foundClip.index, trackType: "video", clip: foundClip.clip };
               var qeClip = __getQEClip(fakeResult);
               if (!qeClip) return __error("QE clip not found for fit-to-fill speed adjustment");
               qeClip.setSpeed(speedPercent, "1", false, false, false);
@@ -923,6 +935,15 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
               return __error("four_point_edit failed: " + ex.toString());
             }
           });
+
+          // Always restore master in/out — even when the edit threw. __result4pt
+          // is already a JSON string, so we can't graft a field in; the restore
+          // itself is the safeguard (caller cares about ProjectItem state, not a
+          // field name).
+          try { if (prevInTicks !== null) item.setInPoint(prevInTicks, 4); } catch(eRI) {}
+          try { if (prevOutTicks !== null) item.setOutPoint(prevOutTicks, 4); } catch(eRO) {}
+
+          return __result4pt;
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -931,7 +952,7 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
     build_rough_cut_from_script: {
       description:
         "Editor-feedback wrapper (P1 #5 from docs/plans/archive/editor-feedback-2026-05.md): editor ĐỨC's biggest pain — auto-builds a rough cut skeleton by pairing sequence markers (from a script-marked sequence) with b-roll clips (from a bin) in order. Single atomic ExtendScript: lists markers filtered by `script_marker_type` (default 'Comment') and optional `marker_name_prefix`, sorts by time, scans `broll_bin` for clip-type children (skips subbins, sequences, non-media), then pairs N-to-N in order. For each marker, sets the broll's in-point to 0 and out-point to either `next_marker.time - marker.time` (when `auto_duration=true`, the default — matches ĐỨC's preference of VO sentence length) or `default_clip_duration` (fallback for the last marker, or when `auto_duration=false`). Caps each duration to the broll item's available media length (`projItem.getOutPoint() - projItem.getInPoint()` natural range). Uses `seq.overwriteClip` to place. " +
-        "Side effect (documented): mutates each broll item's `inPoint`/`outPoint` properties. If you need to preserve originals, duplicate the bin first. Returns `placements[]` (per-marker result), `unusedMarkers` (excess markers beyond broll count), `unusedBrolls` (excess brolls beyond marker count). Sequence-level; the active sequence is the target.",
+        "B1-1 (v1.2.55): master in/out on each broll bin item are now snapshotted before setInPoint/setOutPoint and restored after overwriteClip, so the project-panel metadata is no longer permanently mutated. Returns `placements[]` (per-marker result), `unusedMarkers` (excess markers beyond broll count), `unusedBrolls` (excess brolls beyond marker count). Sequence-level; the active sequence is the target.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -1074,6 +1095,12 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
 
             var placement = { markerIndex: p + skipN, markerTime: marker.time, markerName: marker.name, brollName: broll.name, requestedDuration: wantDur, mediaAvailable: mediaDur, actualDuration: actualDur };
 
+            // B1-1: snapshot master in/out so the bin item's project-panel
+            // metadata isn't permanently rewritten on every rough-cut run.
+            var prevBrollIn = null, prevBrollOut = null;
+            try { var pBI = broll.getInPoint(); if (pBI && pBI.ticks) prevBrollIn = String(pBI.ticks); } catch(eGBI) {}
+            try { var pBO = broll.getOutPoint(); if (pBO && pBO.ticks) prevBrollOut = String(pBO.ticks); } catch(eGBO) {}
+
             // Set in/out on the broll item — naturally consumed from current media in-point.
             var newIn = new Time(); newIn.seconds = 0;
             var newOut = new Time(); newOut.seconds = actualDur;
@@ -1096,6 +1123,13 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
               placement.placed = false;
               placement.error = "overwriteClip failed: " + eOC.toString();
             }
+
+            // Restore master in/out regardless of placement success — both
+            // overwriteClip and a thrown error leave master pointing at the
+            // rough-cut range, which silently mutates the project on save.
+            try { if (prevBrollIn !== null) broll.setInPoint(prevBrollIn, 4); } catch(eRBI) {}
+            try { if (prevBrollOut !== null) broll.setOutPoint(prevBrollOut, 4); } catch(eRBO) {}
+
             placements.push(placement);
           }
 
@@ -1250,7 +1284,7 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
             var seq = app.project.activeSequence;
             if (!seq) return __error("No active sequence");
 
-            var fps = seq.timebase ? (254016000000 / parseInt(seq.timebase, 10)) : 30;
+            var fps = __getSequenceFps(seq);
             var totalFrames = Math.round(${args.time_seconds} * fps);
             var hours = Math.floor(totalFrames / (fps * 3600));
             var mins = Math.floor((totalFrames % (fps * 3600)) / (fps * 60));
