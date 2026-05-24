@@ -1,4 +1,4 @@
-# BACKLOG — Actionable feature work (cập nhật 2026-05-23, sau v1.2.54 ship apply_track_matte_key)
+# BACKLOG — Actionable feature work (cập nhật 2026-05-24, sau v1.2.59 ship extract_frame_from_source)
 
 > **Cách đọc:** đây là DANH MỤC việc CHƯA làm. Item nào ship thì xoá khỏi đây + thêm vào [DONE.md](DONE.md). Item bị Adobe API chặn thì chuyển sang [../bugs/BLOCKED.md](../bugs/BLOCKED.md). Lịch sử chi tiết của từng plan gốc nằm trong [`archive/`](archive/).
 
@@ -201,6 +201,72 @@ extract_frame_from_source(
 
 ---
 
+## B4 — Presenter beautification suite (editor-driven 2026-05-24)
+
+Session sau v1.2.59. Editor hỏi tool "cà da / chỉnh da cho MC" — đối chiếu skill `tglt-style-presenter` (107 project HUY DƯƠNG): mỗi video MC đều có pass beauty (smooth + brighten eyes + whiten teeth + tone-match skin). Hiện trạng: native skin-smoothing chain đã có (`apply_mc_look` v1.2.43 + `apply_skin_tone_smoothing`); phần mask-bound (eye/teeth/face-track) bị BLOCKED bởi B0-2 mask API gone.
+
+### Hiện trạng đã có (KHÔNG cần build lại)
+| Tool | File | Ghi chú |
+|---|---|---|
+| `apply_skin_tone_smoothing` | [effects.ts:1066](../../src/tools/effects.ts#L1066) | Camera Blur wrapper, intensity 0-100 |
+| `apply_mc_look` | [effects.ts:2472](../../src/tools/effects.ts#L2472) | TGLT Style B orchestrator: Lumetri Creative + Tint Balance + per-clip Camera Blur. HSL Secondary key range vẫn manual (Adobe gắt) |
+| `set_lumetri_hsl_secondary` | [effects.ts](../../src/tools/effects.ts) | Set HSL value nhưng KHÔNG set picker range |
+| `apply_unsharp_mask` | [effects.ts:1200](../../src/tools/effects.ts#L1200) | Threshold-based, không đụng skin |
+| `apply_track_matte_key` | [effects.ts](../../src/tools/effects.ts) (v1.2.54) | Non-rectangular matte qua track matte — workaround mask khi có matte content sẵn |
+
+### B4-1. `beautify_presenter` v2 — extend `apply_mc_look` 🟢 ACTIONABLE
+**Vấn đề:** `apply_mc_look` đã cover skin smoothing + grading nhưng còn thiếu:
+- Unsharp pass cho mắt/môi/tóc (giữ chi tiết sau khi blur tone da).
+- Vignette nhẹ focus vào MC (gắn vào adjustment layer cùng Lumetri).
+- Pre-check: nếu clip đã có Camera Blur (re-apply), update value thay vì stack chồng.
+
+**Solution:** không build tool mới — extend `apply_mc_look` thêm flag:
+- `add_detail_pass?: boolean` (default true) — chain Unsharp Mask sau Camera Blur trên cùng clip MC, threshold cao (~20) để skin không bị sharpen ngược lại.
+- `add_vignette?: boolean` (default false) — gọi nội bộ `set_lumetri_vignette` với amount=-1.0/midpoint=0.5 trên adjustment layer.
+- Re-apply guard: check `clip.components` cho Camera Blur tồn tại → mutate `Percent Blur` instead of `applyEffect`.
+
+**Effort:** ~1.5h code (extend + verify-live trên 1 sequence MC sandbox).
+
+**Verify gate:** clip MC từ project Style B → run `apply_mc_look` 2 lần liên tiếp với intensity khác → confirm không duplicate effect stack; chi tiết mắt/môi vẫn rõ sau khi smoothing.
+
+### B4-2. `apply_eye_brighten` / `apply_teeth_whiten` — preset wrappers ❌ BLOCKED (mask-dependent)
+**Vấn đề:** kỹ thuật chuẩn = Lumetri HSL Secondary key vào hue range mắt/răng + mask ellipse follow. Hai bottleneck:
+1. **HSL picker range** — Adobe không expose color picker DOM API (đã ghi nhận ở `apply_mc_look` limitations).
+2. **Mask ellipse follow** — `comp.addMask` undefined trên 26.2.2 (B0-2 BLOCKED).
+
+**Workaround có thể ship NGAY (không cần build):** editor vẽ matte ellipse trên V2 → dùng `apply_track_matte_key` (v1.2.54) + Lumetri Curves trên adjustment layer phía dưới. Manual nhưng work. Document recipe vào skill `tglt-style-presenter` thay vì build tool.
+
+**Trigger revisit:** Premiere 27 restore mask API HOẶC AME endpoint cho face landmark detection.
+
+### B4-3. `apply_face_tracking_mask` — Face Detection wrap ❌ SPIKE-NEEDED, LIKELY BLOCKED
+**Vấn đề:** Premiere có Face Detection internal (dùng cho Auto Reframe) nhưng per-frame mask output chưa biết có expose qua ExtendScript không.
+
+**Spike (15-30 phút trước khi commit code):**
+1. `qe.project.activeSequence.faceDetection` typeof?
+2. `clip.detectFaces()` / `clip.getFaceData()` / `clip.faceTracker` enumerate trên 26.2.2.
+3. Auto Reframe component (`Auto Reframe`) — đọc internal `Face Detected Frames` property nếu tồn tại.
+
+**Dự đoán:** BLOCKED (giống multicam/mask/caption). Nếu BLOCKED → ghi vào [BLOCKED.md](../bugs/BLOCKED.md) §"Face Detection API hidden". Nếu PASS → ship `apply_face_tracking_mask` (track matte auto-generated từ face data).
+
+**Effort:** 30 phút spike + (nếu khả thi) ~3-4h code.
+
+### B4-4. `apply_frequency_separation` — pro retouch ⚪ LOW VALUE
+**Vấn đề:** kỹ thuật chuyên nghiệp tách low frequency (color/tone) khỏi high frequency (texture/pore) — cho phép retouch tone không mất chi tiết.
+
+**Solution outline:** dup clip → V2 áp Gaussian Blur high (8-12px) → V1 dùng Calculations (Subtract) + Add 128 grey → blend mode Linear Light. Sandwich pattern.
+
+**Analysis:** TGLT editor (Style B) chưa request. Beauty Box đủ tốt cho production volume. Kỹ thuật này phù hợp retouch tĩnh (photo), với MC video moving thường overkill. Cost ~4-6h code orchestrator + verify; output không justify nếu native skin smoothing đã đủ "phim quảng cáo cao cấp" theo TGLT brand.
+
+**Trigger revisit:** editor explicit request "muốn retouch sâu hơn skin smoothing" HOẶC TVC luxury brand cần close-up beauty shot.
+
+### Ưu tiên build
+1. **B4-1** `beautify_presenter` v2 — ship ngay sau B3-1 Blend Mode mapping. Native, no API risk.
+2. **B4-3** spike Face Detection — 30 phút, low cost. Confirm BLOCKED hoặc unlock big feature.
+3. **B4-2** — document workaround vào skill, KHÔNG build tool (chờ mask API).
+4. **B4-4** — defer, chờ trigger.
+
+---
+
 ## P2 — Verify gate deferred (đã code, chờ live test)
 
 | Item | File | Gate |
@@ -234,9 +300,12 @@ extract_frame_from_source(
 ### Actionable items thật còn lại (cập nhật 2026-05-24)
 1. ~~**B1-1 + B1-2 + B1-3** robustness~~ → DONE v1.2.55 (master in/out save+restore + helpers + fps fallback; verify-live PASS).
 2. ~~**B1-4 → B1-6**~~ → N/A architecture mismatch (CVP patterns không port vào file-bridge MCP).
-3. **P2 verify-live sweep** — 6 gate cần host session: xem [P2_VERIFY_CHECKLIST.md](P2_VERIFY_CHECKLIST.md). Ước lượng 30-60 phút host time.
-4. **B1-7 RAG local cho skill TGLT** — META, defer indefinite.
-5. **Adjacent robustness chưa scope:** file-bridge `pollForResponse` retry-on-parse-error (CEP writer race condition). Nhỏ. Cân nhắc sau verify sweep.
+3. **B3-1** Blend Mode enum mapping — small, in-progress.
+4. **B4-1** `beautify_presenter` v2 (extend `apply_mc_look`) — native chain, ~1.5h.
+5. **B4-3 spike** Face Detection API — 30 phút probe, có thể unlock face-track mask hoặc xác nhận BLOCKED.
+6. ~~**P2 verify-live sweep**~~ → DONE 2026-05-24, 9/9 gate PASS trên Premiere 26.2.2 (commit 966925a). Checklist archived: [archive/P2_VERIFY_CHECKLIST.md](archive/P2_VERIFY_CHECKLIST.md).
+7. **B1-7 RAG local cho skill TGLT** — META, defer indefinite.
+8. **Adjacent robustness chưa scope:** file-bridge `pollForResponse` retry-on-parse-error (CEP writer race condition). Nhỏ. Cân nhắc sau verify sweep.
 
 ### Bài học (đã ghi nhận sau 4 spike + B0-5 verify-live revert)
 - **Adobe ExtendScript surface trên 26.2.2 nhỏ hơn nhiều plan.md gốc assume.** Track-level audio mixer, multicam, time-remap keyframe, custom mask, frame export, **caption track collection** — đều rút.
