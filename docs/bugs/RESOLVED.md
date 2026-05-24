@@ -1,8 +1,16 @@
-# RESOLVED BUGS — Tổng index (cập nhật 2026-05-23 sau v1.2.51)
+# RESOLVED BUGS — Tổng index (cập nhật 2026-05-24 sau v1.2.57)
 
 > **Cách đọc:** mỗi dòng = 1 bug đã đóng. Cột "Fix" pin commit + version. Chi tiết kỹ thuật mỗi sweep ở [archive/bug.md](archive/bug.md). Bugs còn open xem [OPEN.md](OPEN.md); upstream-zombie xem [BLOCKED.md](BLOCKED.md).
 
-**Tổng:** ~145 bug đã fix qua 41 sweep từ v1.2.13 đến v1.2.51.
+**Tổng:** ~146 bug đã fix qua 41 sweep từ v1.2.13 đến v1.2.57.
+
+---
+
+## v1.2.52 → v1.2.57 (post-P0 robustness + CVP-port sessions)
+
+| Bug | Tool / area | Sweep | Fix version | Notes |
+|:---:|---|:---:|:---:|---|
+| #143 | `__withDialogsSuppressed` silent false-protection on Premiere 26.x+ | (post-#41) | **v1.2.57** | Helper auto-injects `dialogSuppressActive:false` + warning vào response payload khi `UserInteractionLevel` enum undefined. 4 tool wrap (close_project, set_workspace, replace_clip, four_point_edit) tự động surface hint. Per-call, không spam. Bridge subsystem vẫn gone — fix này chỉ honest-warn. Xem [src/bridge/script-builder.ts:550](../../src/bridge/script-builder.ts#L550). |
 
 ---
 

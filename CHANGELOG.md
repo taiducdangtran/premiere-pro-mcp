@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.57] - 2026-05-24 — Fix #143: `__withDialogsSuppressed` silent no-op now surfaces honest warning
+
+Bug #143 (discovered 2026-05-24 verify-live spike): on Premiere 26.x+ Adobe removed the entire ExtendScript user-interaction subsystem — `app.userInteractionLevel` and the `UserInteractionLevel` enum are both `undefined`. The helper at [src/bridge/script-builder.ts:550](src/bridge/script-builder.ts) fell through to identity-function: still calls `fn()`, but the suppression layer it advertised is gone. If a modal dialog opened during the wrapped call (Save Workspace, Replace Media confirmation, source/timeline mismatch, …), the bridge engine suspended until the user manually dismissed it in Premiere — with zero hint in the tool response. Affected 4 tools: `close_project`, `set_workspace`, `replace_clip`, `four_point_edit`.
+
+### Fixed
+
+- **`__withDialogsSuppressed` now injects a per-call warning when subsystem unavailable** ([src/bridge/script-builder.ts:550](src/bridge/script-builder.ts)) — Path B from #143's documented options. Helper detects `typeof UserInteractionLevel === "undefined"` (no need for a one-time flag; the check is essentially free), and when suppression couldn't actually run, parses the JSON string returned by the inner `fn()`, mutates it to include `dialogSuppressActive: false` + a human-readable `dialogSuppressWarning`, and re-stringifies. On `success: true` the fields land inside `data` (so the MCP response surfaces them). On `success: false` they land alongside `error` (so the server-side extras-merge per Bug #110 fix carries them through). JSON-parse failure passes the original payload unchanged (defensive). Per-call cost: one JSON.parse + one JSON.stringify on the 4 affected tools only — negligible.
+
+### Notes
+
+- Tool count unchanged (457). 308/308 tests pass.
+- Adobe must restore the interaction-level subsystem (or expose a UXP equivalent) for genuine suppression to come back — this fix is honest-warn, not actual suppression. See [docs/bugs/BLOCKED.md](docs/bugs/BLOCKED.md) §"ExtendScript user-interaction subsystem gone".
+- Per-call suppress flags (function args) still work: `app.project.importFiles(paths, suppressUI=true)`, `seq.exportAsFinalCutProXML(path, suppressUI=true)`, `project.closeDocument(0, 0)`. Tools using those keep their per-arg protection — the helper warning only flags the global-subsystem path.
+- **#143 closed:** moved from [OPEN.md](docs/bugs/OPEN.md) → [RESOLVED.md](docs/bugs/RESOLVED.md). Bug backlog empty again at HEAD.
+- **Verify-live gate deferred (P2):** trigger a modal during a wrapped tool call (e.g. unsaved workspace + `set_workspace`, or `replace_clip` with metadata mismatch) and confirm the response carries `dialogSuppressActive:false` + warning text. Behavior on 25.4 path (subsystem present) verified by inspection: when `hasUI=true` the helper short-circuits before injection, so 25.4 callers see exactly the previous payload shape.
+
 ## [1.2.56] - 2026-05-24 — CVP-port round 2: AME boot sleep + fuzzy sequence lookup + auto-linked audio cleanup helper
 
 After a fuller re-audit of the CVP (Chat Video Pro v3.1.8) analysis archive, identified 3 patterns that DO fit this codebase (file-bridge MCP, no outbound HTTP). Ship as polish on top of v1.2.55.
