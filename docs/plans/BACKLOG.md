@@ -82,18 +82,18 @@ Ship subset có call site ngay: `__findClipByStartTicks` (binary search + linear
 ### ~~B1-3. `_cvp_getSequenceFps` 2-tier fallback~~ → DONE v1.2.55
 `__getSequenceFps(seq)`: tries `seq.timebase` (>120 = ticks/frame, ≤120 = fps trực tiếp) → `seq.getSettings().videoFrameRate` (number / Time-like / seconds) → 30. Replace 4 inline patterns (track-targeting ×2, timeline `apply_clip_name_burn_in`, transitions `remove_transition`).
 
-### B1-4. `resilientFetch` cho HTTP calls
-3x retry, exponential backoff với ±25% jitter, endpoint failover, no-timeout cho upload/long-poll. `dns.setDefaultResultOrder('ipv4first')`. Tham khảo [archive/update_for_chatvideopro.md:123-139](archive/update_for_chatvideopro.md).
+### ~~B1-4. `resilientFetch` cho HTTP calls~~ → N/A (architecture mismatch, 2026-05-24)
+Audit kết quả: codebase này KHÔNG có outbound HTTP. `grep fetch|axios|undici` trong `src/`: zero matches. `http-server.ts` là INBOUND (nhận MCP request), không gọi ngoài. CVP `resilientFetch` được thiết kế cho CVP backend `generation-service.cjs` proxy đến FAL.ai/OpenAI/Google — pattern không apply ở MCP server thuần stdio/HTTP bridge này. Mis-port từ CVP analysis. Nếu tương lai thêm AI-call tool (vd. transcribe qua OpenAI Whisper), revisit.
 
-### B1-5. `falErrorParser`
-Multi-schema error extraction (FastAPI `detail`, webhook payload, `error`, `message`). Split technical detail vs user message + enrich actionable guidance. Tham khảo [archive/update_for_chatvideopro.md:127-137](archive/update_for_chatvideopro.md).
+### ~~B1-5. `falErrorParser`~~ → N/A (architecture mismatch, 2026-05-24)
+Parser FAL-specific error schema. Codebase không gọi FAL hay AI provider nào. Error path hiện tại (`__error` + `_probe` trong `script-builder.ts`) đã đa schema cho ExtendScript exception, đủ dùng. Mis-port cùng B1-4.
 
-### B1-6. Binary chunk transfer 256KB
-Pattern: 256KB chunk qua CSXS event để pipe large data vào Premiere. Plus `MEDIA_MODEL_REGISTRY` cho versioning. Tham khảo [archive/update_for_chatvideopro.md:144-156](archive/update_for_chatvideopro.md).
+### ~~B1-6. Binary chunk transfer 256KB~~ → N/A (different transport, 2026-05-24)
+CVP pattern: CEP panel `sendBytesAsEvent` chia file thành chunk 256KB qua CSXS event để bypass `evalScript` size limit. Codebase này dùng file-bridge filesystem polling — ghi/đọc file không giới hạn size (script-builder check 500KB guardrail nhưng đó là cho ExtendScript source, không phải data). Transport khác hẳn → không cần.
 
 ### B1-7. Local RAG cho skill `tglt-video-editing`
 Chunk 73 TGLT project (~280 word/chunk), embeddings all-MiniLM-L6-v2 384-dim, hybrid semantic+keyword search với `expandToWindows`. Tham khảo [archive/update_for_chatvideopro.md:72-75](archive/update_for_chatvideopro.md).
-> **Note:** đây là META/tooling cho skill TGLT, KHÔNG phải MCP tool. Có thể defer.
+> **Note:** đây là META/tooling cho skill TGLT, KHÔNG phải MCP tool. Defer indefinite — không có lợi ích cho MCP layer.
 
 ---
 
@@ -127,9 +127,12 @@ Chunk 73 TGLT project (~280 word/chunk), embeddings all-MiniLM-L6-v2 384-dim, hy
 - ✅ B0-3 Chroma Key → 4/5 ALREADY EXISTS, 1/5 BLOCKED (frame export zombie)
 - ❌ B0-5 Text-based → BLOCKED v1.2.53 (verify-live phát hiện `seq.captionTracks` undefined trên 26.2.2; v1.2.52 reverted)
 
-### Actionable items thật còn lại
-1. **B1-1 + B1-2 + B1-3** robustness — ~1 ngày. Không tăng tool count, tăng tin cậy. ROI cao nhất khi P0 features đã hết actionable.
-2. **B1-4 → B1-7** — robustness tiếp theo (resilientFetch, falErrorParser, binary chunk). ~0.5-1 ngày.
+### Actionable items thật còn lại (cập nhật 2026-05-24)
+1. ~~**B1-1 + B1-2 + B1-3** robustness~~ → DONE v1.2.55 (master in/out save+restore + helpers + fps fallback; verify-live PASS).
+2. ~~**B1-4 → B1-6**~~ → N/A architecture mismatch (CVP patterns không port vào file-bridge MCP).
+3. **P2 verify-live sweep** — 6 gate cần host session: xem [P2_VERIFY_CHECKLIST.md](P2_VERIFY_CHECKLIST.md). Ước lượng 30-60 phút host time.
+4. **B1-7 RAG local cho skill TGLT** — META, defer indefinite.
+5. **Adjacent robustness chưa scope:** file-bridge `pollForResponse` retry-on-parse-error (CEP writer race condition). Nhỏ. Cân nhắc sau verify sweep.
 
 ### Bài học (đã ghi nhận sau 4 spike + B0-5 verify-live revert)
 - **Adobe ExtendScript surface trên 26.2.2 nhỏ hơn nhiều plan.md gốc assume.** Track-level audio mixer, multicam, time-remap keyframe, custom mask, frame export, **caption track collection** — đều rút.
