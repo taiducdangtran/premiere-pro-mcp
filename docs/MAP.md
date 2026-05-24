@@ -205,8 +205,13 @@ tglt-video-editing (HUB)
 
 ---
 
-## TODO maintain
+## Maintain
 
-- [ ] Update README.md tool count: 443 → 465
-- [ ] Update ARCHITECTURE.md §3 line 68 (module count) + line 72 (effects.ts split mention)
-- [ ] Build `scripts/build-map.ts` auto-gen từ filesystem để MAP không stale
+**Khi add tool / module mới:**
+1. Update MAP.md §1 (module → tool map) — bắt buộc.
+2. Bump tool count trong [README.md](../README.md) intro stat (3 chỗ: hero line, "What is this?", "Tools (N)" header) — nếu lười, để badge auto-gen.
+3. ARCHITECTURE.md §3 chỉ cần update khi cấu trúc thư mục đổi (vd thêm folder mới ở root).
+
+**TODO** (deferred — chưa actionable ngay):
+- [ ] `scripts/build-map.ts` auto-gen từ filesystem để MAP không stale + replace 3-chỗ-update bằng 1 chỗ.
+- [ ] CI gate: fail nếu tool count trong README ≠ runtime count.

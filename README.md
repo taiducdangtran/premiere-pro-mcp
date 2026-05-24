@@ -6,7 +6,7 @@
 
 **Give AI full control over Adobe Premiere Pro.**
 
-**443 tools** across 28+ modules — the most comprehensive MCP server for video editing, including ~100 ergonomic wrappers for Premiere Pro effects.
+**465 tools** across 37 modules — the most comprehensive MCP server for video editing, including ~140 ergonomic wrappers for Premiere Pro effects. See [docs/MAP.md](docs/MAP.md) for the full module → tool breakdown.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-18%2B-green.svg)](https://nodejs.org)
@@ -27,7 +27,7 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that l
 "Add the B-roll clips to V2, apply a cross dissolve between each, color correct them to match the A-roll, and export a 1080p ProRes."
 ```
 
-The AI handles the entire workflow through **443 tools** that cover nearly every ExtendScript and QE DOM API available in Premiere Pro 25.4 — including ~100 individual `apply_*` effect wrappers (Lumetri, Ultra Key, Lens Distortion, Cell Pattern, VR Plane to Sphere, Brush Strokes, ASC CDL, …) so the AI can configure effects with named parameters instead of opaque matchNames.
+The AI handles the entire workflow through **465 tools** that cover nearly every ExtendScript and QE DOM API available in Premiere Pro 25.4 and 26.2 — including ~140 individual `apply_*` / `set_*` effect wrappers (Lumetri, Ultra Key, Lens Distortion, Cell Pattern, VR Plane to Sphere, Brush Strokes, ASC CDL, …) so the AI can configure effects with named parameters instead of opaque matchNames.
 
 ---
 
@@ -203,159 +203,32 @@ The file-based IPC bridge is simple, reliable, and works across macOS and Window
 
 ---
 
-## Tools (443)
+## Tools (465)
 
-### Discovery & Inspection (10 + 10)
+> **Full module → tool breakdown** lives in [docs/MAP.md](docs/MAP.md). Summary below.
 
-| Tool | Description |
-|------|-------------|
-| `get_project_info` | Current project name, path, sequences, items |
-| `get_active_sequence` | Detailed active sequence with all clips |
-| `list_project_items` | All items in the project panel |
-| `get_full_project_overview` | Comprehensive snapshot: bin tree, sequences, media types |
-| `get_full_sequence_info` | Exhaustive sequence data: tracks, clips, effects, markers |
-| `get_full_clip_info` | Everything about a clip: effects, keyframes, metadata |
-| `get_timeline_summary` | Human-readable overview: duration, coverage %, effects |
-| `search_project_items` | Filter by name, extension, offline status, color label |
-| `get_premiere_state` | Full snapshot: project, sequence, playhead, selection |
-| `inspect_dom_object` | Explore any Premiere Pro DOM object interactively |
+| Category | Count | Where |
+|---|---|---|
+| **Effects (apply_* / set_* wrappers)** | 139 | `src/tools/effects-*.ts` (8 themed sub-modules — see [MAP §1](docs/MAP.md#1-premiere-pro-mcp--module--tool-map)) |
+| **Track targeting** | 34 | `track-targeting.ts` — target/source patch/sync lock |
+| **Advanced edit (QE DOM)** | 30 | `advanced.ts` — ripple/roll/slide/slip/speed/freeze/extract |
+| **Utility (batch ops, queue, search)** | 29 | `utility.ts` |
+| **Project management** | 27 | `project.ts` — CRUD, import, build orchestrators |
+| **Sequence management** | 20 | `sequence.ts` |
+| **Export / encoding** | 18 | `export.ts` — AME, file encode, batch |
+| **Media / proxy / relink** | 17 | `media.ts` |
+| **Timeline editing** | 16 | `timeline.ts` |
+| **Inspection** | 10 | `inspection.ts` — `inspect_dom_object`, `get_full_*` |
+| **Discovery** | 10 | `discovery.ts` |
+| **Playback / source monitor / playhead** | 25 | `playback.ts` + `source-monitor.ts` + `playhead.ts` |
+| **Captions / metadata / text / markers** | 31 | `captions.ts` + `metadata.ts` + `text.ts` + `markers.ts` |
+| **Transitions / audio / keyframes** | 24 | `transitions.ts` + `audio.ts` + `keyframes.ts` |
+| **Selection / clipboard / scripting** | 20 | `selection.ts` + `clipboard.ts` + `scripting.ts` |
+| **Tracks / workspace / health / generators / stock** | 14 | `tracks.ts` + `workspace.ts` + `health.ts` + `generators.ts` + `stock.ts` |
 
-### Project Management (26)
+Run `get_project_info` to get started — the AI will discover what it needs. For ergonomic effect wrappers (Lumetri, Ultra Key, VR, Brush Strokes, ASC CDL, …) see [docs/MAP.md §1](docs/MAP.md#1-premiere-pro-mcp--module--tool-map).
 
-| Tool | Description |
-|------|-------------|
-| `save_project` / `save_project_as` / `open_project` | File operations |
-| `create_project` / `close_project` | Project lifecycle |
-| `import_media` / `import_folder` / `import_ae_comps` | Import media and AE comps |
-| `create_bin` / `delete_bin` / `rename_bin` / `create_smart_bin` | Bin management |
-| `import_sequences` / `import_fcp_xml` | Import from other projects |
-| `create_bars_and_tone` | Generate bars & tone media |
-| `set_scratch_disk_path` | Configure scratch disks |
-| `consolidate_and_transfer` | Project Manager consolidation |
-
-### Timeline & Editing (10 + 27 advanced)
-
-| Tool | Description |
-|------|-------------|
-| `add_to_timeline` / `overwrite_clip` | Insert and overwrite edits |
-| `ripple_delete` | Remove clip and close gap (QE) |
-| `roll_edit` / `slide_edit` / `slip_edit` | Professional trim modes (QE) |
-| `move_clip_to_track` | Move between tracks (QE) |
-| `set_clip_speed_qe` / `reverse_clip` | Speed/reverse (QE) |
-| `split_clip` / `trim_clip` / `move_clip` | Basic edits |
-| `set_clip_properties` | Opacity, scale, rotation, position |
-| `link_selection` / `unlink_selection` | Link/unlink A/V |
-
-### Effects & Color — Generic (8)
-
-| Tool | Description |
-|------|-------------|
-| `apply_effect` / `apply_audio_effect` | Apply by name (QE) |
-| `apply_effect_with_properties` | Apply + set initial property values in one call |
-| `remove_effect` / `remove_all_effects` | Remove effects |
-| `color_correct` | Lumetri: exposure, contrast, temperature, etc. |
-| `apply_lut` | Apply LUT files |
-| `stabilize_clip` | Warp Stabilizer with configurable settings |
-| `set_blend_mode` | 27 blend modes |
-
-### Effects — Ergonomic wrappers (~100)
-
-Instead of remembering matchNames and probing property layouts, AI clients call `apply_*` wrappers with named parameters. Each wrapper handles property naming quirks, normalized vs percent ranges, layer-reference limitations, and Adobe spelling typos transparently. Categories:
-
-| Category | Wrappers |
-|---|---|
-| **Color grading** | `apply_lumetri_creative`, `apply_lumetri_vignette`, `apply_lumetri_hsl_secondary`, `apply_asc_cdl`, `apply_color_space_transform`, `apply_cineon_converter`, `apply_color_replace`, `apply_color_pass`, `apply_gamma_correction`, `apply_brightness_contrast`, `apply_proc_amp`, `apply_levels`, `apply_tint`, `apply_black_white`, `apply_invert`, `apply_solid_composite`, `apply_sdr_conform` |
-| **Blur** | `apply_gaussian_blur`, `apply_directional_blur`, `apply_camera_blur`, `apply_channel_blur`, `apply_compound_blur`, `apply_fast_blur`, `apply_pixel_motion_blur` |
-| **Keying** | `apply_ultra_key` + `set_ultra_key_settings`, `apply_color_key`, `apply_luma_key`, `apply_non_red_key`, `apply_extract`, `apply_alpha_adjust`, `apply_remove_matte` |
-| **Distortion** | `apply_mirror`, `apply_spherize`, `apply_twirl`, `apply_wave_warp`, `apply_lens_distortion`, `apply_lens_distortion_correction`, `apply_corner_pin`, `apply_transform`, `apply_offset`, `apply_turbulent_displace`, `apply_magnify` |
-| **Stylize** | `apply_emboss`, `apply_color_emboss`, `apply_brush_strokes`, `apply_find_edges`, `apply_posterize`, `apply_threshold`, `apply_solarize`, `apply_replicate`, `apply_roughen_edges`, `apply_bevel_alpha`, `apply_bevel_edges`, `apply_alpha_glow` |
-| **Time / motion** | `apply_posterize_time`, `apply_timewarp`, `apply_echo`, `apply_strobe_light`, `apply_vector_motion` |
-| **Noise / cleanup** | `apply_noise`, `apply_noise_hls`, `apply_noise_hls_auto`, `apply_noise_alpha`, `apply_dust_and_scratches`, `apply_median_legacy`, `apply_reduce_interlace_flicker`, `apply_sharpen`, `apply_unsharp_mask` |
-| **Generators** | `apply_ramp`, `apply_grid`, `apply_checkerboard`, `apply_4color_gradient`, `apply_cell_pattern`, `apply_lightning`, `apply_lens_flare`, `apply_drop_shadow`, `apply_radial_shadow`, `apply_circle`, `apply_ellipse`, `apply_paint_bucket`, `apply_eyedropper_fill`, `apply_write_on` |
-| **Channel ops** | `apply_arithmetic`, `apply_compound_arithmetic`, `apply_calculations`, `apply_convolution_kernel` |
-| **Wipes (on-clip)** | `apply_linear_wipe`, `apply_radial_wipe`, `apply_venetian_blinds`, `apply_block_dissolve`, `apply_gradient_wipe`, `apply_edge_feather` |
-| **VR/360°** | `apply_vr_plane_to_sphere`, `apply_vr_rotate_sphere`, `apply_vr_blur`, `apply_vr_sharpen`, `apply_vr_glow`, `apply_vr_color_gradients`, `apply_vr_projection`, `apply_vr_digital_glitch`, `apply_vr_chromatic_aberrations`, `apply_vr_fractal_noise`, `apply_vr_de_noise` |
-| **Frame ops** | `apply_vertical_flip`, `apply_horizontal_flip`, `apply_crop_mask`, `apply_mosaic`, `apply_skin_tone_smoothing` |
-| **Burn-in / broadcast** | `apply_clip_name_burn_in`, `apply_timecode_burn_in`, `apply_video_limiter`, `apply_lighting_effects`, `apply_auto_reframe`, `apply_rolling_shutter_repair`, `apply_texturize` |
-| **VR/360° sequence settings** | `get_sequence_vr_settings`, `set_sequence_vr_settings`, `list_vr_effects_and_transitions` |
-| **Render & replace** | `render_clip_in_place`, `render_sequence_range`, `replace_clip_with_file` |
-
-### Keyframes (8)
-
-| Tool | Description |
-|------|-------------|
-| `add_keyframe` / `get_keyframes` | Create and read keyframes |
-| `remove_keyframe` / `remove_keyframe_range` | Delete keyframes |
-| `set_keyframe_interpolation` | Linear / Hold / Bezier |
-| `get_value_at_time` | Query interpolated value at any time |
-| `set_color_value` | Set color properties on effects |
-
-### Export & Encoding (14)
-
-| Tool | Description |
-|------|-------------|
-| `export_sequence` | Export via Adobe Media Encoder |
-| `capture_frame` | Export frame as PNG, return as base64 image |
-| `export_as_fcp_xml` / `export_aaf` / `export_omf` | Interchange formats |
-| `encode_project_item` / `encode_file` | Direct encoding |
-| `start_batch_encode` | Start render queue |
-
-### Source Monitor & Playback (7 + 4)
-
-| Tool | Description |
-|------|-------------|
-| `open_in_source` / `close_source_monitor` | Source monitor control |
-| `insert_from_source` / `overwrite_from_source` | 3-point editing |
-| `play_timeline` / `stop_playback` | Playback control (QE) |
-| `play_source_monitor` | Play in source monitor |
-
-### Selection & Clipboard (7 + 6)
-
-| Tool | Description |
-|------|-------------|
-| `select_clips_by_name` / `select_clips_in_range` | Smart selection |
-| `copy_effects_between_clips` | Copy effects via QE |
-| `batch_apply_effect` | Apply effect to multiple clips |
-| `set_blend_mode` | 27 blend modes |
-
-### Media Properties (16)
-
-| Tool | Description |
-|------|-------------|
-| `set_offline` / `has_proxy` / `detach_proxy` | Offline/proxy management |
-| `set_override_frame_rate` | Override FPS |
-| `set_scale_to_frame_size` | Auto-scale to sequence frame |
-| `get_xmp_metadata` / `set_xmp_metadata` | Raw XMP access |
-| `get_color_space` | Color space info |
-
-### Sequence Management (11)
-
-| Tool | Description |
-|------|-------------|
-| `create_sequence` / `create_sequence_from_preset` | Create sequences |
-| `duplicate_sequence` / `delete_sequence` | Manage sequences |
-| `auto_reframe_sequence` | Auto-reframe for social media |
-| `attach_custom_property` | FCP XML custom properties |
-| `unnest_sequence` | Replace nested sequence with its clips |
-
-### Workspace & Captions (2 + 1)
-
-| Tool | Description |
-|------|-------------|
-| `get_workspaces` / `set_workspace` | Switch workspace layouts |
-| `create_caption_track` | Create caption/subtitle tracks |
-
-### Scripting (6)
-
-| Tool | Description |
-|------|-------------|
-| `execute_extendscript` | Run arbitrary ExtendScript (ES3) |
-| `evaluate_expression` | Quick one-line eval |
-| `send_raw_script` | Bypass security validation (advanced) |
-
-### ...and 200+ more
-
-Track targeting, batch operations, markers, audio levels, motion/transform, metadata, sequence settings, navigation, project analysis, scripting, source monitor, captions, workspace, project manager, and more. Run `get_project_info` to get started — the AI will discover what it needs.
+> **Note:** Per-tool description tables used to live here but kept going stale every release. They now live in [docs/MAP.md](docs/MAP.md) — the single source of truth for "what tools exist + where." Update MAP when adding a tool; this README only carries the category summary.
 
 ---
 
@@ -436,63 +309,30 @@ Then connect with:
 
 ```
 premiere-pro-mcp/
-├── src/
-│   ├── index.ts                 # Entry point — stdio transport setup
-│   ├── http-server.ts           # Entry point — HTTP/SSE transport (Fly.io / remote)
-│   ├── server.ts                # MCP server — registers all 443 tools + 2 resources
-│   ├── bridge/
-│   │   ├── file-bridge.ts       # File-based IPC (write .jsx, poll .json)
-│   │   └── script-builder.ts    # ExtendScript generator with ES3 helpers
-│   ├── tools/                   # 28 tool modules
-│   │   ├── discovery.ts         # Project discovery and queries
-│   │   ├── project.ts           # Project management and import
-│   │   ├── media.ts             # Media and proxy management
-│   │   ├── sequence.ts          # Sequence creation and settings
-│   │   ├── timeline.ts          # Timeline clip operations
-│   │   ├── effects.ts           # Effect application and color correction
-│   │   ├── transitions.ts       # Transition management (QE DOM)
-│   │   ├── audio.ts             # Audio levels and keyframes
-│   │   ├── text.ts              # Text overlays and MOGRTs
-│   │   ├── markers.ts           # Sequence and clip markers
-│   │   ├── tracks.ts            # Track add/delete/lock/visibility
-│   │   ├── playhead.ts          # Playhead, work area, in/out points
-│   │   ├── metadata.ts          # Metadata, XMP, color labels
-│   │   ├── export.ts            # Export, frame capture, encoding
-│   │   ├── advanced.ts          # QE DOM: ripple, roll, slide, slip, speed
-│   │   ├── keyframes.ts         # Keyframe CRUD and interpolation
-│   │   ├── scripting.ts         # Execute arbitrary ExtendScript
-│   │   ├── inspection.ts        # Deep project/sequence/clip inspection
-│   │   ├── selection.ts         # Clip selection utilities
-│   │   ├── clipboard.ts         # Copy effects, batch operations
-│   │   ├── source-monitor.ts    # Source monitor control
-│   │   ├── track-targeting.ts   # Track targeting, motion, audio props
-│   │   ├── utility.ts           # Batch ops, analysis, navigation
-│   │   ├── health.ts            # Connectivity ping
-│   │   ├── workspace.ts         # Workspace layout switching
-│   │   ├── captions.ts          # Caption track creation
-│   │   ├── playback.ts          # Timeline/source playback control
-│   │   └── project-manager.ts   # Project consolidation/transfer
-│   └── resources/
-│       └── extendscript-reference.ts  # API reference for LLM context
-├── cep-plugin/                  # CEP panel that runs inside Premiere Pro
-│   ├── CSXS/manifest.xml        # Extension manifest (PPRO 14.0+)
-│   ├── index.html               # Panel UI
-│   ├── main.js                  # Bridge polling and script execution
-│   ├── host.jsx                 # ExtendScript entry point
-│   └── CSInterface.js           # Adobe CEP interface library
-├── scripts/
-│   └── install-cep.sh           # CEP plugin installer (symlink + debug mode)
-├── Dockerfile                   # Multi-stage Docker build for Fly.io
-├── fly.toml                     # Fly.io deployment config
-├── docs/                        # Working documents
-│   ├── ARCHITECTURE.md          # System architecture, IPC protocol, add-tool guide
-│   ├── plans/                   # Planning docs (plan.md, sweep plans)
-│   ├── bugs/                    # Bug logs (bug.md, notebug.md, debug notes)
-│   └── research/                # RESEARCH.md — API research and implementation status
-├── CONTRIBUTING.md              # Contribution guidelines
-├── CHANGELOG.md                 # Version history
-└── LICENSE                      # MIT License
+├── src/                         # MCP server — 37 modules, 465 tools (see docs/MAP.md)
+│   ├── index.ts                 # stdio transport entry
+│   ├── http-server.ts           # HTTP/SSE transport entry (Fly.io / remote)
+│   ├── server.ts                # registers all 465 tools + 2 resources
+│   ├── bridge/                  # file-based IPC (.jsx ↔ .json)
+│   ├── tools/                   # 37 tool modules — full breakdown in docs/MAP.md
+│   └── resources/               # extendscript-reference.ts for LLM context
+├── cep-plugin/                  # CEP panel running inside Premiere Pro
+├── chat-plugin/                 # standalone chat client
+├── landing/                     # landing page (Next.js)
+├── dist/                        # compiled JS output
+├── tests/                       # vitest suite (306 pass, 2 pre-existing fails)
+├── scripts/                     # CEP installer, packaging
+├── docs/                        # working documents
+│   ├── ARCHITECTURE.md          # IPC protocol, ExtendScript helpers, add-tool guide
+│   ├── MAP.md                   # module → tool / cross-repo / skill / catalog
+│   ├── plans/                   # BACKLOG + DONE + archive
+│   ├── bugs/                    # OPEN + BLOCKED + RESOLVED
+│   └── research/                # RESEARCH.md
+├── Dockerfile + fly.toml        # Fly.io deployment
+├── README.md + CHANGELOG.md + CONTRIBUTING.md + LICENSE
 ```
+
+For the deep folder tree with every file's role, see [docs/ARCHITECTURE.md §3](docs/ARCHITECTURE.md#3-c%E1%BA%A5u-tr%C3%BAc-th%C6%B0-m%E1%BB%A5c).
 
 ---
 

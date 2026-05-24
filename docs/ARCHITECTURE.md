@@ -56,6 +56,8 @@ Ví dụ AI client gọi `add_to_timeline`:
 
 ## 3. Cấu trúc thư mục
 
+> **Module → tool map đầy đủ ở [MAP.md](MAP.md)**. Section này chỉ vẽ layout cấp 1-2 để người đọc kiến trúc nắm tổng quan.
+
 ```
 premiere-pro-mcp/
 ├── src/                          # MCP server (Node.js / TypeScript)
@@ -65,15 +67,17 @@ premiere-pro-mcp/
 │   ├── bridge/
 │   │   ├── file-bridge.ts        # File-based IPC (cmd_*.jsx ↔ res_*.json)
 │   │   └── script-builder.ts     # ExtendScript helpers + buildToolScript()
-│   ├── tools/                    # 29 tool modules (~443 tools tổng)
-│   │   ├── discovery.ts          # get_project_info, list_*, get_*_info
-│   │   ├── project.ts            # create/open/save/close project, import
-│   │   ├── timeline.ts           # add_to_timeline, trim_clip, split_clip
-│   │   ├── effects.ts            # apply_effect, color_correct, lumetri
-│   │   ├── generators.ts         # add_color_matte, add_black_video, ...
-│   │   ├── advanced.ts           # QE DOM: ripple, roll, slide, slip
-│   │   ├── scripting.ts          # execute_extendscript, evaluate_expression
-│   │   └── ... (xem README để có danh sách đầy đủ)
+│   ├── tools/                    # 37 modules / 465 tools (v1.2.63)
+│   │   ├── effects.ts            # MERGER — re-export 8 themed effects-*.ts
+│   │   ├── effects-core.ts       # registry: apply_effect, remove_effect, list_*
+│   │   ├── effects-{blur-shadow, key-stabilize-lumetri, stylize,
+│   │   │                vr, perspective-flip, generate, extended}.ts
+│   │   ├── advanced.ts           # QE DOM: ripple, roll, slide, slip, speed
+│   │   ├── track-targeting.ts    # track target / patch / sync lock
+│   │   ├── utility.ts            # batch ops, queue, search
+│   │   ├── project.ts            # CRUD, import, build orchestrators
+│   │   ├── sequence.ts · timeline.ts · export.ts · media.ts ...
+│   │   └── ... (full list trong MAP.md §1)
 │   └── resources/
 │       └── extendscript-reference.ts  # API cheat sheet cho LLM context
 ├── cep-plugin/                   # CEP panel chạy trong Premiere Pro
@@ -82,18 +86,23 @@ premiere-pro-mcp/
 │   ├── main.js                   # Polling loop + evalScript()
 │   ├── host.jsx                  # ExtendScript entry stub
 │   └── CSInterface.js            # Adobe CEP API library
-├── tests/                        # Vitest test suite (295 tests)
+├── chat-plugin/ · landing/       # standalone chat client + landing page
+├── tests/                        # Vitest test suite (306 pass, 2 stale fails)
 ├── scripts/                      # CEP installer, packaging
 ├── dist/                         # Compiled JS output
 ├── docs/                         # Working docs (file này)
-│   ├── ARCHITECTURE.md
-│   ├── plans/                    # Planning docs
-│   ├── bugs/                     # Bug tracking
-│   └── research/                 # RESEARCH.md — API research
-├── README.md                     # Quick-start + tool list
+│   ├── ARCHITECTURE.md           # (file này)
+│   ├── MAP.md                    # 🆕 module→tool / cross-repo / skill / catalog
+│   ├── plans/                    # BACKLOG.md + DONE.md + archive/
+│   ├── bugs/                     # OPEN.md + BLOCKED.md + RESOLVED.md + archive/
+│   └── research/                 # RESEARCH.md
+├── Dockerfile · fly.toml         # Fly.io deployment
+├── README.md                     # Quick-start + tool category summary
 ├── CHANGELOG.md                  # Version history
 └── CONTRIBUTING.md
 ```
+
+**Effects family note (v1.2.63):** `effects.ts` từng là single 526KB file / 139 tool. Đã split theo theme thành 8 sub-module (`effects-core/blur-shadow/key-stabilize-lumetri/stylize/vr/perspective-flip/generate/extended`); `effects.ts` giờ là 22-line merger re-export qua object spread. Khi add effect mới, chọn sub-module phù hợp theo theme — public API (`getEffectsTools`) không đổi.
 
 ---
 
@@ -170,7 +179,7 @@ Tool code thường tự `return __error(...)` rõ ràng; outer catch chỉ là 
 
 Tool nên thêm vào module gần nhất về mặt domain. Ví dụ:
 - Operation trên clip trên timeline → [src/tools/timeline.ts](../src/tools/timeline.ts)
-- Effect application → [src/tools/effects.ts](../src/tools/effects.ts)
+- Effect application → 1 trong 8 sub-module `src/tools/effects-*.ts` theo theme (`effects-blur-shadow` cho blur, `effects-key-stabilize-lumetri` cho key/mask/Lumetri, etc. — xem [MAP.md §1](MAP.md#effects-family-8-modules-139-tools--sau-split-2026-05-25)). KHÔNG add vào `effects.ts` (chỉ là 22-line merger)
 - Custom scripting → [src/tools/scripting.ts](../src/tools/scripting.ts)
 
 Nếu domain mới hoàn toàn → tạo module mới + import trong [server.ts](../src/server.ts).
