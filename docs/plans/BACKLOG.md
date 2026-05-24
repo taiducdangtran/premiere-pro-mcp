@@ -97,6 +97,37 @@ Chunk 73 TGLT project (~280 word/chunk), embeddings all-MiniLM-L6-v2 384-dim, hy
 
 ---
 
+## B2 — Preventive refactors (trigger-conditional, 2026-05-24)
+
+Sau audit CVP lần 2 (post v1.2.56), 3 item "lớn hơn refactor" được đánh giá: không đáng làm bây giờ vì zero current pain point. Đặt vào backlog với điều kiện trigger cụ thể — khi điều kiện xảy ra, code đã hiểu, ship nhanh.
+
+### B2-1. Effect multi-lookup helper `__findEffectByAliases` 🟡 PREVENTIVE
+**Vấn đề:** 100+ wrapper trong [effects.ts](../../src/tools/effects.ts) gọi `qe.project.getVideoEffectByName("displayName")` single-shot. Nếu Adobe rename effect-level matchName (như đã làm với property names ở Bug #140 family), toàn bộ wrapper silent-fail.
+
+**Solution:** helper mới `__findEffectByAliases(["Lumetri Color", "AE.ADBE Lumetri", "AE.Impact_Lumetri"])` thử list theo thứ tự, fallback matchName form khi displayName fail. Drop-in replacement cho `getVideoEffectByName`. ~20 dòng helper + migrate gradually.
+
+**Trigger revisit:**
+- Premiere 27 beta announce HOẶC
+- 1 effect-level lookup wrapper fail trên production (user report).
+
+### B2-2. Lumetri value system (relative vs absolute + clamp) ⚪ LOW VALUE
+**Vấn đề:** 4 entry point Lumetri (`color_correct`, `set_lumetri_creative`, `set_lumetri_hsl_secondary`, `set_lumetri_vignette`) gọi bare `prop.setValue(X, true)` — luôn absolute, không clamp, không phân biệt relative.
+
+**Analysis:** Premiere Lumetri properties đã luôn absolute (setValue overwrites). Premiere tự clamp internally. CVP `computeLumetriValue` là CVP-internal abstraction để wrap API riêng, KHÔNG fix Premiere bug. Mình không cần.
+
+**Trigger revisit:** build composite Lumetri orchestrator (vd. `apply_brand_kit` style cần biết current value để adjust delta-only).
+
+### B2-3. Cache layer + `getSequenceFingerprint` 🔴 PREMATURE
+**Vấn đề:** Zero cache infrastructure. CVP fingerprint = sorted list `name@startTicks` per audio clip (drop track index) → cache key cho transcribe. Tránh re-transcribe khi seq layout không đổi.
+
+**Analysis:** Use case chính của CVP (transcribe expensive) chết trên codebase mình vì `seq.transcribe` API gone 25.4+. Tools đắt khác (`get_full_sequence_info`, `inspect_dom_object`) là single-shot lookup, fingerprint không giúp. MCP semantic stateless; cross-call cache cần persistence layer riêng. Cost: 2-3 ngày code + risk cache-invalidation bug.
+
+**Trigger revisit:**
+- Xuất hiện tool MCP gọi external paid API (vd. AI captioning qua OpenAI Whisper) HOẶC
+- User complaint cụ thể về performance trên large-seq operations.
+
+---
+
 ## P2 — Verify gate deferred (đã code, chờ live test)
 
 | Item | File | Gate |
