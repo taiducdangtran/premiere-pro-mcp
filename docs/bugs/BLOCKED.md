@@ -72,6 +72,28 @@
 - **Workaround for users:** if bridge appears hung (timeout 30s on a tool call) → switch to Premiere window, look for an open dialog, dismiss it manually. Bridge IPC stays alive; tool will resume. See OPEN bug #143 for the code-side mitigation (warn-on-no-op).
 - **Reference:** verify-live 2026-05-24 (session post-v1.2.55). Related: [#143 in OPEN.md](OPEN.md), helper at [src/bridge/script-builder.ts:444](../../src/bridge/script-builder.ts#L444).
 
+### Obsolete effects zombie (Channel Mixer / Color Balance HLS / Color Balance RGB) — verified Premiere 26.2.2 probe 2026-05-24
+
+- **Premiere version probed:** `app.version` = `"26.2.2"`.
+- **Background:** Adobe xóa Obsolete Effects folder khỏi render engine từ Premiere v24.6. Adobe Community confirm tại [helpx.adobe.com/premiere/…/effects-and-transitions-removed](https://helpx.adobe.com/premiere/desktop/add-video-effects/commonly-used-effects/effects-and-transitions-removed-from-adobe-premiere.html).
+- **Probe output (2026-05-24):**
+  - `qe.project.getVideoEffectByName("Channel Mixer")` → trả object (non-null) — **nhưng zombie**
+  - `qe.project.getVideoEffectByName("Color Balance (HLS)")` → trả object — **nhưng zombie**
+  - `qe.project.getVideoEffectByName("Color Balance (RGB)")` → trả object — **nhưng zombie**
+  - `fx.matchName` / `fx.displayName` → cả ba đều `undefined` (dấu hiệu stub)
+  - `qeClip.addVideoEffect(fx)` → `numComponents` trước = sau (không thêm được component nào)
+- **Kết luận:** QE lookup trả stub object nhưng không apply được — **pattern zombie** giống `seq.exportFramePNG` (bug #100) và `seq.captionTracks` (B0-5). Effects này không khả thi trên 26.2.2.
+- **Tools không khả thi:**
+  - ❌ `apply_channel_mixer` — Channel Mixer zombie
+  - ❌ `apply_color_balance_hls` — Color Balance (HLS) zombie
+  - ❌ `apply_color_balance_rgb` — Color Balance (RGB) zombie
+- **Effects vẫn còn trong Obsolete folder (apply được):** Circle → `apply_circle`; Clip Name → `apply_clip_name_burn_in` (đã verify qua existing tools).
+- **Workaround đã có sẵn:**
+  - Channel Mixer → `apply_proc_amp` (Hue control) hoặc Lumetri Color Wheels
+  - Color Balance (HLS) → Lumetri Hue vs Hue curve qua `color_correct`
+  - Color Balance (RGB) → Lumetri Color Wheels / `color_correct`
+- **Reference:** Probe session 2026-05-24, xem B6 trong [BACKLOG.md](../plans/BACKLOG.md).
+
 ### Multicam editing API gone — verified Premiere 26.2.2 spike 2026-05-23
 - **Premiere version probed:** `app.version` returned `"26.2.2"` (host hiện tại của user, không phải 25.4). Regression này theo log codebase có từ 25.4 (xem [archive/notebug.md](archive/notebug.md)) — spike 2026-05-23 confirm 26.2.2 KHÔNG restore.
 - **Probe output:** Adobe đã gỡ TOÀN BỘ multicam ExtendScript API:

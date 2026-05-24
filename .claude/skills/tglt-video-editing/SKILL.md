@@ -44,13 +44,21 @@ technique skills bên dưới.
 | Bước | Việc | Skill con |
 |---|---|---|
 | 1 | Setup project, bin, sequence, track, đặt tên | `tglt-project-setup` |
+| 1b | Offline media relink + proxy 4K | `tglt-offline-proxy-workflow` |
 | 2–3 | Dựng thô + cắt tinh theo nhịp / lời nói | `tglt-cut-rhythm` |
 | 4 | Ráp transition (Cross Dissolve, Impact, audio xfade) | `tglt-transitions` |
 | 5 | Effect & motion (Transform, Mask, Ultra Key, Stabilizer) | `tglt-motion-effects` |
+| 5b | Stabilization QC (rung gimbal, Warp confidence) | `tglt-stabilization-qc` |
 | 6 | Color grading (Lumetri, adjustment layer, shot match) | `tglt-color-grading` |
+| 6b | Exposure rescue (cháy/tối/log footage) | `tglt-exposure-rescue` |
+| 6c | Shot matching cross-camera | `tglt-shot-matching-advanced` |
 | 7 | Audio (voice cleanup, BGM ducking, SFX) | `tglt-audio-post` |
 | 8 | Đồ hoạ + xuất (text/MOGRT, intro/outro, render 16:9 + 9:16) | `tglt-graphics-mogrt` + `tglt-export-delivery` |
+| QC | Verify trước render (8 gate checklist) | `tglt-quality-gates` |
 | — | Tìm & dùng asset (MOGRT/SFX/LUT/overlay) | `tglt-asset-library` |
+| — | Build MOGRT mới từ ý tưởng | `tglt-ae-from-idea` |
+| — | Chữa cháy footage (HUB rescue) | `tglt-rescue-footage` |
+| — | Threshold matrix tham chiếu (warp/lumetri/audio) | `tglt-decision-support` |
 
 ## Cách dùng hub
 

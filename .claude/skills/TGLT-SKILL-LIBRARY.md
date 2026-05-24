@@ -8,7 +8,7 @@ một bộ năng lực dựng video hoàn chỉnh — và dễ bổ sung mảnh 
 
 ```
                        ┌─────────────────────┐
-                       │  tglt-video-editing │  HUB — chọn style + điều hướng
+                       │  tglt-video-editing │  HUB chính — chọn style + khâu
                        └──────────┬──────────┘
             ┌─────────────────────┼─────────────────────┐
             ▼                     ▼                     ▼
@@ -16,17 +16,36 @@ một bộ năng lực dựng video hoàn chỉnh — và dễ bổ sung mảnh 
    │ STYLE PACK     │   │ TECHNIQUE      │   │ ASSET & DATA   │
    ├────────────────┤   ├────────────────┤   ├────────────────┤
    │ style-showcase │   │ project-setup  │   │ asset-library  │
-   │ style-presenter│   │ cut-rhythm     │   └────────────────┘
-   │ style-tvc      │   │ transitions    │
+   │ style-presenter│   │ cut-rhythm     │   │ ae-from-idea   │
+   │ style-tvc      │   │ transitions    │   └────────────────┘
    └────────────────┘   │ motion-effects │
                         │ color-grading  │
                         │ audio-post     │
                         │ graphics-mogrt │
                         │ export-delivery│
                         └────────────────┘
+
+                       ┌─────────────────────┐
+                       │ tglt-rescue-footage │  HUB rescue — chữa cháy
+                       └──────────┬──────────┘
+            ┌─────────────────────┼─────────────────────┐
+            ▼                     ▼                     ▼
+   ┌────────────────┐   ┌────────────────┐   ┌────────────────┐
+   │ RESCUE         │   │ META REFERENCE │   │ QC             │
+   ├────────────────┤   ├────────────────┤   ├────────────────┤
+   │ exposure-rescue│   │ decision-      │   │ quality-gates  │
+   │ stabilization- │   │ support        │   └────────────────┘
+   │   qc           │   └────────────────┘
+   │ offline-proxy- │
+   │   workflow     │
+   │ shot-matching- │
+   │   advanced     │
+   └────────────────┘
 ```
 
-## Danh mục skill (13)
+## Danh mục skill (21)
+
+### Lớp 1 — Hub + Style + Khâu chính (14 skill)
 
 | Skill | Lớp | Nhiệm vụ |
 |---|---|---|
@@ -43,6 +62,19 @@ một bộ năng lực dựng video hoàn chỉnh — và dễ bổ sung mảnh 
 | `tglt-graphics-mogrt` | Khâu 8a | Title, lower-third, callout, infographic, MOGRT |
 | `tglt-export-delivery` | Khâu 8b | Render 16:9 + bản dọc 9:16 |
 | `tglt-asset-library` | Asset | Tra cứu catalog MOGRT/SFX/LUT/overlay |
+| `tglt-ae-from-idea` | Asset | Build MOGRT mới qua AE-MCP từ ý tưởng tiếng Việt |
+
+### Lớp 2 — Rescue + Reference + QC (7 skill, ship 2026-05-24 Phase A của B5 roadmap)
+
+| Skill | Lớp | Nhiệm vụ |
+|---|---|---|
+| `tglt-rescue-footage` | Hub rescue | Router chữa cháy — xác định sự cố, điều hướng sub-skill |
+| `tglt-exposure-rescue` | Khâu 6b | Cứu footage cháy/tối — Lumetri Basic + LUT khử log |
+| `tglt-stabilization-qc` | Khâu 5b | Warp Stabilizer smoothness chọn theo độ rung + QC pre-render |
+| `tglt-offline-proxy-workflow` | Khâu 1b | Offline media relink + proxy gen cho 4K nặng |
+| `tglt-shot-matching-advanced` | Khâu 6c | Đồng bộ màu cross-camera không cần HSL picker |
+| `tglt-decision-support` | Reference | Threshold matrix (warp/lumetri/audio/LUFS/denoise) |
+| `tglt-quality-gates` | QC | Checklist 8-gate verify trước render |
 
 ## Cách hoạt động
 

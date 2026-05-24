@@ -2,7 +2,7 @@
 
 > **Cách đọc:** đây là DANH MỤC việc CHƯA làm. Item nào ship thì xoá khỏi đây + thêm vào [DONE.md](DONE.md). Item bị Adobe API chặn thì chuyển sang [../bugs/BLOCKED.md](../bugs/BLOCKED.md). Lịch sử chi tiết của từng plan gốc nằm trong [`archive/`](archive/).
 
-**Tool count hiện tại:** 457 (v1.2.52: 456→459, v1.2.53 revert: 459→456, v1.2.54: 456→457).
+**Tool count hiện tại:** 459 (v1.2.52: 456→459, v1.2.53 revert: 459→456, v1.2.54: 456→457, v1.2.58: extract_frame_from_source, v1.2.60: stock_search + stock_download = 457→459, v1.2.61: stock_download default → project dir).
 
 ---
 
@@ -267,6 +267,217 @@ Session sau v1.2.59. Editor hỏi tool "cà da / chỉnh da cho MC" — đối c
 
 ---
 
+## B5 — Non-editor "pro output" roadmap (skill-first, 2026-05-24)
+
+User TGLT là NON-editor muốn dựng video pro qua đối thoại MCP. Plan đầy đủ: [`xem-c-u-tr-c-v-breezy-ocean.md`](/Users/tai.ddtran/.claude/plans/xem-c-u-tr-c-v-breezy-ocean.md). Approach: skill-first, verify tiered.
+
+### ~~B5-A — Skill ecosystem + stock fetch~~ → DONE 2026-05-24 (v1.2.60 → v1.2.61)
+
+✅ **8 skill mới + 3 doc update + 2 MCP tool mới:**
+
+**Skills (symlinked global):**
+- `tglt-rescue-footage` (HUB chữa cháy)
+- `tglt-exposure-rescue` (Khâu 6b)
+- `tglt-stabilization-qc` (Khâu 5b)
+- `tglt-offline-proxy-workflow` (Khâu 1b)
+- `tglt-shot-matching-advanced` (Khâu 6c)
+- `tglt-decision-support` (threshold reference)
+- `tglt-quality-gates` (QC checklist pre-render)
+- `tglt-stock-fetch` (router Pexels + Freesound, VN→EN auto-translate)
+- `tglt-asset-library` UPDATE (non-editor pattern + cross-skill links)
+
+**MCP tools mới (v1.2.60-v1.2.61):**
+- `stock_search` ([src/tools/stock.ts](../../src/tools/stock.ts)) — Pexels (video/photo) + Freesound (sfx/music). Pixabay deprecated V1 ([Cloudflare block memo](/Users/tai.ddtran/.claude/projects/-Users-tai-ddtran-premiere-pro-mcp/memory/pixabay-cloudflare-block.md)).
+- `stock_download` (v1.2.61) — default save vào `<active-project-dir>/_STOCK/<source>/<type>/`, fallback chain env > /Volumes/Hi > $HOME. Tool count 457 → 459.
+
+**Docs:**
+- [`EDITOR_STYLE_BIBLE.md`](/Volumes/Hi/#EDITOR/Premiere%20Pro/Premiere%20MCP%20Video%20Editor/MOGRT%20and%20Library/style-bible/EDITOR_STYLE_BIBLE.md) §16-17 threshold matrix + rescue route
+- [`TGLT-SKILL-LIBRARY.md`](../../.claude/skills/TGLT-SKILL-LIBRARY.md) — 21-skill ecosystem map (Hub + 7 rescue/reference/QC)
+
+**Verify-live PASS (2026-05-24):**
+- ping v1.2.61 returns mcpServerVersion correctly
+- stock_search SFX → 3 Freesound results with CC license labels
+- stock_download CC0 sound → 92KB MP3 saved (initial test trước khi đổi default path)
+- Pixabay 403 verified-broken (Cloudflare); memory note saved
+- Skill triggers tiếng Việt + English đều route đúng `tglt-stock-fetch`
+
+### B5-B — Compose orchestrator tools (Phase B — pending, relaxed verify)
+Tool compose từ tool đã verify-live. Tool count delta: +5 new + 1 extend.
+
+| Tool | Compose | File |
+|---|---|---|
+| `rescue_exposure(clip_id, direction)` | `color_correct` + Lumetri Basic delta | [src/tools/effects.ts](../../src/tools/effects.ts) |
+| `smooth_judder(clip_id, level)` | `set_clip_time_interpolation` + `apply_pixel_motion_blur` | [src/tools/effects.ts](../../src/tools/effects.ts) |
+| `shot_match_to_reference(target_ids[], ref_id)` | `copy_effect_values` từ ref (Lumetri Creative) | [src/tools/effects.ts](../../src/tools/effects.ts) |
+| `batch_relink_media(old_root, new_root, pattern?)` | Loop `find_items_by_media_path` + `relink_media` | [src/tools/media.ts](../../src/tools/media.ts) |
+| `auto_create_proxies(bin_id?, preset)` | `manage_proxies` over bin items | [src/tools/export.ts](../../src/tools/export.ts) |
+| `beautify_presenter_v2` (extend `apply_mc_look`) | + `apply_unsharp_mask` detail-pass + `set_lumetri_vignette` + re-apply guard | [src/tools/effects.ts:2472](../../src/tools/effects.ts) |
+
+**Effort:** ~1-1.5h/tool code + smoke test. Tổng ~7-9 ngày.
+
+### B5-C — New API surface tools (Phase C — pending, strict verify)
+Tool chạm ExtendScript chưa probe → spike trước.
+
+| Tool | Status |
+|---|---|
+| `apply_face_tracking_mask` (B4-3 BACKLOG) | LIKELY BLOCKED — spike 30 phút trước code |
+| `apply_stabilization_qc` orchestrator | Cross-process ffmpeg+Node motion vector — phức tạp |
+| AE-MCP `create_kinetic_typography` | Phase 5d, extend `create_text_animator` |
+| AE-MCP `apply_expression_motion_preset` | Wrapper expression template (spring drag, inertia) |
+
+**Effort:** ~3-4h spike + 4-6h code + verify-live full mỗi tool.
+
+### B5-D — Maintenance
+- Threshold matrix update khi tester phát hiện artifact mới
+- Catalog refresh khi /Volumes/Hi thêm asset
+- Backlog revisit khi Premiere 27 announce
+
+### B5-E — Stock fetch platform expansion (evaluated 2026-05-24, 30 platform)
+
+User cung cấp 30 platform stock/asset/utility để xem xét tích hợp. Đã đánh
+giá theo (a) có API official?, (b) fetch-able không cần API?, (c) license
+commercial OK cho TGLT?. **Build-now criteria:** API stable HOẶC URL pattern
+predictable + license cho phép automated download.
+
+#### Tier 1 — RECOMMEND BUILD NEXT (official free API, low effort)
+
+| Platform | Asset | API | License | Effort | Status |
+|---|---|---|---|---|---|
+| ~~Unsplash~~ | Photo (free) | ✅ Official `api.unsplash.com` | Unsplash License (free commercial) | — | ✅ **SHIPPED v1.2.62** — adapter [src/lib/stock/unsplash.ts](../../src/lib/stock/unsplash.ts), auto-route photo: Pexels → Unsplash, `aggregate=true` queries both. Skill triggers updated. |
+| **Icons8** ([icons8.com](https://icons8.com)) | Icons + 3D illustrations | ✅ Official `api.icons8.com` — free static, paid prod | Per-asset (mostly attribution required free tier) | ~3h | 🟢 MEDIUM — icons useful cho UI/infographic Style A |
+
+#### Tier 2 — DEFER (need paid sub or business deal)
+
+| Platform | Why defer |
+|---|---|
+| **Envato** ([envato.com](https://envato.com)) | Cần Elements sub hoặc Market account. User confirmed không có. Skip V1. |
+| **Freepik** ([freepik.com](https://freepik.com)) | API yêu cầu Premium sub. Resource overlap với Pexels (photo) + Unsplash. |
+| **iStockphoto** ([istockphoto.com](https://istockphoto.com)) | Getty enterprise API only. Paid. Skip. |
+| **Artgrid** ([artgrid.io](https://artgrid.io)) | Premium sub-based, no public API. |
+| **Pixabay** ([pixabay.com](https://pixabay.com/vi/)) | API tồn tại nhưng Cloudflare block scripted client → V2 với curl-impersonate bypass (xem [pixabay-cloudflare-block memo](/Users/tai.ddtran/.claude/projects/-Users-tai-ddtran-premiere-pro-mcp/memory/pixabay-cloudflare-block.md)). |
+| **Pikbest** ([vn.pikbest.com](https://vn.pikbest.com)) | Asian template platform, paid sub, no public API. |
+| **Behance** ([behance.net](https://behance.net)) | Adobe Behance API deprecated 2019. Skip. |
+| **Pixcap** ([pixcap.com](https://pixcap.com)) | 3D mockup, paid plans, no public API discovered. |
+
+#### Tier 3 — CAN FETCH WITHOUT API (fragile but possible)
+
+⚠️ **Maintenance warning:** scrape-based fetchers WILL break khi site update HTML/CDN URL pattern. Mỗi platform = 1-2 ngày debug khi vỡ. Cân nhắc kỹ trước build.
+
+| Platform | URL pattern | Stability | Build effort | Verdict |
+|---|---|---|---|---|
+| **Mixkit** ([mixkit.co](https://mixkit.co)) | `https://assets.mixkit.co/videos/preview/mixkit-{slug}-{id}-large.mp4` — predictable, but listing/search needs HTML scrape | Medium (CDN stable, HTML pages may change) | ~6-8h adapter + brittle test | 🟡 CONSIDER — Mixkit có free SFX + music + video, license commercial OK |
+| **Coverr** ([coverr.co](https://coverr.co)) | Direct CDN URLs in HTML, no auth. Free tier | Medium | ~4-6h | 🟡 CONSIDER — chỉ video, license Coverr free commercial |
+| **Mockup World** ([mockupworld.co](https://mockupworld.co)) | Direct download links per page, scrape HTML | Low (page structure varies) | ~6-8h fragile | 🟠 SKIP V1 — niche use case (mockup PSD), không phải stock video editor cần |
+| **Mockups Design** ([mockups-design.com](https://mockups-design.com)) | Direct download links | Low | ~6-8h | 🟠 SKIP V1 — overlap với Mockup World |
+| **Videvo** ([videvo.net](https://videvo.net)) | Free tier có direct URL nhưng login-gated for some | Low-Medium | ~6h | 🟠 SKIP V1 — Pexels đã đủ cho video |
+| **Videezy** ([videezy.com](https://videezy.com)) | Login-gated download, anti-scrape | Low | ~8h | ❌ SKIP — hostile to scraping |
+| **Vecteezy** ([vecteezy.com](https://vecteezy.com)) | Login-gated, anti-bot | Low | ~8h | ❌ SKIP — same hostile behavior |
+
+#### Tier 4 — SKIP (no value or hostile)
+
+| Platform | Lý do skip |
+|---|---|
+| **Pinterest** ([pinterest.com](https://pinterest.com)) | Business API hạn chế, ToS chống scrape, user content (license vagueness). |
+| **SketchUp CGTips** ([sketchup.cgtips.org](https://sketchup.cgtips.org)) | Blog tutorial, không phải asset library. |
+| **Watermark.ws** ([watermark.ws](https://watermark.ws)) | Watermark adder — TGLT không cần. |
+| **free-watermark-remover** ([free-videoconverter.net](https://www.free-videoconverter.net/vi/free-watermark-remover/)) | ⚠️ **Legal risk** — remove watermark thường vi phạm copyright. Không nên integrate. |
+| **upanh.1doi1.com** | Vietnamese image host, niche, no API. |
+| **CompressNow** ([compressnow.com](https://compressnow.com)) | Web compressor, đã có ffmpeg local thay thế. |
+| **123apps** ([123apps.com](https://123apps.com)) | Online tools collection, no API. |
+| **SlideShare** ([slideshare.net](https://slideshare.net)) | Presentations, không apply video editing. |
+| **Tutsplus** ([tutsplus.com](https://tutsplus.com)) | Tutorials — knowledge, không phải asset. |
+
+#### Recommended build order
+
+1. ~~**Unsplash adapter**~~ → ✅ SHIPPED v1.2.62 (~1h actual). Same pattern Pexels, free API.
+2. **Next:** Icons8 — icons + 3D illustrations cho infographic Style A (~3h).
+3. **V2 với Cloudflare bypass:** Pixabay (adapter đã sẵn, chỉ cần switch HTTP stack qua curl-impersonate, ~2-3h).
+4. **Cân nhắc scrape:** Mixkit OR Coverr — 1 trong 2, không cả 2 (overlap video). Mixkit thắng vì có thêm SFX + music. Effort 6-8h + brittle.
+5. **Skip:** mọi platform Tier 4 + Tier 2 paid.
+
+**Effort tổng còn lại (Icons8 + Pixabay bypass + Mixkit):** ~2 ngày.
+**Tool count delta:** vẫn 459 — extend `stock_search` + `stock_download` qua provider chain. Skill `tglt-stock-fetch` update routing table mỗi lần.
+
+---
+
+## B6 — Effects palette & skill coverage (từ spreadsheet "Premiere hiệu ứng thông dụng", 2026-05-24)
+
+Đúc kết từ spreadsheet 16-category common effects của TGLT editors. Tất cả tool đã tồn tại — gap hoàn toàn ở tầng SKILL (recipe + use-case). Không có MCP code cần viết. Zombie probe 2026-05-24 confirm 3 effects Obsolete không apply được trên 26.2.2 → BLOCKED.md.
+
+### B6-1. Skill mới `tglt-effects-palette` 🟢 ACTIONABLE (~1.5h)
+
+**Vấn đề:** 10+ effects trong spreadsheet (Generate, Stylize, Time, Noise, Image Control, Perspective, Keying, Transform effect group, Transition effects, Video category) hoàn toàn không có skill recipe nào. Non-editor user không biết khi nào gọi `apply_mosaic`, `apply_echo`, `apply_ramp`, `apply_basic_3d`.
+
+**Content cần viết (recipe TGLT cho từng nhóm):**
+
+| Nhóm | Effects | Recipe key |
+|---|---|---|
+| Generate | Ramp, 4-Color Gradient | Background solid cho text overlay / TVC — áp trên Black Video layer |
+| Stylize + Noise | Mosaic, Noise | Mosaic 16×16 che mặt/logo; Noise 5-8% film grain trên adj layer V_top |
+| Time | Echo, Posterize Time | Echo ghost trail TVC (echo_time=-0.067s, num=4); Posterize 12fps catwalk/thám tử |
+| Perspective | Basic 3D | Nghiêng màn hình sản phẩm (swivel 15°, tilt 10°) cho product mockup |
+| Keying | Track Matte Key | V1=clip, V2=matte content → `apply_track_matte_key(matte_track=2)` — recipe đầy đủ |
+| Transform effect | Edge Feather, Flip H/V | Mờ biên cạnh 30px; flip ngang B-roll tránh đơn điệu |
+| Color quick-grade | Levels, Invert, B&W+Tint | Levels flash (White Input→180); B&W+Tint mono brand; Invert âm bản experimental |
+| Transition effects | Gradient Wipe, Linear Wipe | Reveal animation (khác với transition type) — dùng như wipe-in text/product |
+| Video | Timecode Burn-in | Áp trên transparent video layer kéo full sequence — workflow QC review |
+| Burn-in & Shape | Circle, Clip Name | Circle: overlay shape tròn trên transparent video layer; Clip Name: burn-in tên clip cho QC/review |
+
+**Trigger:** "che mặt", "mosaic", "nền gradient", "ghost trail", "catwalk effect", "âm bản", "lật hình B-roll", "timecode review", "nghiêng màn hình 3D", "film grain texture", "track matte recipe"
+
+**File cần tạo:** `.claude/skills/tglt-effects-palette/SKILL.md` + symlink `~/.claude/skills/`
+Thêm 1 dòng vào bảng danh mục `TGLT-SKILL-LIBRARY.md` và nhắc trong `tglt-video-editing` hub.
+
+---
+
+### B6-2. Update `tglt-motion-effects` — Distort group đầy đủ + Warp constraint 🟢 ACTIONABLE (~30 min)
+
+**Vấn đề:** Skill hiện có Corner Pin + Transform + Warp nhưng thiếu Mirror, Spherize, Lens Distortion. Warp Stabilizer constraint "*không dùng chung với hiệu ứng khác, bị lỗi*" (từ spreadsheet) chưa được document.
+
+**Thêm vào section "Distort":**
+- `apply_mirror` — gương đối xứng, nhân hình TVC hình học
+- `apply_spherize` — gương lồi, distortion bo tròn
+- `apply_lens_distortion` — fisheye âm (lõm) hoặc dương (lồi), undo barrel distortion GoPro
+- `apply_sharpen` — lấy lại nét footage bị mờ nhẹ (Amount 30-60; không dùng trên footage mờ nặng vì tạo noise)
+- **⚠️ Warp Stabilizer constraint:** không stack với effect khác trên cùng clip — phải pre-comp hoặc dùng nested sequence nếu cần cả hai
+
+---
+
+### B6-3. Update `tglt-color-grading` — quick-grade section không dùng Lumetri 🟢 ACTIONABLE (~20 min)
+
+**Vấn đề:** Skill tập trung Lumetri pipeline — không có recipe cho các quick-fix 1-effect dùng khi không cần full Lumetri.
+
+**Thêm section "Quick Grade (non-Lumetri)":**
+
+| Use case | Tool | Params TGLT |
+|---|---|---|
+| Flash chụp nhanh (nhấn 1 frame) | `apply_levels` | White Input → 180, áp trên 1-2 frame keyframe |
+| Tăng sáng/tương phản nhanh | `apply_brightness_contrast` | Brightness +20, Contrast +15; sheet note: thường kết hợp với B&W |
+| Trắng đen + tone màu brand | `apply_black_white` → `apply_tint` | B&W mặc định; Tint: Map Black → đen, Map White → màu brand |
+| Warm/cool wash nhanh không cần Lumetri | `apply_tint` | Chỉ dùng khi deadline tight; full Lumetri Creative vẫn là standard |
+| Midtone lift không chạm highlight | `apply_gamma_correction` | Gamma 1.2–1.4 |
+
+---
+
+### B6-4. Update `tglt-transitions` — Transition effect group + note Obsolete removed 🟢 ACTIONABLE (~15 min)
+
+**Vấn đề:** `tglt-transitions` cover transition *type* (Cross Dissolve, Impact) nhưng không nhắc Gradient Wipe / Linear Wipe — hai effect này dùng như *reveal animation* (khác với transition giữa 2 clip), thường áp khi muốn text/product xuất hiện theo hướng quét.
+
+**Thêm:**
+- Section "Reveal effects (effect, không phải transition type)": Gradient Wipe và Linear Wipe với recipe và khi nào dùng
+- Note: 3 effects Obsolete (Channel Mixer, Color Balance HLS/RGB) đã xác nhận zombie trên 26.2.2 — xem BLOCKED.md
+
+---
+
+### Ưu tiên build B6
+
+1. **B6-1** `tglt-effects-palette` — skill mới, giá trị cao nhất, không có skill nào cover hiện tại
+2. **B6-2** `tglt-motion-effects` update — thêm 3 effects + constraint warning quan trọng
+3. **B6-3** `tglt-color-grading` update — quick-grade recipes
+4. **B6-4** `tglt-transitions` update — nhỏ nhất, làm cuối
+
+---
+
 ## P2 — Verify gate deferred (đã code, chờ live test)
 
 | Item | File | Gate |
@@ -306,6 +517,10 @@ Session sau v1.2.59. Editor hỏi tool "cà da / chỉnh da cho MC" — đối c
 6. ~~**P2 verify-live sweep**~~ → DONE 2026-05-24, 9/9 gate PASS trên Premiere 26.2.2 (commit 966925a). Checklist archived: [archive/P2_VERIFY_CHECKLIST.md](archive/P2_VERIFY_CHECKLIST.md).
 7. **B1-7 RAG local cho skill TGLT** — META, defer indefinite.
 8. **Adjacent robustness chưa scope:** file-bridge `pollForResponse` retry-on-parse-error (CEP writer race condition). Nhỏ. Cân nhắc sau verify sweep.
+9. **B6-1** `tglt-effects-palette` skill mới — orphan effects từ spreadsheet, ~1.5h, zero API risk.
+10. **B6-2** `tglt-motion-effects` update — Distort group + Warp constraint, ~30 min.
+11. **B6-3** `tglt-color-grading` update — quick-grade section, ~20 min.
+12. **B6-4** `tglt-transitions` update — Reveal effects + Obsolete note, ~15 min.
 
 ### Bài học (đã ghi nhận sau 4 spike + B0-5 verify-live revert)
 - **Adobe ExtendScript surface trên 26.2.2 nhỏ hơn nhiều plan.md gốc assume.** Track-level audio mixer, multicam, time-remap keyframe, custom mask, frame export, **caption track collection** — đều rút.
