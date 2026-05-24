@@ -24,7 +24,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "install-cep": "bash scripts/install-cep.sh"
+    "install-cep": "bash scripts/install-cep.sh",
+    "build:map": "node scripts/build-map.mjs"
   },
   "repository": {
     "type": "git",
