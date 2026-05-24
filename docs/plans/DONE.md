@@ -1,4 +1,26 @@
-# DONE — Plans đã hoàn tất (cập nhật 2026-05-24 sau v1.2.57)
+# DONE — Plans đã hoàn tất (cập nhật 2026-05-24 sau v1.2.57 + P2 verify-live sweep)
+
+## P2 verify-live sweep — 2026-05-24 (post v1.2.57)
+
+**Host:** Premiere 26.2.2 · **MCP:** v1.2.57 · **Sequence:** SANDBOX - MCP Test
+
+| Gate | Item | Result |
+|---|---|---|
+| 8 | Fuzzy sequence lookup (v1.2.56) | ✅ PASS — exact + lowercase + `_`/`-` equivalence + prefix score 70 + UUID guard + below-threshold reject |
+| 7 | AME boot sleep (v1.2.56) | ⚪ SKIP verify-by-inspection (passive sleep, no break path) |
+| 9 | Auto-linked audio cleanup (v1.2.56) | ✅ PASS + **finding**: Premiere 26.2.2 DOES auto-link audio despite `audio_track_index=-1`. Helper removes 1/51 scanned, idempotent (2nd call removed 0) |
+| 1 | apply_track_matte_key (v1.2.54) | ✅ PASS — 4/4 sub-case (apply, in-place update, no duplicate, range error) |
+| 2 | move_clip_to_track (v1.2.51) | ✅ PASS — V1→V2 keeps name/start/trim exactly, 4 components preserved (Lumetri+Brightness/Contrast re-applied), `force_qe_first=true` probes 3 QE signatures (all fail per Sweep #41) → snapshot+insert fallback |
+| 4 | stabilize_with_freeze_fallback (v1.2.47) | ✅ Honest-fail PASS — `qeClip.setSpeed(0)` throws "Illegal Parameter type" on 26.2.2, wrapper returns workaround tip per spec |
+| 3 | build_intro_sequence (v1.2.49) | ✅ PASS — MOGRT placed at correct timeline position, atomic step reporting honest (text-slot mismatch is per-MOGRT nuance, not orchestrator bug) |
+| 5 | build_rough_cut happy-path (v1.2.47) | ✅ PASS — 4/4 markers paired with brolls, gap-based duration + media-cap working |
+| **6** | **build_rough_cut master-restore (v1.2.55 B1-1)** | 🎯 **CRITICAL PASS** — 4/4 broll master in/out ticks preserved EXACTLY across rough_cut. `allMasterPreserved: true` confirmed empirically that v1.2.55 B1-1 save/restore pattern works on `build_rough_cut_from_script`, not just 3pt/4pt |
+
+**Conclusion:** 7 verify-live PASS + 1 honest-fail PASS + 1 inspection-skip = **9/9 gate green**. No regression. No new bug discovered. v1.2.55 B1-1 fix proven on all 3 tools (3pt verified earlier, 4pt verified earlier, build_rough_cut verified this session).
+
+---
+
+
 
 > **Cách đọc:** mỗi dòng tóm tắt 1 plan/phase/sprint đã ship. Chi tiết kỹ thuật + decisions ghi trong CHANGELOG; plan gốc nằm trong [`archive/`](archive/).
 
