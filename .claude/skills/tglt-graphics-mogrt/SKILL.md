@@ -304,9 +304,67 @@ ae-mcp: render_composition(
 5. `render_composition` H.264 preset "Match Render Settings" không hard-set
    bitrate — comp tĩnh nén cực chặt (4K 2s ra 54KB là bình thường).
 
+### Editor-grade polish — mask + lumetri trên MOGRT (Phase 5a-c, verified 2026-05-24)
+
+Sau khi build MOGRT thô (workflow trên), 3 pattern editor-grade bổ sung
+hay dùng trong production TGLT:
+
+**Pattern A — Soft-edge lower-third (Style B presenter)**
+```
+ae-mcp: add_mask(compName, layerName="BG Bar",
+  shape="rect", bounds={x:0,y:0,width:1920,height:1080},
+  feather=20, mode="ADD")
+  # → biên bar mềm đi 20px, không còn hard-cut sắc
+```
+
+**Pattern B — Brand-tone color polish (Style C TVC)**
+```
+ae-mcp: apply_lumetri(compName, layerName="BG Bar",
+  basic={exposure:0.2, contrast:15, saturation:110, temperature:8},
+  creative={intensity:100, vibrance:15},
+  vignette={amount:-0.5, midpoint:50, feather:50})
+  # 10 props apply 1 call, range Vignette Amount là -5..+5 stops (KHÔNG -100..+100)
+```
+
+**Pattern C — Track matte reveal (Style A showcase)**
+```
+ae-mcp: set_track_matte(compName, fillLayerName="ProductBeauty",
+  matteLayerName="MaskShape", matteType="ALPHA", invert=false)
+  # Layer trên làm matte, layer dưới làm fill — pattern reveal product
+```
+
+**E2E demo verified 2026-05-24** (đã chạy): `create_lower_third_v2` →
+`add_mask(feather:20)` → `apply_lumetri(10 props)` → `export_as_mogrt` →
+`mcp__premiere-pro__import_mogrt` trên SANDBOX sequence. MOGRT 67.9KB
+ghi đúng disk, clip xuất hiện đúng track Premiere, round-trip valid.
+
+### Shape filter (Phase 5c) — cho infographic / icon animation
+
+**Pattern D — Stroke draw-on (infographic line)**
+```
+ae-mcp: add_shape_layer(compName, shape="rectangle", size={width:800,height:4},
+  strokeColor={r:1,g:1,b:1}, strokeWidth=4)
+ae-mcp: add_shape_trim_paths(compName, layerName="<line>",
+  animate={startTime:0.2, duration:2, fromEnd:0, toEnd:100})
+  # → keyframe End 0→100 over 2s tại t=0.2 → stroke draw-on chuẩn
+```
+
+**Pattern E — Radial pattern (8 sao xòe vòng)**
+```
+ae-mcp: add_shape_layer(compName, shape="ellipse", size={width:30,height:30})
+ae-mcp: add_shape_repeater(compName, layerName="<dot>",
+  copies=8, transform={position:[60,0], rotation:45,
+    startOpacity:100, endOpacity:30})
+  # → 8 bản copy xoay 45° + giảm opacity từ 100→30 = vòng tròn fade
+```
+
 ### Reference đầy đủ
-- `~/after-effects-mcp/plans.md` — full pipeline status (Phase 0–3), lessons,
+- `~/after-effects-mcp/plans.md` — full pipeline status (Phase 0–5c), lessons,
   production-flow records.
-- `~/after-effects-mcp/bugs.md` — bug history.
-- 14 tool MCP mới (3 P0 + 4 P1 + 3 P2 + 4 P3) — discoverable qua
-  `mcp__ae-mcp__*` prefix khi MCP server reconnect.
+- `~/after-effects-mcp/bugs.md` — bug history (11 bug fix+verified, kể cả
+  modal-dialog leaks #1/#10/#11 đã đóng).
+- **102 tool MCP** (Phase 0–5c) — discoverable qua `mcp__ae-mcp__*` prefix
+  khi MCP server reconnect. Breakdown: 3 P0 validator + 4 P1 export + 6 P2
+  asset + 4 P3 brand + 3 P4 skill + 5 P2.5/P2.6 generator v2 + 3 P5a editor
+  P0 (mask/matte/lumetri) + 5 P5b editor P1 (keylight/warp/text-anim/audio
+  ducking/audio levels) + 4 P5c editor P2 (trim/repeater/batch render/LUT).
