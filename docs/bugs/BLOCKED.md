@@ -49,6 +49,29 @@
 - **Resolution path:** cần Adobe restore track-level audio mixer API hoặc expose Essential Sound qua ExtendScript.
 - **Reference:** Spike output 2026-05-23, commit pending.
 
+### ExtendScript user-interaction subsystem gone — verified Premiere 26.2.2 spike 2026-05-24
+
+- **Premiere version probed:** `app.version` returned `"26.2.2"`.
+- **Probe output (live ExtendScript on host):**
+  - `app.userInteractionLevel` → `undefined`
+  - `UserInteractionLevel` enum → `undefined` (`ReferenceError: UserInteractionLevel is undefined` on read)
+  - `app.executeMenuCommand` → undefined (was the fallback dismiss path)
+  - `app.sendKey` / `app.showAlertPanel` / `app.setSilent` → all undefined
+  - Recursive scan of `app`, `app.project`, `qe` for keys matching `/interact|silent|suppress|dialog|modal|prompt|alert/i` → ZERO match
+- **Impact:** Adobe removed the entire ExtendScript interaction-level subsystem on 26.x. Once a modal dialog (Save Before Closing, Save Workspace Changes, Replace Media confirmation, Color Picker, Missing Font, source/timeline mismatch, etc.) opens, there is **NO programmatic dismiss path** — the bridge engine suspends until the user manually clicks in Premiere. Same suspend semantics as 25.4 (see [archive/notebug.md](archive/notebug.md) §"HYPOTHESIS CONFIRMED 2026-05-11"), but the suppression workaround that worked on 25.4 (`app.userInteractionLevel = NEVER_INTERACT`) is no longer available.
+- **Per-call suppress flags STILL work** (these are function parameters, not the global subsystem):
+  - `app.project.importFiles(paths, suppressUI=true, ...)` — second arg
+  - `seq.exportAsFinalCutProXML(path, suppressUI=true)` — second arg
+  - `project.closeDocument(saveDirty=0, promptIfDirty=0)` — second arg explicitly suppresses prompt
+- **Tools impacted (no longer protected by `__withDialogsSuppressed` helper — helper falls through to no-op):**
+  - `close_project(save_first=false)` with unsaved changes — relies on `closeDocument(0, 0)` 2nd-arg suppress; helper is belt+suspenders that no longer suspends.
+  - `set_workspace` when current workspace has unsaved layout changes — Save Workspace prompt now CAN block.
+  - `replace_clip` Replace Media confirmation — may block on 26.2.2 if dialog still raised.
+  - `four_point_edit` source/timeline mismatch confirmation — may block.
+- **Resolution path:** cần Adobe restore ExtendScript interaction-level API (or expose UXP equivalent). No code-only fix possible.
+- **Workaround for users:** if bridge appears hung (timeout 30s on a tool call) → switch to Premiere window, look for an open dialog, dismiss it manually. Bridge IPC stays alive; tool will resume. See OPEN bug #143 for the code-side mitigation (warn-on-no-op).
+- **Reference:** verify-live 2026-05-24 (session post-v1.2.55). Related: [#143 in OPEN.md](OPEN.md), helper at [src/bridge/script-builder.ts:444](../../src/bridge/script-builder.ts#L444).
+
 ### Multicam editing API gone — verified Premiere 26.2.2 spike 2026-05-23
 - **Premiere version probed:** `app.version` returned `"26.2.2"` (host hiện tại của user, không phải 25.4). Regression này theo log codebase có từ 25.4 (xem [archive/notebug.md](archive/notebug.md)) — spike 2026-05-23 confirm 26.2.2 KHÔNG restore.
 - **Probe output:** Adobe đã gỡ TOÀN BỘ multicam ExtendScript API:
