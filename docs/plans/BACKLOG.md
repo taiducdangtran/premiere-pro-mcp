@@ -1,4 +1,4 @@
-# BACKLOG — Actionable feature work (cập nhật 2026-05-24, sau v1.2.59 ship extract_frame_from_source)
+# BACKLOG — Actionable feature work (cập nhật 2026-05-25, sau v1.2.63 ship 6 compose tools + Icons8 + Pixabay bypass + skill ecosystem)
 
 > **Cách đọc:** đây là DANH MỤC việc CHƯA làm. Item nào ship thì xoá khỏi đây + thêm vào [DONE.md](DONE.md). Item bị Adobe API chặn thì chuyển sang [../bugs/BLOCKED.md](../bugs/BLOCKED.md). Lịch sử chi tiết của từng plan gốc nằm trong [`archive/`](archive/).
 
