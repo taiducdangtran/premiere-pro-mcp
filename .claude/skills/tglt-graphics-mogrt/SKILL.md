@@ -202,6 +202,12 @@ drive chưa mount, hoặc category thiếu MOGRT như `end_card` / `logo_reveal`
 tự dựng MOGRT fresh từ blueprint. **Verified end-to-end 2026-05-23** trên
 AE 26.2.1x2 + Premiere 26.2.2.
 
+> 💡 **Nếu user mô tả ý tưởng tiếng Việt đời thường** ("làm cái lower-third
+> giới thiệu chuyên gia") thay vì spec kỹ thuật → dùng skill chuyên dụng
+> **`tglt-ae-from-idea`** trước (5 câu hỏi structured → blueprint AE-MCP).
+> Skill này wrap workflow dưới đây + bổ sung UX hỏi-đáp. Map AE↔Premiere↔Library
+> đầy đủ: xem `tglt-video-editing/AE-INTEGRATION-MAP.md`.
+
 ### Decision tree
 ```
 "Cần MOGRT X" → query_tglt_asset_library(category=X, type=mogrt, includeOffline=false)

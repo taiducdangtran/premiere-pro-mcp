@@ -28,8 +28,10 @@ Lumetri 13.437 (cao nhất 3 editor) · Ultra Key 763 · Stroke FX 830 · C-Push
 1. **Setup** → `tglt-project-setup`. Thêm bin `00_AE_Comps` / `04_Graphics`.
 2. **Đồ hoạ làm ở After Effects trước** — typography, motion graphics, infographic
    dựng trong AE; đưa sang Premiere qua **Dynamic Link** hoặc xuất **MOGRT**.
-   Thư viện MOGRT riêng của PVH: `PROJEC_PVH/PLUGIN PVH (Khong xoa)/Essential
-   Typography` (callout, text box, lower-third) — `import_mogrt`, KHÔNG sửa gốc.
+   - Khi cần **build MOGRT mới từ ý tưởng** (không có sẵn trong library): → `tglt-ae-from-idea` (5 câu hỏi → AE-MCP pipeline → `.mogrt`).
+   - Khi muốn **tra cứu MOGRT đã có**: → `tglt-asset-library` (393 MOGRT, 13 danh mục).
+   - Thư viện MOGRT riêng của PVH: `PROJEC_PVH/PLUGIN PVH (Khong xoa)/Essential
+     Typography` (callout, text box, lower-third) — `import_mogrt`, KHÔNG sửa gốc.
 3. **Rough/fine cut** — ráp mạch theo kịch bản TVC/branding; cảnh podcast/phỏng
    vấn cắt theo lời như Style B. Cắt **thưa hơn A/B** — để đồ hoạ chạy hết
    animation rồi mới cắt. → `tglt-cut-rhythm`.
