@@ -4,7 +4,8 @@ import { sendCommand, BridgeOptions } from "../bridge/file-bridge.js";
 export function getTimelineTools(bridgeOptions: BridgeOptions) {
   return {
     add_to_timeline: {
-      description: "Add a project item (clip) to the timeline at a specific position",
+      description: "Add a project item (clip) to the timeline at a specific position. " +
+        "v1.2.56: optional `cleanup_auto_linked_audio` (CVP-port) — when `audio_track_index=-1` (video-only intent), Premiere may still auto-create a linked audio clip; pass `true` to scan ±0.15s window and remove any audio TrackItem matching the source's projectItem.nodeId.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -22,31 +23,40 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           },
           audio_track_index: {
             type: "number",
-            description: "Audio track index for the audio portion (default: 0)",
+            description: "Audio track index for the audio portion (default: 0). Pass -1 for video-only insert (no audio track).",
+          },
+          cleanup_auto_linked_audio: {
+            type: "boolean",
+            description: "If true AND audio_track_index=-1, scan audio tracks ±0.15s around insert position and remove any auto-linked audio matching the source's projectItem.nodeId (CVP pattern). Default false (preserves prior behaviour).",
           },
         },
         required: ["item_id"],
       },
-      handler: async (args: { item_id: string; track_index?: number; start_seconds?: number; audio_track_index?: number }) => {
+      handler: async (args: { item_id: string; track_index?: number; start_seconds?: number; audio_track_index?: number; cleanup_auto_linked_audio?: boolean }) => {
         const trackIndex = args.track_index ?? 0;
         const startSeconds = args.start_seconds ?? 0;
         const audioTrackIndex = args.audio_track_index ?? 0;
+        const cleanup = args.cleanup_auto_linked_audio === true && audioTrackIndex === -1;
 
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
-          
+
           var item = __findProjectItem("${escapeForExtendScript(args.item_id)}");
           if (!item) return __error("Project item not found: ${escapeForExtendScript(args.item_id)}");
-          
+          var sourceNodeId = item.nodeId;
+
           var startTicks = __secondsToTicks(${startSeconds}).toString();
           seq.insertClip(item, startTicks, ${trackIndex}, ${audioTrackIndex});
-          
+
+          var cleanupResult = ${cleanup ? "__removeAutoLinkedAudio(seq, sourceNodeId, startTicks, 0.15)" : "null"};
+
           return __result({
             added: true,
             item: item.name,
             trackIndex: ${trackIndex},
-            startSeconds: ${startSeconds}
+            startSeconds: ${startSeconds},
+            autoLinkedAudioCleanup: cleanupResult
           });
         `);
         return sendCommand(script, bridgeOptions);

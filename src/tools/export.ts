@@ -258,6 +258,10 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
           }
 
           encoder.launchEncoder();
+          // CVP-validated pattern: AME first-boot needs ~800ms before it
+          // accepts queue jobs; without this an encodeSequence call right
+          // after launchEncoder can silently drop the job.
+          $.sleep(800);
           var outputPath = "${escapeForExtendScript(args.output_path)}";
           encoder.encodeSequence(
             seq,
@@ -613,6 +617,7 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
           if (!item) return __error("Project item not found: ${escapeForExtendScript(args.item_id)}");
 
           app.encoder.launchEncoder();
+          $.sleep(800); // CVP pattern: let AME finish booting before queueing
           app.encoder.encodeProjectItem(
             item,
             "${escapeForExtendScript(args.output_path)}",
@@ -693,6 +698,7 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
           }
 
           app.encoder.launchEncoder();
+          $.sleep(800); // CVP pattern: let AME finish booting before queueing
 
           ${inPointCode}
           ${outPointCode}

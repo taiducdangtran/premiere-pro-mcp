@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.56] - 2026-05-24 — CVP-port round 2: AME boot sleep + fuzzy sequence lookup + auto-linked audio cleanup helper
+
+After a fuller re-audit of the CVP (Chat Video Pro v3.1.8) analysis archive, identified 3 patterns that DO fit this codebase (file-bridge MCP, no outbound HTTP). Ship as polish on top of v1.2.55.
+
+### Fixed
+
+- **`$.sleep(800)` after `app.encoder.launchEncoder()`** ([src/tools/export.ts](src/tools/export.ts) — `add_to_render_queue` line 260, `encode_project_item` line 619, `encode_file` line 700). Latent race condition: when Adobe Media Encoder hasn't finished booting (first-ever render of a session, or cold restart), the immediately-following `encodeSequence`/`encodeProjectItem`/`encodeFile` call could silently drop the job. CVP `cvpAudioExport.jsx` always inserts an 800ms sleep between launch and queue. Backported here.
+
+### Added
+
+- **`__findSequence` now fuzzy-matches names** ([src/bridge/script-builder.ts](src/bridge/script-builder.ts)) — Pass 1 unchanged (exact sequenceID/name match preserved for callers passing exact IDs). Pass 2 (new): if exact misses AND the query doesn't look like a UUID (length ≥16 + hyphen + all hex-or-hyphen), score every sequence's normalized name via `__normSeqName` (lowercase + `_`/`-`→space + collapse runs) and return the best match if score ≥70. Scoring: 90=normalized-exact, 70=prefix, 50=contains (below threshold). UUID guard prevents fuzzy-matching opaque IDs. Helps when an LLM types `"my seq"` for an actual `"my_seq"`, or `"intro v1"` for `"Intro_V1"`.
+- **`__removeAutoLinkedAudio(seq, sourceProjItemNodeId, atTicks, toleranceSec)`** ([src/bridge/script-builder.ts](src/bridge/script-builder.ts)) — CVP-port helper that scans the audio tracks ±0.15s around a recent insert point and removes any audio TrackItem whose `projectItem.nodeId === sourceProjItemNodeId`. Idempotent. Returns `{ removed, scanned }`. Used to clean up auto-linked audio when Premiere creates one despite a video-only insert (`audioTrackIndex=-1`).
+
+### Changed
+
+- **`add_to_timeline` + `overwrite_clip`** ([src/tools/timeline.ts](src/tools/timeline.ts), [src/tools/advanced.ts](src/tools/advanced.ts)) — new optional `cleanup_auto_linked_audio: boolean` parameter (default `false`). When `true` AND `audio_track_index === -1`, the post-insert handler calls `__removeAutoLinkedAudio` and reports `autoLinkedAudioCleanup: { removed, scanned }` in the response. Default-off preserves existing caller behaviour exactly.
+
+### Notes
+
+- Tool count unchanged (457). 308/308 tests pass.
+- B1-4/B1-5/B1-6 (resilientFetch / falErrorParser / binary chunk 256KB) remain N/A — see v1.2.55 audit. Documented in [BACKLOG.md](docs/plans/BACKLOG.md).
+- Other CVP items left in deferred bucket: `getSequenceFingerprint` cache key (no cache layer yet), head/tail padding for soundbite (`seq.transcribe` API gone on 25.4+), 3 helpers with no current call site (`cvpSafeStringify`, `findQeClipByTrackItem`, topology fingerprint).
+- **Verify-live gate deferred (P2):** the AME sleep fix is structural — measurable only when AME is actually booting cold. The fuzzy sequence lookup is best verified by passing a slightly-wrong name (`"my seq"` for `"my_seq"`) and confirming the right sequence resolves. Auto-linked audio cleanup verifies via insert-with-cleanup on a video clip with linked audio and `audio_track_index=-1`. All 3 added to [P2_VERIFY_CHECKLIST.md](docs/plans/P2_VERIFY_CHECKLIST.md) for the next host session.
+
 ## [1.2.55] - 2026-05-24 — Robustness pack B1-1+B1-2+B1-3 (CVP lessons): master in/out save+restore + 2 helpers + centralized fps
 
 Internal robustness pass after B0 suites went BLOCKED. No tool count change; cleans up CVP-flagged bugs across 3 active insert tools, factors duplicated patterns into 2 helpers, and centralizes the `seq.timebase ? …` boilerplate scattered across 4 call sites.

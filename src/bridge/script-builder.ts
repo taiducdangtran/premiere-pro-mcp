@@ -29,8 +29,41 @@ function __pad(n) {
   return n < 10 ? "0" + n : "" + n;
 }
 
+// CVP-port (v1.2.56): normalize a sequence name for fuzzy compare —
+// case-insensitive + treat _/- as spaces + collapse whitespace. Reduces
+// the most common LLM-typed-it-wrong cases (Title Case vs lower, "my_seq"
+// vs "my seq", "Seq-1" vs "Seq 1").
+function __normSeqName(s) {
+  if (s === null || s === undefined) return "";
+  var lower = String(s).toLowerCase();
+  var out = "";
+  for (var i = 0; i < lower.length; i++) {
+    var c = lower.charAt(i);
+    if (c === "_" || c === "-" || c === "\\t") c = " ";
+    out += c;
+  }
+  // Collapse runs of spaces.
+  while (out.indexOf("  ") >= 0) out = out.replace("  ", " ");
+  return out.replace(/^\\s+|\\s+$/g, "");
+}
+
+// Score a sequence-name candidate against the query. 100=exact (preserved
+// for ID matches too, before this is even called), 90=case-insensitive
+// exact after normalize, 70=prefix, 50=contains, 0=miss. Returning 0
+// means "do not consider"; only positives are kept.
+function __scoreSeqName(candidate, queryNorm) {
+  var cand = __normSeqName(candidate);
+  if (!cand || !queryNorm) return 0;
+  if (cand === queryNorm) return 90;
+  if (cand.indexOf(queryNorm) === 0) return 70;
+  if (cand.indexOf(queryNorm) > 0) return 50;
+  return 0;
+}
+
 function __findSequence(idOrName) {
   var project = app.project;
+  // Pass 1: exact match on sequenceID (UUID — never fuzzy) or name. Cheap,
+  // preserves existing caller behavior for tools that pass exact IDs.
   for (var i = 0; i < project.sequences.numSequences; i++) {
     var seq = project.sequences[i];
     if (seq.sequenceID === idOrName || seq.name === idOrName) {
@@ -39,13 +72,35 @@ function __findSequence(idOrName) {
   }
   // Bug #134: active sequence may not be enumerated in project.sequences[]
   // (nested sub-sequences opened from within a mainline, cross-project active tabs).
-  // Fall back to activeSequence before giving up.
   try {
     var active = project.activeSequence;
     if (active && (active.sequenceID === idOrName || active.name === idOrName)) {
       return active;
     }
   } catch (e134) {}
+
+  // Pass 2: fuzzy name match (CVP-port v1.2.56). Skip if idOrName looks
+  // like a UUID — sequenceIDs must be exact, never fuzzy. UUID heuristic:
+  // contains hyphen + length >= 32. (Premiere IDs are typically much
+  // shorter, but the rule still applies — fuzzy matching an ID is wrong.)
+  var queryStr = String(idOrName);
+  if (queryStr.length >= 16 && queryStr.indexOf("-") >= 0 && /^[A-Fa-f0-9-]+$/.test(queryStr)) {
+    return null;
+  }
+  var queryNorm = __normSeqName(idOrName);
+  if (!queryNorm) return null;
+  var bestSeq = null, bestScore = 0;
+  for (var j = 0; j < project.sequences.numSequences; j++) {
+    var seq2 = project.sequences[j];
+    var nameStr = null;
+    try { nameStr = seq2.name; } catch (eN) { continue; }
+    var score = __scoreSeqName(nameStr, queryNorm);
+    if (score > bestScore) { bestScore = score; bestSeq = seq2; }
+  }
+  // Threshold: only return on prefix-or-better (score >= 70). Below that
+  // (substring-only) is too noisy and risks matching e.g. "v1" inside
+  // "intro_v1_alt" when user meant a different "v1".
+  if (bestScore >= 70) return bestSeq;
   return null;
 }
 
@@ -347,6 +402,57 @@ function __findClipByStartTicks(track, targetTicks, toleranceTicks) {
     if (si !== null && Math.abs(si - target) <= tol) return { clip: ci, index: i };
   }
   return null;
+}
+
+// CVP-port (v1.2.56): when a clip is inserted with audioTrackIndex=-1
+// (video-only intent), Premiere can still auto-create a linked audio
+// clip on the nearest available audio track. CVP scans a ±toleranceSec
+// window around the insert tick and removes any audio TrackItem whose
+// projectItem.nodeId matches \`sourceProjItemNodeId\`. Returns the count
+// removed. Conservative defaults: ±0.15s (matches CVP), only audio
+// tracks scanned, only nodeId match (no name fallback to avoid
+// collateral damage on duplicate-named sources).
+//
+// USAGE: call AFTER a seq.insertClip/overwriteClip with audioTrackIndex=-1
+// to clean up any auto-linked audio. Idempotent (zero matches = zero
+// removes). Returns { removed: n, scanned: m } so caller can surface
+// diagnostic.
+function __removeAutoLinkedAudio(seq, sourceProjItemNodeId, atTicks, toleranceSec) {
+  if (!seq || !sourceProjItemNodeId) return { removed: 0, scanned: 0 };
+  var tolTicks = (typeof toleranceSec === "number" && toleranceSec > 0)
+    ? Math.round(toleranceSec * TICKS_PER_SECOND)
+    : Math.round(0.15 * TICKS_PER_SECOND);
+  var target = parseFloat(atTicks);
+  if (isNaN(target)) return { removed: 0, scanned: 0 };
+  var removed = 0, scanned = 0;
+  var aCount = 0;
+  try { aCount = seq.audioTracks.numTracks; } catch (eA) { return { removed: 0, scanned: 0 }; }
+  for (var t = 0; t < aCount; t++) {
+    var aTrack = null;
+    try { aTrack = seq.audioTracks[t]; } catch (eT) { continue; }
+    if (!aTrack || !aTrack.clips) continue;
+    var ccCount = 0;
+    try { ccCount = aTrack.clips.numItems; } catch (eC) { continue; }
+    // Iterate descending so remove() doesn't shift the indices we still
+    // need to check.
+    for (var c = ccCount - 1; c >= 0; c--) {
+      var clip = null;
+      try { clip = aTrack.clips[c]; } catch (eCC) { continue; }
+      if (!clip) continue;
+      scanned++;
+      var startTicks = null;
+      try { startTicks = parseFloat(clip.start.ticks); } catch (eS) { continue; }
+      if (startTicks === null || Math.abs(startTicks - target) > tolTicks) continue;
+      // Match by source projItem nodeId. clip.projectItem.nodeId is the
+      // bin entry the TrackItem was instantiated from.
+      var srcNodeId = null;
+      try { srcNodeId = clip.projectItem ? clip.projectItem.nodeId : null; } catch (eP) {}
+      if (srcNodeId === sourceProjItemNodeId) {
+        try { clip.remove(false, false); removed++; } catch (eR) {}
+      }
+    }
+  }
+  return { removed: removed, scanned: scanned };
 }
 
 // Map a Premiere ProjectItemType numeric value to a string label.

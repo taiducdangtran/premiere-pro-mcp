@@ -122,6 +122,73 @@ Subsumed bởi Gate 5 step #2 ở trên. Không cần probe riêng.
 
 ---
 
+## Gate 7 — AME boot sleep (v1.2.56)
+
+**Setup:**
+- Adobe Media Encoder CHƯA chạy (close hẳn nếu đang mở)
+- 1 sequence sạch để render
+- 1 .epr preset file path biết trước
+
+**Probe:**
+```
+1. close AME nếu đang chạy (manual)
+2. add_to_render_queue({ output_path: "/tmp/v1256-ame-test.mp4", preset_path: "<.epr path>" })
+   → PASS (sleep working): { queued:true, outputPath: ... }, AME boots fully, job appears in AME queue UI within 1-3s
+   → FAIL (race condition): error message từ encoder / queue empty trong AME
+```
+
+**Why:** previously `encoder.launchEncoder()` immediately followed by `encodeSequence()` could race when AME chưa boot xong. 800ms sleep ensures AME ready. Verify chỉ ý nghĩa khi AME chưa chạy (cold boot path).
+
+---
+
+## Gate 8 — Fuzzy sequence lookup (v1.2.56)
+
+**Setup:**
+- 1 sequence tên chính xác `"My_Test_Sequence"` (có underscore)
+
+**Probe:**
+```
+1. set_active_sequence({ sequence_id: "My_Test_Sequence" }) — Pass 1 exact match
+   → PASS: { active: "My_Test_Sequence" }
+2. set_active_sequence({ sequence_id: "my test sequence" }) — Pass 2 fuzzy (lowercase + _→space)
+   → PASS: { active: "My_Test_Sequence" } (resolved via fuzzy)
+3. set_active_sequence({ sequence_id: "My-Test-Sequence" }) — Pass 2 fuzzy (_/- equivalence)
+   → PASS: { active: "My_Test_Sequence" }
+4. set_active_sequence({ sequence_id: "Test" }) — Pass 2 fuzzy fallback (contains, score 50)
+   → PASS: null returned (below threshold 70) HOẶC matches if no other seq contains "Test"
+5. set_active_sequence({ sequence_id: "abc-12345678-9abc-def0-1234-567890abcdef" }) — UUID guard
+   → PASS: returns null (looks like UUID, fuzzy disabled)
+```
+
+**FAIL signal:** fuzzy resolves to wrong sequence / exact name no longer works / UUID falsely fuzzy-matched.
+
+---
+
+## Gate 9 — Auto-linked audio cleanup (v1.2.56)
+
+**Setup:**
+- Video file với linked audio (footage.mp4 stereo) import vào bin
+- Sequence sạch
+
+**Probe:**
+```
+1. add_to_timeline({ item_id: "footage.mp4", track_index: 0, audio_track_index: -1 })
+   → Observe: clip on V1 + (POSSIBLY) auto-linked audio on A1 in spite of -1
+   → If no auto-link xảy ra trên 26.2.2 → cleanup is no-op, autoLinkedAudioCleanup: null (cleanup not requested)
+
+2. clear timeline, retry với cleanup:
+   add_to_timeline({ item_id: "footage.mp4", track_index: 0, audio_track_index: -1, cleanup_auto_linked_audio: true })
+   → PASS scenario A (Premiere auto-links): autoLinkedAudioCleanup: { removed: 1, scanned: N }, A1 empty after.
+   → PASS scenario B (Premiere doesn't auto-link on 26.2.2): autoLinkedAudioCleanup: { removed: 0, scanned: N }, A1 already empty. Cleanup is no-op nhưng tool không break.
+
+3. Default-off behaviour: add_to_timeline({ ..., audio_track_index: -1 }) (KHÔNG pass cleanup_auto_linked_audio)
+   → PASS: autoLinkedAudioCleanup: null (helper not called)
+```
+
+**Why deferred:** chưa biết Premiere 26.2.2 có auto-link không. Helper an toàn khi no-op.
+
+---
+
 ## After-action
 
 Sau khi run hết 6 gate:
