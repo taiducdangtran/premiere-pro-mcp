@@ -259,11 +259,22 @@ Session sau v1.2.59. Editor hỏi tool "cà da / chỉnh da cho MC" — đối c
 
 **Trigger revisit:** editor explicit request "muốn retouch sâu hơn skin smoothing" HOẶC TVC luxury brand cần close-up beauty shot.
 
+### B4-5. `apply_skin_soften` — thay thế Beauty Box 🟢 ACTIONABLE (~2h)
+
+**Vấn đề:** User đã gỡ Beauty Box plugin (~$199/license). `apply_skin_tone_smoothing` (Camera Blur) + `apply_mc_look` có skin smoothing nhưng không phải full-frame softening layer.
+
+**Solution (pivot đã confirm):** không mask → dùng Gaussian Blur full-frame trên clip duplicate ở V+1, opacity 25–50%. Frequency separation lite: lớp blur làm da mịn, clip gốc V1 giữ chi tiết mắt-môi-tóc.
+
+**File:** `src/tools/effects.ts` — thêm `apply_skin_soften(node_id, intensity?)` sau `apply_skin_tone_smoothing`. Pure orchestration: `duplicate_clip` + `apply_gaussian_blur` + `set_clip_opacity`.
+
+**Effort:** ~2h code + verify. Plan đầy đủ: [`docs/plans/archive/apply-skin-soften-plan.md`](archive/apply-skin-soften-plan.md).
+
 ### Ưu tiên build
-1. **B4-1** `beautify_presenter` v2 — ship ngay sau B3-1 Blend Mode mapping. Native, no API risk.
+1. ~~**B4-1** `beautify_presenter` v2~~ → DONE v1.2.63.
 2. **B4-3** spike Face Detection — 30 phút, low cost. Confirm BLOCKED hoặc unlock big feature.
-3. **B4-2** — document workaround vào skill, KHÔNG build tool (chờ mask API).
-4. **B4-4** — defer, chờ trigger.
+3. **B4-5** `apply_skin_soften` — 2h, native, no API risk. Beauty Box replacement.
+4. **B4-2** — document workaround vào skill, KHÔNG build tool (chờ mask API).
+5. **B4-4** — defer, chờ trigger.
 
 ---
 
