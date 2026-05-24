@@ -1,8 +1,9 @@
 import { buildToolScript, escapeForExtendScript } from "../bridge/script-builder.js";
 import { sendCommand, BridgeOptions } from "../bridge/file-bridge.js";
-import { readFileSync, unlinkSync, existsSync } from "node:fs";
+import { readFileSync, unlinkSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
+import { tmpdir, homedir } from "node:os";
+import { execFileSync } from "node:child_process";
 
 export function getExportTools(bridgeOptions: BridgeOptions) {
   return {
@@ -479,6 +480,167 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
         } catch (e) {
           return { success: false, error: `Failed to read captured frame: ${e instanceof Error ? e.message : String(e)}` };
         }
+      },
+    },
+
+    extract_frame_from_source: {
+      description:
+        "Extract a single frame from a project item's source media file via ffmpeg. " +
+        "Workaround cho `seq.exportFramePNG` / `capture_frame` đã gone trên Premiere 26.2.2+ — agent có thể đọc khung hình bằng cách: (1) gọi tool này → nhận output path, (2) gọi Read tool trên path đó để xem ảnh multimodal. " +
+        "Mode A (project_item_id): time_seconds = thời gian trong SOURCE media (file gốc). " +
+        "Mode B (clip_id): time_seconds = thời gian trong SEQUENCE, tự map sang source qua `clip.inPoint + (t - clip.start) * speed`. " +
+        "Render từ source codec — KHÔNG include Premiere effect/Lumetri/transform/blend. " +
+        "Use case: content recognition cho video TVC/showcase/không thoại. " +
+        "Requires ffmpeg (auto-locate `/opt/homebrew/bin/ffmpeg` → `/usr/local/bin/ffmpeg` → PATH).",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          project_item_id: {
+            type: "string",
+            description: "Project item nodeId or name (Mode A). Ignore nếu set clip_id.",
+          },
+          clip_id: {
+            type: "string",
+            description: "Timeline clip nodeId (Mode B). Khi set, time_seconds được hiểu là sequence time.",
+          },
+          time_seconds: {
+            type: "number",
+            description: "Time. Source time ở Mode A; sequence time ở Mode B.",
+          },
+          output_path: {
+            type: "string",
+            description: "Optional absolute output path. Default: ~/Documents/ae-mcp-output/frames/<itemname>_<t>s.<format>",
+          },
+          format: {
+            type: "string",
+            enum: ["jpg", "png"],
+            description: "Default jpg (~200-800KB cho 1080p). Use png cho lossless (5-15MB).",
+          },
+          max_width: {
+            type: "number",
+            description: "Resize to max width (preserve aspect). Default 1920. Set 0 để giữ resolution gốc.",
+          },
+        },
+        required: ["time_seconds"],
+      },
+      handler: async (args: {
+        project_item_id?: string;
+        clip_id?: string;
+        time_seconds: number;
+        output_path?: string;
+        format?: "jpg" | "png";
+        max_width?: number;
+      }) => {
+        if (!args.project_item_id && !args.clip_id) {
+          return { success: false, error: "extract_frame_from_source: must provide project_item_id (Mode A) or clip_id (Mode B)." };
+        }
+
+        const resolveScript = buildToolScript(`
+          var item = null;
+          var sourceTime = ${args.time_seconds};
+          var clipInfo = null;
+
+          ${args.clip_id ? `
+          var fc = __findClip("${escapeForExtendScript(args.clip_id)}");
+          if (!fc) return __error("Clip not found in active sequence: ${escapeForExtendScript(args.clip_id)}");
+          var clip = fc.clip;
+          item = clip.projectItem;
+          if (!item) return __error("Clip has no projectItem (synthetic/title clip?)");
+          var clipStart = clip.start.seconds;
+          var clipInPt = clip.inPoint.seconds;
+          var speedRatio = 1.0;
+          try { if (typeof clip.getSpeed === "function") { var s = clip.getSpeed(); speedRatio = (s > 5) ? s / 100.0 : s; } } catch(eS) {}
+          sourceTime = clipInPt + (sourceTime - clipStart) * speedRatio;
+          clipInfo = { clipName: clip.name, clipStart: clipStart, clipInPoint: clipInPt, speedRatio: speedRatio };
+          ` : `
+          item = __findProjectItem("${escapeForExtendScript(args.project_item_id ?? "")}");
+          if (!item) return __error("Project item not found: ${escapeForExtendScript(args.project_item_id ?? "")}");
+          `}
+
+          var mediaPath = "";
+          try { if (typeof item.getMediaPath === "function") mediaPath = item.getMediaPath(); } catch(eM) {}
+          if (!mediaPath) return __error("No media path on item: " + (item.name || "unknown") + " (offline/proxy-only?)");
+
+          return __result({
+            sourcePath: mediaPath,
+            sourceTime: sourceTime,
+            itemName: item.name,
+            clipInfo: clipInfo
+          });
+        `);
+
+        const resolved = await sendCommand(resolveScript, bridgeOptions);
+        if (!resolved.success) return resolved;
+        const resolvedData = (resolved as { data: { sourcePath: string; sourceTime: number; itemName: string; clipInfo: unknown } }).data;
+        const { sourcePath, sourceTime, itemName } = resolvedData;
+
+        if (sourceTime < 0) {
+          return { success: false, error: `extract_frame_from_source: computed source_time=${sourceTime}s is negative (sequence time before clip.start, or speed mismap). clipInfo=${JSON.stringify(resolvedData.clipInfo)}` };
+        }
+
+        if (!existsSync(sourcePath)) {
+          return { success: false, error: `Source media not found on disk: ${sourcePath}` };
+        }
+
+        const ffmpegCandidates = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"];
+        let ffmpegBin: string | null = null;
+        for (const cand of ffmpegCandidates) {
+          if (existsSync(cand)) { ffmpegBin = cand; break; }
+        }
+        if (!ffmpegBin) {
+          return { success: false, error: `ffmpeg binary not found at any of: ${ffmpegCandidates.join(", ")}. Install: brew install ffmpeg.` };
+        }
+
+        const format = args.format ?? "jpg";
+        const safeName = (itemName ?? "frame").replace(/[^a-zA-Z0-9._-]/g, "_");
+        const defaultOutDir = join(homedir(), "Documents", "ae-mcp-output", "frames");
+        const outputPath = args.output_path ?? join(defaultOutDir, `${safeName}_${sourceTime.toFixed(3)}s.${format}`);
+
+        const outDir = dirname(outputPath);
+        if (!existsSync(outDir)) {
+          try { mkdirSync(outDir, { recursive: true }); }
+          catch (e) { return { success: false, error: `Failed to create output dir ${outDir}: ${e instanceof Error ? e.message : String(e)}` }; }
+        }
+
+        const maxWidth = args.max_width ?? 1920;
+        const ffmpegArgs: string[] = [
+          "-ss", String(sourceTime),
+          "-i", sourcePath,
+          "-frames:v", "1",
+          "-update", "1",
+        ];
+        if (maxWidth > 0) {
+          ffmpegArgs.push("-vf", `scale='min(${maxWidth},iw)':-2`);
+        }
+        if (format === "jpg") {
+          ffmpegArgs.push("-q:v", "4");
+        }
+        ffmpegArgs.push("-y", outputPath);
+
+        try {
+          execFileSync(ffmpegBin, ffmpegArgs, { stdio: "pipe", timeout: 30000 });
+        } catch (e) {
+          const stderr = (e as { stderr?: Buffer }).stderr?.toString() ?? "";
+          return { success: false, error: `ffmpeg failed: ${e instanceof Error ? e.message : String(e)}. stderr: ${stderr.slice(-500)}` };
+        }
+
+        if (!existsSync(outputPath)) {
+          return { success: false, error: `ffmpeg ran but no output file at: ${outputPath}` };
+        }
+
+        const stat = statSync(outputPath);
+        return {
+          success: true,
+          data: {
+            extracted: true,
+            path: outputPath,
+            sourcePath,
+            sourceTime,
+            itemName,
+            sizeKB: Math.round(stat.size / 1024),
+            hint: "Use Read tool on the `path` field to view the image multimodally.",
+          },
+        };
       },
     },
 

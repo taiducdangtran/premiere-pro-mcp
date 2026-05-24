@@ -128,6 +128,79 @@ Sau audit CVP lần 2 (post v1.2.56), 3 item "lớn hơn refactor" được đá
 
 ---
 
+## B3 — Visual & runtime introspection (tester-driven 2026-05-24)
+
+Session post-v1.2.57. Editor cần (a) confirm enum mapping runtime, (b) đọc khung hình để dựng video không có thoại (TVC/showcase). Xử lý tuần tự.
+
+### B3-1. Blend Mode enum mapping verify 🟡 SMALL
+
+**Vấn đề:** clip 000f46b4 (Saber sequence) Blend Mode raw `value=11` lần này, lần trước `value=18`. Mapping `value → "Linear Dodge (Add)" / "Add" / khác` chưa biết chắc trên Premiere 26.2.2. Editor cần biết để (a) verify lần restore này có đúng look không, (b) lập bảng tra cho các tool dùng Blend Mode về sau.
+
+**Action:**
+1. Probe `OptionList` của Blend Mode property qua ExtendScript — đọc full label list theo index trên 26.2.2.
+2. Document bảng mapping vào helper file hoặc inline comment trong tool nào set Blend Mode (`set_blend_mode` ở [src/tools/timeline.ts](../../src/tools/timeline.ts)).
+3. Nếu raw value khác giữa MOGRT vs MP4 → ghi note vào tool description.
+
+**Status:** in-progress — probe ngay sau khi commit plan này.
+
+### ~~B3-2. `extract_frame_from_source` — visual frame access via ffmpeg~~ → DONE v1.2.58 (verify-live PASS 2026-05-24)
+
+**Shipped:** Mode A (project_item_id) + Mode B (clip_id → auto map seq_time → source_time qua `clip.inPoint + (t - clip.start) * speedRatio`). Default jpg @ max_width 1920px, fallback ffmpeg paths `/opt/homebrew/bin` → `/usr/local/bin` → `/opt/local/bin`. Returns `path` (caller dùng Read tool multimodal). Helper hint trong response payload.
+
+**Verify-live result:**
+- Mode A: `project_item_id=000f4243` (C7984.MP4) + `time_seconds=10` → 103KB JPEG → Read tool nhận diện đúng (MC, Casper fridge, Fujismart oven, kitchen showroom).
+- Mode B: `clip_id=000f4453` (V1) + `time_seconds=2` → source_time computed 7.939s (matches `5.939 + 2*1.0`) → frame correct (cùng shot, sớm 2s).
+
+**Side discovery:** `clip.getSpeed()` trên 26.2.2 trả về **ratio (1.0 = 100%)**, không phải percent. Tool dùng heuristic `(s > 5) ? s/100 : s` để defensive-handle nếu Adobe đổi semantics. Note vào helper khi cần.
+
+---
+
+### B3-2-spec-archive (chi tiết spec đã ship, giữ tham khảo)
+
+**Vấn đề:** Adobe đã rút frame export trên 26.2.2 (`seq.exportFramePNG` undefined; `qeSeq.exportFramePNG` zombie per bug #100). Editor không thể giao MCP cho video không có thoại (TVC, showcase product, hướng dẫn không lời) vì agent không thấy được khung hình → không biết "đang nói gì, làm gì, sản phẩm ở đâu".
+
+**Constraint đã verify:**
+- `/opt/homebrew/bin/ffmpeg` v8.0.1 có sẵn (full codec + videotoolbox).
+- `list_project_items` đã trả `mediaPath` cho mỗi footage.
+- Codebase đã có pattern `execSync` ở [src/index.ts:6](../../src/index.ts#L6).
+
+**Spec:**
+```
+extract_frame_from_source(
+  source_item_id: string         // projectItem nodeId or name
+  time_seconds: number           // time in SOURCE media (mode A)
+                                  // OR sequence time if clip_id provided (mode B)
+  clip_id?: string               // optional — if set, time_seconds = sequence time,
+                                  // mapped via clip.inPoint + (t - clip.start) * speed
+  output_path?: string           // default ~/Documents/ae-mcp-output/frames/<base>_<t>s.png
+  format?: "png" | "jpg"         // default png
+) → { path, sourcePath, sourceTime, width, height, sizeKB }
+```
+
+**Implementation outline:**
+1. Resolve project item via `__findProjectItem` → read `item.getMediaPath()` (ExtendScript layer).
+2. Mode B: resolve clip via `__findClip` → compute source_time = `clip.inPoint.seconds + (seq_time - clip.start.seconds) * speed`.
+3. Return source_path + source_time to Node-side handler.
+4. Node spawns: `ffmpeg -ss <t> -i <src> -frames:v 1 -update 1 -y <out>` (use `-ss` BEFORE `-i` for fast seek).
+5. Verify output file exists + non-empty, return metadata.
+
+**Tradeoffs vs alternatives:**
+| Path | Tốc độ | Look fidelity | Composite |
+|---|---|---|---|
+| ffmpeg-from-source (THIS) | ~0.5-2s | source codec only (no LUT/Lumetri/transform/blend) | 1 clip only |
+| AME single-frame export | ~5-20s | final Premiere look | full composite |
+| Preview cache scan | nhanh nếu có | preview rendered | tùy cache |
+
+**Use case mapping:**
+- Content recognition (TVC/showcase: "sản phẩm gì, ở đâu, hành động gì") → ffmpeg-from-source ĐỦ.
+- Color grade verify, composite verify → cần AME route (B3-3 follow-up nếu cần).
+
+**Estimated effort:** ~1.5h code + smoke test. Single new tool.
+
+**Verify gate:** live extract 1 frame từ C7984.MP4 ở `time=10s`, Read PNG, confirm Claude multimodal nhận được hình.
+
+---
+
 ## P2 — Verify gate deferred (đã code, chờ live test)
 
 | Item | File | Gate |
