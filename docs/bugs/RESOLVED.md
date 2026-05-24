@@ -10,7 +10,7 @@
 
 | Bug | Tool / area | Sweep | Fix version | Notes |
 |:---:|---|:---:|:---:|---|
-| #143 | `__withDialogsSuppressed` silent false-protection on Premiere 26.x+ | (post-#41) | **v1.2.57** | Helper auto-injects `dialogSuppressActive:false` + warning vào response payload khi `UserInteractionLevel` enum undefined. 4 tool wrap (close_project, set_workspace, replace_clip, four_point_edit) tự động surface hint. Per-call, không spam. Bridge subsystem vẫn gone — fix này chỉ honest-warn. Xem [src/bridge/script-builder.ts:550](../../src/bridge/script-builder.ts#L550). |
+| #143 | `__withDialogsSuppressed` silent false-protection on Premiere 26.x+ | (post-#41) | **v1.2.57 → v1.2.58** | v1.2.57: helper auto-injects warning vào response cho 4 tool wrap. v1.2.58 (user follow-up — "tất cả modal phải auto-close, không thì cảnh báo MỌI tool"): mở rộng `__result`/`__error` (2 universal exit point) inject `dialogSuppression: {available:false, warning:"..."}` vào MỌI response trên 26.x+. Bridge subsystem vẫn gone (Adobe upstream) — fix là honest-warn full coverage. Xem [src/bridge/script-builder.ts:606](../../src/bridge/script-builder.ts#L606). |
 
 ---
 

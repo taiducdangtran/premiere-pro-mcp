@@ -548,54 +548,24 @@ function __jsonStringify(obj) {
 // Replace Media confirmation, Save Title, etc.). Sets userInteractionLevel to NEVER_INTERACT
 // for the duration of the call so dialogs are auto-suppressed instead of blocking the engine.
 //
-// Bug #143 (v1.2.57): on Premiere 26.x+ Adobe removed the entire ExtendScript
-// user-interaction subsystem (\`app.userInteractionLevel\` and the
+// Bug #143 (v1.2.57 → v1.2.58): on Premiere 26.x+ Adobe removed the entire
+// ExtendScript user-interaction subsystem (\`app.userInteractionLevel\` and the
 // \`UserInteractionLevel\` enum are both \`undefined\`). When that's the case the
 // helper falls through to \`fn()\` directly — no suppression actually happens.
-// Previously this was silent; if a modal opened, the bridge engine suspended
-// until the user manually dismissed it in Premiere, with no hint in the tool
-// response. Now the helper detects the missing subsystem and injects a
-// \`dialogSuppressActive: false\` + \`dialogSuppressWarning\` field into the
-// response payload (whether success or error). Per-call hint so callers see
-// the risk without having to read CHANGELOG. The injection parses the JSON
-// returned by \`fn()\`, mutates it, and re-stringifies; on JSON-parse failure
-// the original payload passes through unchanged (defensive).
+// v1.2.58: the per-response \`dialogSuppression\` warning is now injected
+// universally by \`__result\` / \`__error\`, so this helper no longer needs to
+// rewrite the payload itself — it just attempts the (25.4-era) suppression
+// when possible, runs \`fn\`, and restores. Cleaner separation of concerns.
 function __withDialogsSuppressed(fn) {
   var prev = null;
   var hasUI = false;
-  var suppressActive = false;
   try {
     if (typeof UserInteractionLevel !== "undefined" && app && typeof app.userInteractionLevel !== "undefined") {
       hasUI = true;
-      suppressActive = true;
       prev = app.userInteractionLevel;
       app.userInteractionLevel = UserInteractionLevel.NEVER_INTERACT;
     }
-    var ret = fn();
-    // When suppression actually worked, return unchanged — the field is only
-    // useful as a warning, no point cluttering happy-path responses.
-    if (suppressActive || typeof ret !== "string") return ret;
-    // Suppression unavailable — inject hint so caller knows the bridge was
-    // at risk of suspending on a modal during this call.
-    try {
-      var parsed = JSON.parse(ret);
-      if (parsed && typeof parsed === "object") {
-        var warning = "Premiere 26.x+ has no ExtendScript user-interaction subsystem — if a modal opened during this call (Save Workspace, Replace Media confirmation, source/timeline mismatch, etc.), the bridge waited for manual dismissal in Premiere. See bug #143.";
-        if (parsed.success === true && parsed.data && typeof parsed.data === "object") {
-          parsed.data.dialogSuppressActive = false;
-          parsed.data.dialogSuppressWarning = warning;
-        } else if (parsed.success === false) {
-          // Error path — fields surface as 'extras' per the server-side
-          // unwrap (Bug #110 fix), so any non-error top-level key is shown.
-          parsed.dialogSuppressActive = false;
-          parsed.dialogSuppressWarning = warning;
-        }
-        ret = JSON.stringify(parsed);
-      }
-    } catch (eInj) {
-      // Parse failed — pass through unchanged.
-    }
-    return ret;
+    return fn();
   } finally {
     if (hasUI && prev !== null) {
       try { app.userInteractionLevel = prev; } catch(e) {}
@@ -603,7 +573,39 @@ function __withDialogsSuppressed(fn) {
   }
 }
 
+// Universal dialog-suppression status probe — cheap, no side effects.
+// On Premiere 26.x+ Adobe removed the ExtendScript user-interaction subsystem
+// (\`UserInteractionLevel\` enum + \`app.userInteractionLevel\` both undefined).
+// Any tool call that triggers a modal (Save Workspace, Replace Media, Source/
+// Timeline Mismatch, Save Title, Color Picker, Missing Font, ...) hangs the
+// bridge until the user manually dismisses it. This helper detects the
+// subsystem state so every \`__result\` / \`__error\` response can carry an
+// honest warning — not just the 4 tools wrapped with \`__withDialogsSuppressed\`.
+function __dialogSuppressStatus() {
+  var available = false;
+  try {
+    if (typeof UserInteractionLevel !== "undefined"
+        && typeof app !== "undefined"
+        && typeof app.userInteractionLevel !== "undefined") {
+      available = true;
+    }
+  } catch (eDS) {}
+  return available;
+}
+
 function __result(data) {
+  // v1.2.58 (#143 follow-up): inject dialog-suppression warning into EVERY
+  // successful response when subsystem is unavailable. User asked: "Tất cả
+  // mở ra phải tự động đóng lại, còn nếu không tự động đóng được phải hiện
+  // cảnh báo hoặc thông báo lại cho người dùng." Auto-close is impossible
+  // on 26.x+ (Adobe removed the API). So we warn — every response, every
+  // tool, not just the 4 wrappers.
+  if (data && typeof data === "object" && !__dialogSuppressStatus()) {
+    data.dialogSuppression = {
+      available: false,
+      warning: "Premiere 26.x+ no longer exposes the ExtendScript user-interaction subsystem. If a modal dialog opens during ANY tool call (Save Workspace, Replace Media, Source/Timeline Mismatch, Save Title, Color Picker, Missing Font, etc.), the bridge will wait for manual dismissal in Premiere. If a tool appears to hang, check Premiere for an open dialog and click it away."
+    };
+  }
   return __jsonStringify({ success: true, data: data });
 }
 
@@ -710,6 +712,15 @@ function __error(arg) {
   // Auto-merge in-progress probe state if the caller didn't pass _probe explicitly.
   if (__probeState && !payload._probe) {
     payload._probe = __probeState;
+  }
+  // v1.2.58 (#143 follow-up): same dialog-suppression warning on error
+  // responses. A modal can hang on success-path OR failure-path equally;
+  // both need to surface the host's state.
+  if (!__dialogSuppressStatus()) {
+    payload.dialogSuppression = {
+      available: false,
+      warning: "Premiere 26.x+ no longer exposes the ExtendScript user-interaction subsystem. If a modal dialog opens during ANY tool call, the bridge will wait for manual dismissal in Premiere."
+    };
   }
   return __jsonStringify(payload);
 }

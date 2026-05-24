@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.58] - 2026-05-24 — #143 follow-up: universal dialog-suppression warning on EVERY response
+
+User feedback on the v1.2.57 fix: "Tất cả mở ra phải tự động đóng lại, còn nếu không tự động đóng được phải hiện cảnh báo hoặc thông báo lại cho người dùng." Auto-close is impossible on Premiere 26.x+ (Adobe removed the entire user-interaction subsystem upstream). So the spec collapses to: every tool response on a host where suppression is gone must surface the risk — not just the 4 tools wrapped with `__withDialogsSuppressed`.
+
+### Changed
+
+- **`__result(data)` + `__error(arg)`** ([src/bridge/script-builder.ts](src/bridge/script-builder.ts)) — both universal exit points now probe `__dialogSuppressStatus()` (cheap: just `typeof UserInteractionLevel + typeof app.userInteractionLevel`) and inject a `dialogSuppression: { available: false, warning: "..." }` field into every payload when the subsystem is unavailable. Covers all ~457 tools, not just the 4 that wrap `__withDialogsSuppressed`. Field absent (no key) when suppression actually works (25.4 path) — silent on healthy hosts.
+- **`__withDialogsSuppressed`** simplified — removed the v1.2.57 per-call JSON-parse+inject logic since `__result`/`__error` now handle this universally. Helper does its one job: set `userInteractionLevel = NEVER_INTERACT` if subsystem present, run `fn`, restore. ~50 lines deleted.
+
+### Notes
+
+- Tool count unchanged (457). 308/308 tests pass.
+- Response size on 26.x+: +~200 bytes per response (one small object with `available` + `warning` text). Negligible. On 25.4 paths the field is omitted, no overhead.
+- Adobe must restore the interaction-level subsystem (or expose UXP equivalent) for genuine programmatic suppression — this fix is honest-warn at the limit of what ExtendScript can do on 26.x+. Per-call suppress flags (function args like `importFiles(paths, true, ...)` 2nd arg, `closeDocument(0, 0)` 2nd arg) still work — those are function parameters, not the global subsystem.
+- **Verify-live gate:** any tool call on Premiere 26.x+ now returns `dialogSuppression` field. `ping()` is the cheapest verifier — call it after MCP reconnect and check the response carries the new field.
+
 ## [1.2.57] - 2026-05-24 — Fix #143: `__withDialogsSuppressed` silent no-op now surfaces honest warning
 
 Bug #143 (discovered 2026-05-24 verify-live spike): on Premiere 26.x+ Adobe removed the entire ExtendScript user-interaction subsystem — `app.userInteractionLevel` and the `UserInteractionLevel` enum are both `undefined`. The helper at [src/bridge/script-builder.ts:550](src/bridge/script-builder.ts) fell through to identity-function: still calls `fn()`, but the suppression layer it advertised is gone. If a modal dialog opened during the wrapped call (Save Workspace, Replace Media confirmation, source/timeline mismatch, …), the bridge engine suspended until the user manually dismissed it in Premiere — with zero hint in the tool response. Affected 4 tools: `close_project`, `set_workspace`, `replace_clip`, `four_point_edit`.

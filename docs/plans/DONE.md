@@ -1,4 +1,4 @@
-# DONE — Plans đã hoàn tất (cập nhật 2026-05-24 sau v1.2.57 + P2 verify-live sweep)
+# DONE — Plans đã hoàn tất (cập nhật 2026-05-24 sau v1.2.58)
 
 ## P2 verify-live sweep — 2026-05-24 (post v1.2.57)
 
@@ -55,6 +55,7 @@
 | **v1.2.55** | 2026-05-24 | **Robustness pack B1-1+B1-2+B1-3** (CVP lessons). B1-1: master ProjectItem in/out save+restore trong `three_point_edit`, `four_point_edit`, `build_rough_cut_from_script` (3 tool trước đây mutate bin item vĩnh viễn). B1-2: 2 helper mới `__findClipByStartTicks` (binary search, replace linear scan trong `four_point_edit`) + `__getSequenceFps` (2-tier fallback). B1-3: 4 inline `seq.timebase ?…` patterns → `__getSequenceFps` (track-targeting ×2, timeline, transitions). Không thay đổi tool count. | 0 (457) | [BACKLOG.md](BACKLOG.md) §B1-1/B1-2/B1-3 + [archive/update_for_chatvideopro.md](archive/update_for_chatvideopro.md) |
 | **v1.2.56** | 2026-05-24 | **CVP-port round 2 (3 polish item)**. (1) `$.sleep(800)` sau `launchEncoder()` trong 3 render-queue tool — fix latent race khi AME boot cold. (2) `__findSequence` thêm fuzzy name match (Pass 2): normalize `_`/`-`→space + lowercase, scoring 90/70/50, UUID-guard cho sequenceID. (3) Helper `__removeAutoLinkedAudio` + opt-in flag `cleanup_auto_linked_audio` cho `add_to_timeline` + `overwrite_clip`. Default-off, không break existing callers. | 0 (457) | [archive/update_for_chatvideopro.md](archive/update_for_chatvideopro.md) §🔴 #2 + §🟡 #2,#3 + §A |
 | **v1.2.57** | 2026-05-24 | **Bug #143 FIXED** — `__withDialogsSuppressed` no longer silent on Premiere 26.x+. Helper detects missing user-interaction subsystem, parses JSON returned by inner `fn()`, injects `dialogSuppressActive: false` + warning string into response payload (data field on success, top-level alongside error on failure). 4 wrapped tool (close_project, set_workspace, replace_clip, four_point_edit) auto-surface hint without per-tool code change. | 0 (457) | [bugs/RESOLVED.md](../bugs/RESOLVED.md) #143 |
+| **v1.2.58** | 2026-05-24 | **#143 follow-up** — user feedback: warning chỉ ở 4 tool wrapped là chưa đủ; bất kỳ tool nào trigger modal cũng cần cảnh báo. Mở rộng `__result` + `__error` (2 exit point universal) inject `dialogSuppression: { available:false, warning:"..." }` vào MỌI response trên 26.x+. Field absent trên 25.4 (silent on healthy host). `__withDialogsSuppressed` đơn giản hoá, bỏ JSON-parse+inject logic. | 0 (457) | [bugs/RESOLVED.md](../bugs/RESOLVED.md) #143 follow-up |
 
 ---
 
