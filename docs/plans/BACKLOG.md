@@ -40,17 +40,17 @@ Xem [BLOCKED.md](../bugs/BLOCKED.md). Tóm tắt suite-level:
 - **B0-6** Time Remap keyframe (4/5 gone — Optical Flow đã có trong `set_clip_time_interpolation`)
 - **B4-2** Eye/Teeth brighten (mask-dependent, workaround: track matte recipe trong `tglt-style-presenter`)
 
-## P2 — Verify-live gate deferred
+## P2 — Verify-live gate ✅ DONE 2026-06-04 (trên SANDBOX, 26.2.2)
 
-5 tool đã code, chưa verify-live trên 26.2.2 (sandbox state chưa clean). Xem [archive/P2_VERIFY_CHECKLIST.md](archive/P2_VERIFY_CHECKLIST.md):
+5 tool verify-live xong qua sequence SANDBOX:
 
-- `build_intro_sequence` happy-path
-- `stabilize_with_freeze_fallback` freeze branch
-- `move_clip_to_track` (v1.2.51) — 4 sub-case
-- `build_rough_cut_from_script` happy-path
-- `apply_track_matte_key` (v1.2.54) — 4 sub-case
+- ✅ `apply_track_matte_key` (v1.2.54) — PASS, read-back matte=4 / Composite=Alpha.
+- ✅ `build_rough_cut_from_script` — PASS, 3 marker↔broll ghép đúng + cap theo media length; **B1-1 master in/out restore verified** (item bin về nguyên trạng).
+- ✅ `build_intro_sequence` — PASS, orchestrator chạy hết: bars-tone placed + MOGRT import+place (Adobe built-in .mogrt). Text-slot honest-report `textApplied:false` khi slot name không khớp MOGRT (per-MOGRT, không phải lỗi tool).
+- ✅ `stabilize_with_freeze_fallback` — PASS nhánh stabilize (Warp áp đúng, analysis nền). Nhánh freeze honest-fail (`qeClip.setSpeed` "Illegal Parameter type" trên 26.2.2 — documented, có workaround). *Follow-up tùy chọn: wire freeze branch sang cơ chế speed-zero chạy được (như set_clip_speed_qe).*
+- ⛔ `move_clip_to_track` (v1.2.51) — **FAIL: DATA-LOSS.** `clip.remove` OK nhưng `seq.insertClip` no-op trên 26.2.2 → mất clip. Mở bug **#149** ([../bugs/OPEN.md](../bugs/OPEN.md)). Cần fix: insert-then-verify-then-remove + cơ chế move chạy thật.
 
-> **Note:** sweep 9/9 đã PASS 2026-05-24 trên B1-1 series (commit 966925a). 5 gate này pending sandbox sạch để chạy.
+> Verify trên sequence SANDBOX (tạo từ footage thật → test → delete). Quy tắc mới: KHÔNG apply→undo trên bản dựng official.
 
 ## P3 — Nội dung / external (KHÔNG phải code)
 
