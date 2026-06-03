@@ -1,5 +1,3 @@
-> **Note:** This is a temporary fork for a bug fix PR. See the original at [leancoderkavy/premiere-pro-mcp](https://github.com/leancoderkavy/premiere-pro-mcp).
-
 <div align="center">
 
 # Premiere Pro MCP Server
@@ -44,7 +42,7 @@ npm install -g premiere-pro-mcp
 **Option B — Clone from source:**
 
 ```bash
-git clone https://github.com/ppmcp/premiere-pro-mcp.git
+git clone https://github.com/taiducdangtran/premiere-pro-mcp.git
 cd premiere-pro-mcp
 npm install
 npm run build
@@ -298,7 +296,7 @@ A live instance is running at **https://premiere-pro-mcp.fly.dev**.
 
 ```bash
 # Clone and deploy your own instance
-git clone https://github.com/ppmcp/premiere-pro-mcp.git
+git clone https://github.com/taiducdangtran/premiere-pro-mcp.git
 cd premiere-pro-mcp
 fly apps create your-app-name
 fly deploy --remote-only

@@ -29,7 +29,7 @@ Environment variables:
   PREMIERE_TEMP_DIR     Shared temp directory (default: OS temp + /premiere-mcp-bridge)
   PREMIERE_TIMEOUT_MS   Command timeout in ms (default: 30000)
 
-More info: https://github.com/ppmcp/premiere-pro-mcp
+More info: https://github.com/taiducdangtran/premiere-pro-mcp
 `);
   process.exit(0);
 }

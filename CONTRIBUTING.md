@@ -13,7 +13,7 @@ Thanks for your interest in contributing! This guide covers how to get set up an
 ### Getting started
 
 ```bash
-git clone https://github.com/ppmcp/premiere-pro-mcp.git
+git clone https://github.com/taiducdangtran/premiere-pro-mcp.git
 cd premiere-pro-mcp
 npm install
 npm run dev          # Watch mode — recompiles on changes

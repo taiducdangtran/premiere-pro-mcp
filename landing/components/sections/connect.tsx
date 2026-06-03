@@ -200,7 +200,7 @@ export function ConnectSection() {
         {/* Prerequisite note */}
         <p className="mt-6 text-center text-sm text-zinc-600">
           Requires <span className="text-zinc-400">Node.js 18+</span> and the{" "}
-          <a href="https://github.com/leancoderkavy/premiere-pro-mcp#cep-plugin" target="_blank" rel="noopener noreferrer" className="text-purple-500 hover:text-purple-400 underline">
+          <a href="https://github.com/taiducdangtran/premiere-pro-mcp#cep-plugin" target="_blank" rel="noopener noreferrer" className="text-purple-500 hover:text-purple-400 underline">
             CEP panel
           </a>{" "}
           installed on the machine running Premiere Pro.

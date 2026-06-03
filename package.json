@@ -30,13 +30,13 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ppmcp/premiere-pro-mcp.git"
+    "url": "git+https://github.com/taiducdangtran/premiere-pro-mcp.git"
   },
-  "homepage": "https://github.com/ppmcp/premiere-pro-mcp#readme",
+  "homepage": "https://github.com/taiducdangtran/premiere-pro-mcp#readme",
   "bugs": {
-    "url": "https://github.com/ppmcp/premiere-pro-mcp/issues"
+    "url": "https://github.com/taiducdangtran/premiere-pro-mcp/issues"
   },
-  "author": "",
+  "author": "Trần Đăng Đức Tài <taiducdangtran@gmail.com>",
   "keywords": [
     "mcp",
     "model-context-protocol",
