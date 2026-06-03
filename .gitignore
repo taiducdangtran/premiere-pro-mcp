@@ -23,6 +23,7 @@ Thumbs.db
 # Environment
 .env
 .env.local
+.chatgpt-connector.env
 
 # Logs
 *.log

@@ -154,6 +154,36 @@ Add to `.cursor/mcp.json` in your project or global config:
 
 </details>
 
+<details>
+<summary><strong>OpenAI ChatGPT (Developer mode connector)</strong></summary>
+
+ChatGPT reaches MCP servers from OpenAI's cloud, so it needs a **public HTTPS URL** — it cannot connect to `http://localhost`. Because the file bridge requires the server to run on the **same machine as Premiere Pro**, the setup is: run the HTTP transport locally and publish it through a tunnel. One command does the whole thing (build → start `dist/http-server.js` → open tunnel → print the connector URL + token):
+
+```bash
+npm run start:chatgpt
+```
+
+It needs a tunnel tool installed first:
+
+```bash
+brew install cloudflared      # recommended — no account needed
+# or
+brew install ngrok && ngrok config add-authtoken <your-token>
+```
+
+Then in **ChatGPT → Settings → Connectors** (enable **Developer mode**; requires a paid plan) add a custom connector:
+
+- **Connection:** Server URL → the `https://…/mcp` URL the script prints
+- **Authentication:** **API Key / Access token** (not OAuth) → paste the token; scheme **Bearer**
+
+> If your ChatGPT build only offers *OAuth* or *No authentication* (no API-key option), run the server without a token via `NO_AUTH=1 npm run start:chatgpt` and pick **No authentication**. Only do this on an ephemeral tunnel — anyone with the URL could then run code on your machine.
+
+All 465 tools become available — identical to the Claude Desktop setup. Keep the terminal open and start **Window > Extensions > MCP Bridge** in Premiere.
+
+> Prefer not to use the ChatGPT UI? The same endpoint works with the OpenAI Agents SDK / Responses API (`mcp` tool type) pointed at the tunnel URL — or, if your client runs on this machine, at `http://localhost:3000/mcp` directly (or your chosen `PORT`).
+
+</details>
+
 ### 4. Start the bridge in Premiere Pro
 
 1. Open (or restart) Premiere Pro
