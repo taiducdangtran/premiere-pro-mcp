@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { BridgeOptions, CommandResult } from "./bridge/file-bridge.js";
+import type { Dashboard } from "./dashboard.js";
 import { getDiscoveryTools } from "./tools/discovery.js";
 import { getProjectTools } from "./tools/project.js";
 import { getMediaTools } from "./tools/media.js";
@@ -160,7 +161,7 @@ function jsonSchemaToZodShape(params: Record<string, unknown>): Record<string, z
   return shape;
 }
 
-export function createServer(bridgeOptions: BridgeOptions): McpServer {
+export function createServer(bridgeOptions: BridgeOptions, dashboard?: Dashboard): McpServer {
   const server = new McpServer({
     name: "premiere-pro-mcp",
     version: "1.0.0",
@@ -209,10 +210,18 @@ export function createServer(bridgeOptions: BridgeOptions): McpServer {
       tool.description,
       zodShape,
       async (args: Record<string, unknown>) => {
+        const opId = dashboard?.startOp(name, args);
+        const t0 = Date.now();
         try {
           const result = await tool.handler(args);
+          const dur = Date.now() - t0;
+          if (opId != null) {
+            const summary = result.success ? undefined : (result.error ?? "").slice(0, 80);
+            dashboard?.finishOp(opId, result.success, summary, dur);
+          }
           if (result.success) {
-            // Special handling for capture_frame: return image content block
+            // Inline image response: if handler returns { mimeType:"image/png", base64 }, emit image block.
+            // Used by capture_frame (and any future tool returning inline frames).
             const data = result.data as Record<string, unknown> | undefined;
             if (data && data.mimeType === "image/png" && typeof data.base64 === "string") {
               return {
@@ -268,6 +277,10 @@ export function createServer(bridgeOptions: BridgeOptions): McpServer {
             };
           }
         } catch (err) {
+          if (opId != null) {
+            const msg = err instanceof Error ? err.message : String(err);
+            dashboard?.finishOp(opId, false, msg.slice(0, 80), Date.now() - t0);
+          }
           // Bug #113 fix (v1.2.25): if a handler ever throws synchronously
           // (currently none do — sendCommand catches bridge errors and returns
           // a result — but a future param-processing throw would land here),

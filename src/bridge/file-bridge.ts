@@ -1,8 +1,11 @@
 import { mkdirSync, writeFileSync, readFileSync, unlinkSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 
-const DEFAULT_TEMP_DIR = join(tmpdir(), "premiere-mcp-bridge");
+// Use a fixed path so the MCP server and the CEP plugin (running in Adobe's process,
+// outside Claude Code's sandbox) always agree on the same directory.
+// Claude Code overrides $TMPDIR to /tmp/claude-<uid>, which would cause os.tmpdir()
+// to return a different path than what the CEP plugin sees.
+const DEFAULT_TEMP_DIR = "/tmp/premiere-mcp-bridge";
 const POLL_INTERVAL_MS = 100;
 const DEFAULT_TIMEOUT_MS = 30000;
 

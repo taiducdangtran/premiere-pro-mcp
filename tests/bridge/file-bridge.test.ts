@@ -8,7 +8,6 @@ import {
   readdirSync,
 } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import {
   getTempDir,
   sendCommand,
@@ -61,7 +60,9 @@ describe("getTempDir", () => {
   it("returns default when no options or env", () => {
     delete process.env.PREMIERE_TEMP_DIR;
     const result = getTempDir();
-    expect(result).toBe(join(tmpdir(), "premiere-mcp-bridge"));
+    // Source uses a FIXED path (not os.tmpdir()) so the MCP server and the CEP
+    // plugin — which runs outside Claude Code's $TMPDIR override — always agree.
+    expect(result).toBe("/tmp/premiere-mcp-bridge");
   });
 
   it("prefers options.tempDir over env var", () => {

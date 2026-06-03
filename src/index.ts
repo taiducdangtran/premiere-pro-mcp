@@ -2,6 +2,7 @@
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createServer } from "./server.js";
+import { createDashboard } from "./dashboard.js";
 import { cleanupTempDir, getTempDir } from "./bridge/file-bridge.js";
 import { execSync } from "child_process";
 import { fileURLToPath } from "url";
@@ -16,7 +17,7 @@ const args = process.argv.slice(2);
 
 if (args.includes("--help") || args.includes("-h")) {
   console.log(`
-premiere-pro-mcp — MCP server for Adobe Premiere Pro (443 tools)
+premiere-pro-mcp — MCP server for Adobe Premiere Pro (465 tools)
 
 Usage:
   premiere-pro-mcp              Start the MCP server (stdio transport)
@@ -69,7 +70,19 @@ async function main() {
   // Clean up any stale files from previous sessions
   cleanupTempDir(bridgeOptions);
 
-  const server = createServer(bridgeOptions);
+  // Start AI Monitor dashboard
+  const dashboard = createDashboard();
+  const dashPort = process.env.PREMIERE_DASHBOARD_PORT
+    ? parseInt(process.env.PREMIERE_DASHBOARD_PORT, 10)
+    : 3333;
+  try {
+    await dashboard.start(dashPort);
+    console.error(`[premiere-pro-mcp] AI Monitor: http://localhost:${dashPort}`);
+  } catch {
+    console.error(`[premiere-pro-mcp] Dashboard unavailable (port ${dashPort} in use — set PREMIERE_DASHBOARD_PORT to change)`);
+  }
+
+  const server = createServer(bridgeOptions, dashboard);
   const transport = new StdioServerTransport();
 
   await server.connect(transport);

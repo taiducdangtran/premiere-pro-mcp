@@ -5,6 +5,51 @@ import { dirname, join } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 
+function findFfmpeg(): string | null {
+  const candidates = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"];
+  for (const c of candidates) { if (existsSync(c)) return c; }
+  return null;
+}
+
+type FfmpegResult =
+  | { success: true; outputPath: string }
+  | { success: false; error: string };
+
+function runFfmpegFrame(opts: {
+  sourcePath: string;
+  sourceTime: number;
+  outputPath: string;
+  maxWidth: number;
+  format: "jpg" | "png";
+}): FfmpegResult {
+  const ffmpegBin = findFfmpeg();
+  if (!ffmpegBin) {
+    return { success: false, error: "ffmpeg not found at /opt/homebrew/bin/ffmpeg or /usr/local/bin/ffmpeg. Install: brew install ffmpeg" };
+  }
+  if (!existsSync(opts.sourcePath)) {
+    return { success: false, error: `Source media not found on disk: ${opts.sourcePath}` };
+  }
+  const outDir = dirname(opts.outputPath);
+  if (!existsSync(outDir)) {
+    try { mkdirSync(outDir, { recursive: true }); }
+    catch (e) { return { success: false, error: `Cannot create output dir ${outDir}: ${e instanceof Error ? e.message : String(e)}` }; }
+  }
+  const ffArgs: string[] = ["-ss", String(opts.sourceTime), "-i", opts.sourcePath, "-frames:v", "1", "-update", "1"];
+  if (opts.maxWidth > 0) ffArgs.push("-vf", `scale='min(${opts.maxWidth},iw)':-2`);
+  if (opts.format === "jpg") ffArgs.push("-q:v", "4");
+  ffArgs.push("-y", opts.outputPath);
+  try {
+    execFileSync(ffmpegBin, ffArgs, { stdio: "pipe", timeout: 30000 });
+  } catch (e) {
+    const stderr = (e as { stderr?: Buffer }).stderr?.toString() ?? "";
+    return { success: false, error: `ffmpeg failed: ${e instanceof Error ? e.message : String(e)}. stderr: ${stderr.slice(-400)}` };
+  }
+  if (!existsSync(opts.outputPath)) {
+    return { success: false, error: `ffmpeg ran but no output at: ${opts.outputPath}` };
+  }
+  return { success: true, outputPath: opts.outputPath };
+}
+
 export function getExportTools(bridgeOptions: BridgeOptions) {
   return {
     export_sequence: {
@@ -126,7 +171,7 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
             exported: false,
             available: false,
             outputPath: outputPath,
-            note: "seq.exportFramePNG removed in 25.4. Workaround: use capture_frame tool (returns base64) or File > Export > Media in UI."
+            note: "seq.exportFramePNG/exportFrameJPEG removed since Premiere 25.4, absent on 26.2.2. Use capture_frame tool (returns inline image via ffmpeg) or File > Export > Frame in UI."
           });
         `);
         return sendCommand(script, bridgeOptions);
@@ -388,94 +433,101 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
     },
 
     capture_frame: {
-      description: "Capture the current frame and return it as inline image data for the LLM to see. This lets the AI visually inspect the current state of the timeline.",
+      description:
+        "Capture the current playhead frame from the active sequence and return it as an inline image for the LLM to see. " +
+        "Automatically finds the topmost video clip under the playhead, maps sequence time → source time (handles clip offset + speed), " +
+        "then extracts via ffmpeg. Does NOT include Premiere effects/Lumetri/transforms — raw source frame only. " +
+        "Requires ffmpeg (`/opt/homebrew/bin/ffmpeg` or `/usr/local/bin/ffmpeg`).",
       parameters: {
         type: "object" as const,
         properties: {
           time_seconds: {
             type: "number",
-            description: "Time position in seconds to capture. Uses current playhead if omitted.",
+            description: "Sequence time in seconds to capture. Uses current playhead if omitted.",
+          },
+          max_width: {
+            type: "number",
+            description: "Resize to max width (preserve aspect). Default 1280. Set 0 for original resolution.",
           },
         },
       },
-      handler: async (args: { time_seconds?: number }) => {
-        const tempPath = join(tmpdir(), `mcp_frame_capture_${Date.now()}.png`);
-        const escapedPath = escapeForExtendScript(tempPath);
-
-        const script = buildToolScript(`
+      handler: async (args: { time_seconds?: number; max_width?: number }) => {
+        const resolveScript = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
-          
+
           ${args.time_seconds !== undefined
             ? `seq.setPlayerPosition(__secondsToTicks(${args.time_seconds}).toString());`
             : ""
           }
-          
-          var outputPath = "${escapedPath}";
-          // Bug #100 bonus (v1.2.20): seq.exportFramePNG removed in 25.4 — same
-          // defensive pattern as export_frame / freeze_frame.
-          var method = null;
-          if (typeof seq.exportFramePNG === "function") {
-            try { seq.exportFramePNG(seq.getPlayerPosition().ticks, outputPath); method = "exportFramePNG"; }
-            catch(e1) {}
-          }
-          if (!method && typeof seq.exportFrameJPEG === "function") {
-            try { seq.exportFrameJPEG(seq.getPlayerPosition().ticks, outputPath); method = "exportFrameJPEG"; }
-            catch(e2) {}
-          }
-          if (!method) {
-            // Sweep #18 fix (v1.2.23): __error → __result({failed:true,
-            // deprecated:true}) for consistent permanent-removal signalling.
-            return __result({
-              failed: true,
-              deprecated: true,
-              tool: "capture_frame",
-              error: "seq.exportFramePNG and exportFrameJPEG both unavailable in this Premiere build (removed in 25.4).",
-              workaround: "Use File > Export > Frame in the Premiere UI.",
-              probe: {
-                exportFramePNG: typeof seq.exportFramePNG,
-                exportFrameJPEG: typeof seq.exportFrameJPEG
+
+          var playheadTicks = parseFloat(seq.getPlayerPosition().ticks);
+          var playheadSeconds = __ticksToSeconds(String(playheadTicks));
+
+          // Walk video tracks top-to-bottom, find first enabled clip spanning playhead.
+          var foundClip = null;
+          var foundTrack = -1;
+          for (var t = seq.videoTracks.numTracks - 1; t >= 0; t--) {
+            var track = seq.videoTracks[t];
+            for (var c = 0; c < track.clips.numItems; c++) {
+              var clip = track.clips[c];
+              if (parseFloat(clip.start.ticks) <= playheadTicks && parseFloat(clip.end.ticks) > playheadTicks) {
+                foundClip = clip;
+                foundTrack = t;
+                break;
               }
-            });
+            }
+            if (foundClip) break;
           }
 
-          return __result({ exported: true, outputPath: outputPath, method: method });
+          if (!foundClip) {
+            return __error("No video clip at playhead (t=" + playheadSeconds.toFixed(3) + "s). Move playhead onto a clip.");
+          }
+
+          var item = foundClip.projectItem;
+          if (!item) return __error("Clip has no projectItem (synthetic/title clip — cannot extract via ffmpeg).");
+
+          var mediaPath = "";
+          try { if (typeof item.getMediaPath === "function") mediaPath = item.getMediaPath(); } catch(eM) {}
+          if (!mediaPath) return __error("No media path on item: " + (item.name || "unknown") + " (offline/proxy?)");
+
+          var clipStartSec = foundClip.start.seconds;
+          var clipInPtSec  = foundClip.inPoint.seconds;
+          var speedRatio = 1.0;
+          try { if (typeof foundClip.getSpeed === "function") { var s = foundClip.getSpeed(); speedRatio = (s > 5) ? s / 100.0 : s; } } catch(eS) {}
+          var sourceTime = clipInPtSec + (playheadSeconds - clipStartSec) * speedRatio;
+
+          return __result({
+            sourcePath:      mediaPath,
+            sourceTime:      sourceTime,
+            playheadSeconds: playheadSeconds,
+            clipName:        foundClip.name,
+            trackIndex:      foundTrack,
+            itemName:        item.name,
+            speedRatio:      speedRatio
+          });
         `);
 
-        const result = await sendCommand(script, bridgeOptions);
-        if (!result.success) return result;
+        const resolved = await sendCommand(resolveScript, bridgeOptions);
+        if (!resolved.success) return resolved;
 
-        // v1.2.44 — the ExtendScript returns __result({failed:true, deprecated:true, ...})
-        // when both seq.exportFramePNG and seq.exportFrameJPEG are unavailable (26.2.2).
-        // Without this check the next block would block 2s waiting for a file that the
-        // honest-fail script never wrote, then return a misleading "file not found" error.
-        const data = (result as { data?: { failed?: boolean } }).data;
-        if (data && data.failed === true) return result;
+        type ResolvedData = { sourcePath: string; sourceTime: number; playheadSeconds: number; clipName: string; itemName: string };
+        const { sourcePath, sourceTime, itemName } = (resolved as { data: ResolvedData }).data;
 
-        // Read the exported PNG and return as base64 image content
-        // Wait a moment for the file to be written
-        let attempts = 0;
-        while (!existsSync(tempPath) && attempts < 20) {
-          await new Promise(r => setTimeout(r, 100));
-          attempts++;
+        if (sourceTime < 0) {
+          return { success: false, error: `capture_frame: computed source_time=${sourceTime.toFixed(3)}s is negative — speed/offset mismap.` };
         }
 
-        if (!existsSync(tempPath)) {
-          return { success: false, error: "Frame export completed but file not found at: " + tempPath };
-        }
+        const tempPath = join(tmpdir(), `mcp_capture_${Date.now()}.png`);
+        const ff = runFfmpegFrame({ sourcePath, sourceTime, outputPath: tempPath, maxWidth: args.max_width ?? 1280, format: "png" });
+        if (!ff.success) return { success: false, error: ff.error };
 
         try {
-          const imageData = readFileSync(tempPath);
-          const base64 = imageData.toString("base64");
-          // Clean up temp file
+          const base64 = readFileSync(tempPath).toString("base64");
           try { unlinkSync(tempPath); } catch {}
           return {
             success: true,
-            data: {
-              captured: true,
-              mimeType: "image/png",
-              base64: base64,
-            },
+            data: { captured: true, mimeType: "image/png", base64, itemName, sourceTime },
           };
         } catch (e) {
           return { success: false, error: `Failed to read captured frame: ${e instanceof Error ? e.message : String(e)}` };
@@ -486,11 +538,11 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
     extract_frame_from_source: {
       description:
         "Extract a single frame from a project item's source media file via ffmpeg. " +
-        "Workaround cho `seq.exportFramePNG` / `capture_frame` đã gone trên Premiere 26.2.2+ — agent có thể đọc khung hình bằng cách: (1) gọi tool này → nhận output path, (2) gọi Read tool trên path đó để xem ảnh multimodal. " +
         "Mode A (project_item_id): time_seconds = thời gian trong SOURCE media (file gốc). " +
         "Mode B (clip_id): time_seconds = thời gian trong SEQUENCE, tự map sang source qua `clip.inPoint + (t - clip.start) * speed`. " +
         "Render từ source codec — KHÔNG include Premiere effect/Lumetri/transform/blend. " +
-        "Use case: content recognition cho video TVC/showcase/không thoại. " +
+        "Trả về output path — dùng Read tool trên path đó để xem ảnh multimodal. " +
+        "Use case: content recognition, frame inspection khi cần specify clip/item cụ thể thay vì playhead. " +
         "Requires ffmpeg (auto-locate `/opt/homebrew/bin/ffmpeg` → `/usr/local/bin/ffmpeg` → PATH).",
       parameters: {
         type: "object" as const,
@@ -578,55 +630,12 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
           return { success: false, error: `extract_frame_from_source: computed source_time=${sourceTime}s is negative (sequence time before clip.start, or speed mismap). clipInfo=${JSON.stringify(resolvedData.clipInfo)}` };
         }
 
-        if (!existsSync(sourcePath)) {
-          return { success: false, error: `Source media not found on disk: ${sourcePath}` };
-        }
-
-        const ffmpegCandidates = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"];
-        let ffmpegBin: string | null = null;
-        for (const cand of ffmpegCandidates) {
-          if (existsSync(cand)) { ffmpegBin = cand; break; }
-        }
-        if (!ffmpegBin) {
-          return { success: false, error: `ffmpeg binary not found at any of: ${ffmpegCandidates.join(", ")}. Install: brew install ffmpeg.` };
-        }
-
         const format = args.format ?? "jpg";
         const safeName = (itemName ?? "frame").replace(/[^a-zA-Z0-9._-]/g, "_");
-        const defaultOutDir = join(homedir(), "Documents", "ae-mcp-output", "frames");
-        const outputPath = args.output_path ?? join(defaultOutDir, `${safeName}_${sourceTime.toFixed(3)}s.${format}`);
+        const outputPath = args.output_path ?? join(homedir(), "Documents", "ae-mcp-output", "frames", `${safeName}_${sourceTime.toFixed(3)}s.${format}`);
 
-        const outDir = dirname(outputPath);
-        if (!existsSync(outDir)) {
-          try { mkdirSync(outDir, { recursive: true }); }
-          catch (e) { return { success: false, error: `Failed to create output dir ${outDir}: ${e instanceof Error ? e.message : String(e)}` }; }
-        }
-
-        const maxWidth = args.max_width ?? 1920;
-        const ffmpegArgs: string[] = [
-          "-ss", String(sourceTime),
-          "-i", sourcePath,
-          "-frames:v", "1",
-          "-update", "1",
-        ];
-        if (maxWidth > 0) {
-          ffmpegArgs.push("-vf", `scale='min(${maxWidth},iw)':-2`);
-        }
-        if (format === "jpg") {
-          ffmpegArgs.push("-q:v", "4");
-        }
-        ffmpegArgs.push("-y", outputPath);
-
-        try {
-          execFileSync(ffmpegBin, ffmpegArgs, { stdio: "pipe", timeout: 30000 });
-        } catch (e) {
-          const stderr = (e as { stderr?: Buffer }).stderr?.toString() ?? "";
-          return { success: false, error: `ffmpeg failed: ${e instanceof Error ? e.message : String(e)}. stderr: ${stderr.slice(-500)}` };
-        }
-
-        if (!existsSync(outputPath)) {
-          return { success: false, error: `ffmpeg ran but no output file at: ${outputPath}` };
-        }
+        const ff = runFfmpegFrame({ sourcePath, sourceTime, outputPath, maxWidth: args.max_width ?? 1920, format });
+        if (!ff.success) return { success: false, error: ff.error };
 
         const stat = statSync(outputPath);
         return {

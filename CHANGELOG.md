@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.64] - 2026-05-25 — `capture_frame` rebuilt on ffmpeg + AI Monitor dashboard + fixed bridge temp dir
+
+`seq.exportFramePNG` and `seq.exportFrameJPEG` were removed by Adobe in Premiere 25.4 and are absent on 26.2.2. The old `capture_frame` implementation only called those two APIs, so it always returned `{ failed: true, deprecated: true }` on the current host — the tool was permanently broken.
+
+### Changed
+
+- **`capture_frame`** ([src/tools/export.ts](src/tools/export.ts)) — complete rewrite. New flow: (1) ExtendScript walks video tracks top-to-bottom to find the topmost enabled clip spanning the playhead, maps sequence time → source time accounting for `clip.inPoint` and speed ratio, returns `{ sourcePath, sourceTime }`. (2) Node side runs ffmpeg (`-ss <sourceTime> -frames:v 1`) on the source file, reads the PNG into base64, returns `{ mimeType:"image/png", base64 }` for the server.ts inline-image path. Accepts optional `time_seconds` (moves playhead first) and `max_width` (default 1280, set 0 for full res). Errors cleanly when playhead is over a gap or a synthetic/title clip with no media path.
+- **`extract_frame_from_source`** description updated — removed the "workaround for capture_frame gone" preamble; the two tools now have distinct use cases (`capture_frame` = playhead shortcut, `extract_frame_from_source` = explicit clip/item + source time).
+- **`export_frame`** note updated — points to `capture_frame` (not the old broken one).
+- **server.ts** inline-image comment made generic — the pattern works for any tool returning `{ mimeType:"image/png", base64 }`, not just `capture_frame` by name.
+
+### Added
+
+- **AI Monitor dashboard** ([src/dashboard.ts](src/dashboard.ts), wired in [src/index.ts](src/index.ts) + [src/server.ts](src/server.ts)) — a local HTTP dashboard showing a live, human-readable feed of every MCP tool call. Each op is humanized to a Vietnamese label + detail, categorized (`read` / `write` / `export` / `script`), and tracked with status (`pending` / `success` / `error`) + duration. `createServer(bridgeOptions, dashboard?)` now accepts an optional `Dashboard`; [src/index.ts](src/index.ts) starts it on `PREMIERE_DASHBOARD_PORT` (default **3333**) and **degrades gracefully** — if the port is taken the MCP server still runs, only the dashboard is skipped (logged to stderr). The stdio MCP transport is unaffected.
+
+### Fixed
+
+- **`getTempDir` returns a fixed `/tmp/premiere-mcp-bridge`** ([src/bridge/file-bridge.ts](src/bridge/file-bridge.ts)) — was `join(os.tmpdir(), "premiere-mcp-bridge")`. Claude Code overrides `$TMPDIR` to `/tmp/claude-<uid>`, so `os.tmpdir()` on the MCP side resolved to a *different* directory than the CEP plugin (which runs inside Adobe's process, outside the sandbox) — the two ends could write to separate bridge dirs and never see each other's command/response files. A fixed path guarantees they always agree. `options.tempDir` and the `PREMIERE_TEMP_DIR` env override still take precedence.
+
+### Notes
+
+- Tool count is **465**. The `tool-modules` test had been under-counting (asserted 457) because it omitted the `stock` module (`stock_search`, `stock_download`); it now enumerates all **30** modules. **315/315 tests pass** (the added `stock` entry also exercises the per-module structure/script-pattern assertions).
+- **CEP panel** footer now reads "465 tools registered".
+
 ## [1.2.58] - 2026-05-24 — #143 follow-up: universal dialog-suppression warning on EVERY response
 
 User feedback on the v1.2.57 fix: "Tất cả mở ra phải tự động đóng lại, còn nếu không tự động đóng được phải hiện cảnh báo hoặc thông báo lại cho người dùng." Auto-close is impossible on Premiere 26.x+ (Adobe removed the entire user-interaction subsystem upstream). So the spec collapses to: every tool response on a host where suppression is gone must surface the risk — not just the 4 tools wrapped with `__withDialogsSuppressed`.
