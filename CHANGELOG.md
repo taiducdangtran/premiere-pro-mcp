@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.65] - 2026-06-03 — Verify-live fixes for 4 of the v1.2.63 compose tools (3 broken + 1 partial on 26.2.2)
+
+A live smoke-test of the six v1.2.63 compose tools on Premiere **26.2.2** (project "Lò nướng - Dựng", verified via apply→read-back→undo) found that `apply_mc_look` and `batch_relink_media` worked, but the other four relied on APIs that are gone or property indices that shifted on 26.x. All four now have root-cause fixes. Tool count unchanged (**465**).
+
+> **Verified live (2026-06-03, Premiere 26.2.2, mcpServerVersion 1.2.65)** via apply→read-back→undo: `auto_create_proxies` → 129 candidates (was 0); `rescue_exposure` → `{Exposure:-0.8, Highlights:-30, Whites:-20}` (was `{}`); `smooth_judder` → Optical Flow set, no crash; `shot_match_to_reference` → Creative section copied to target, no crash. All test clips restored to baseline.
+
+### Fixed
+
+- **#144 `auto_create_proxies` — always returned `candidateCount: 0`** ([src/tools/export.ts](src/tools/export.ts)). `projectItem.getFrameWidth()` / `getFrameHeight()` are `undefined` on 26.2.2 (removed in 25.4+), so `w` was always `0` and `w >= minWidth` never matched — the tool silently reported "nothing needs proxies" even for 4K media. New `clipDims()` helper parses `Column.Intrinsic.VideoInfo` (e.g. `"3840 x 2160 (1,0)"`) from `getProjectMetadata()`, keeping the now-defunct `getFrameWidth` call as a fast path for older hosts.
+- **#145 `smooth_judder` — crashed: `clip.setTimeInterpolation is not a function`** ([src/tools/effects-extended.ts](src/tools/effects-extended.ts)). The `trackItem.setTimeInterpolation()` method was removed in 25.4+. Switched to the QE path that `set_clip_time_interpolation` already uses successfully: `app.enableQE()` → `qeClip.setTimeInterpolationType(2)` (Optical Flow), with a capability guard. The qe clip is now fetched once and reused by the optional Pixel Motion Blur branch.
+- **#146 `shot_match_to_reference` — crashed: `Object.keys is not a function`** ([src/tools/effects-extended.ts](src/tools/effects-extended.ts)). ExtendScript is ES3 and has no `Object.keys`. Replaced the empty-check with a `for-in` + `hasOwnProperty` count. (Creative indices 40/42/43/45 were re-confirmed correct on 26.2.2, so this was the only defect.)
+- **#147 `rescue_exposure` — added Lumetri but wrote no parameters (`changes: {}`)** ([src/tools/effects-extended.ts](src/tools/effects-extended.ts)). The hard-coded Basic Correction indices (1=Exposure, 3=Highlights, 5=Whites) are stale on 26.x — the HDR section shifts the layout (live: Exposure=19, Highlights=21, Whites=23, Shadows=22, Blacks=24). The fixed-index guard `displayName === name` then silently skipped every property. Replaced with a name-search over all Lumetri properties (these names are unique within Lumetri), writing only the non-zero deltas for the chosen direction so inactive sliders are left untouched.
+
+### Changed
+
+- **#148 `batch_relink_media` — unbounded `results` array** ([src/tools/media.ts](src/tools/media.ts)). A whole-drive `old_root` prefix matched 261 items in testing and the full per-item array (~159 KB) blew past the response token limit. The response now caps `results` to the first 50 rows with a `resultsTruncated` flag, always reports the full `matched` count, and adds a `relinked` success count for non-dry-run calls. Correctness was already fine (dry-run changed nothing); this is purely a response-size guard.
+
 ## [1.2.64] - 2026-05-25 — `capture_frame` rebuilt on ffmpeg + AI Monitor dashboard + fixed bridge temp dir
 
 `seq.exportFramePNG` and `seq.exportFrameJPEG` were removed by Adobe in Premiere 25.4 and are absent on 26.2.2. The old `capture_frame` implementation only called those two APIs, so it always returned `{ failed: true, deprecated: true }` on the current host — the tool was permanently broken.

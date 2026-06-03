@@ -1174,12 +1174,33 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
           var candidates = [];
           var processed = [];
 
+          // Premiere 25.4+ removed projectItem.getFrameWidth/getFrameHeight (undefined on 26.x).
+          // Fall back to parsing "WIDTH x HEIGHT" from the item's VideoInfo metadata column.
+          function clipDims(item) {
+            var w = 0, h = 0;
+            if (item.getFrameWidth && item.getFrameHeight) {
+              try { w = item.getFrameWidth(); h = item.getFrameHeight(); } catch (eFw) {}
+            }
+            if ((!w || !h) && item.getProjectMetadata) {
+              try {
+                var xmp = item.getProjectMetadata() || "";
+                var tag = xmp.match(/Column\\.Intrinsic\\.VideoInfo[^>]*>([^<]*)</);
+                if (tag && tag[1]) {
+                  var dim = tag[1].match(/(\\d+)\\s*x\\s*(\\d+)/);
+                  if (dim) { w = parseInt(dim[1], 10); h = parseInt(dim[2], 10); }
+                }
+              } catch (eMeta) {}
+            }
+            return { w: w, h: h };
+          }
+
           function scanItem(item) {
             if (!item) return;
             if (item.type === ProjectItemType.CLIP) {
               var mp = item.getMediaPath ? item.getMediaPath() : "";
-              var w = item.getFrameWidth ? item.getFrameWidth() : 0;
-              var h = item.getFrameHeight ? item.getFrameHeight() : 0;
+              var dims = clipDims(item);
+              var w = dims.w;
+              var h = dims.h;
               if (w >= minWidth) {
                 candidates.push({ name: item.name, width: w, height: h, path: mp });
                 if (!dryRun) {

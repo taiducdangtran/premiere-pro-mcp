@@ -6,6 +6,20 @@
 
 ---
 
+## v1.2.65 (2026-06-03 — verify-live smoke-test of v1.2.63 compose tools, Premiere 26.2.2)
+
+> Found by live apply→read-back→undo on project "Lò nướng - Dựng". 2/6 tools already worked (`apply_mc_look`, `batch_relink_media`). **Verified live 2026-06-03 on mcpServerVersion 1.2.65** (apply→read-back→undo, all clips restored): auto_create_proxies→129 candidates, rescue_exposure→3 params written, smooth_judder→Optical Flow, shot_match→Creative copied. See [CHANGELOG 1.2.65](../../CHANGELOG.md).
+
+| Bug | Tool / area | Symptom | Fix version | Notes |
+|:---:|---|---|:---:|---|
+| #144 | `auto_create_proxies` | Silent `candidateCount: 0` even for 4K media | **v1.2.65** | `projectItem.getFrameWidth/getFrameHeight` undefined on 26.x → `w=0`. Parse `Column.Intrinsic.VideoInfo` from `getProjectMetadata()`. [src/tools/export.ts](../../src/tools/export.ts) |
+| #145 | `smooth_judder` | Crash: `clip.setTimeInterpolation is not a function` | **v1.2.65** | trackItem method gone in 25.4+. Use QE `qeClip.setTimeInterpolationType(2)` (same path as `set_clip_time_interpolation`). [src/tools/effects-extended.ts](../../src/tools/effects-extended.ts) |
+| #146 | `shot_match_to_reference` | Crash: `Object.keys is not a function` | **v1.2.65** | ES3 violation — no `Object.keys` in ExtendScript. Replaced with `for-in` + `hasOwnProperty` count. Creative indices 40/42/43/45 re-confirmed OK. |
+| #147 | `rescue_exposure` | Adds Lumetri but writes nothing (`changes: {}`) | **v1.2.65** | Hard-coded Basic Correction indices 1/3/5 stale on 26.x (HDR shift: Exposure=19, Highlights=21, Whites=23, Shadows=22, Blacks=24). Name-search by unique displayName; write only non-zero deltas. |
+| #148 | `batch_relink_media` | Unbounded `results` array blew response token limit (261 items ≈ 159 KB) | **v1.2.65** | Correctness was fine. Cap `results` to 50 + `resultsTruncated` flag, keep full `matched` count, add `relinked` success count. [src/tools/media.ts](../../src/tools/media.ts) |
+
+---
+
 ## v1.2.52 → v1.2.57 (post-P0 robustness + CVP-port sessions)
 
 | Bug | Tool / area | Sweep | Fix version | Notes |

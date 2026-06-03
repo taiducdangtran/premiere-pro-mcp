@@ -1920,20 +1920,21 @@ export function getEffectsExtendedTools(bridgeOptions: BridgeOptions) {
           }
           if (!lumetri) return __error("Lumetri Color applied but not readable");
 
-          // Basic Correction indices (verified by color_correct tool):
-          // 1=Exposure, 2=Contrast, 3=Highlights, 4=Shadows, 5=Whites, 6=Blacks
+          // Match Basic Correction props by NAME (each is unique within Lumetri).
+          // Fixed indices (was 1/3/5) broke on Premiere 26.x — the HDR section shifted the
+          // layout (live: Exposure=19, Highlights=21, Whites=23, Shadows=22, Blacks=24).
+          // Only the non-zero deltas for the chosen direction are written, so the inactive
+          // shadow/highlight sliders are left untouched.
           var changes = {};
-          function setBC(idx, name, value) {
-            if (lumetri.properties[idx] && lumetri.properties[idx].displayName === name) {
-              try { lumetri.properties[idx].setValue(value, true); changes[name] = value; }
-              catch(e) { changes[name] = "err:" + e; }
+          var bcTargets = { "Exposure": ${exposure}, "Highlights": ${highlights}, "Whites": ${whites}, "Shadows": ${shadows}, "Blacks": ${blacks} };
+          for (var bi = 0; bi < lumetri.properties.numItems; bi++) {
+            var bprop = lumetri.properties[bi];
+            var bname = bprop.displayName;
+            if (bcTargets.hasOwnProperty(bname) && bcTargets[bname] !== 0 && changes[bname] === undefined) {
+              try { bprop.setValue(bcTargets[bname], true); changes[bname] = bcTargets[bname]; }
+              catch(e) { changes[bname] = "err:" + e; }
             }
           }
-          setBC(1,  "Exposure",   ${exposure});
-          setBC(3,  "Highlights", ${highlights});
-          setBC(5,  "Whites",     ${whites});
-          setBC(4,  "Shadows",    ${shadows});
-          setBC(6,  "Blacks",     ${blacks});
 
           return __result({ clipName: clip.name, direction: "${args.direction}", strength: "${s}", changes: changes });
         `);
@@ -1970,14 +1971,17 @@ export function getEffectsExtendedTools(bridgeOptions: BridgeOptions) {
           if (result.trackType !== "video") return __error("smooth_judder is video-only");
           var clip = result.clip;
 
-          // Set Time Interpolation to Optical Flow
-          // timeInterpolation: 0=None, 1=Frame Blend, 2=Optical Flow
-          clip.setTimeInterpolation(2);
+          // Set Time Interpolation to Optical Flow via QE.
+          // trackItem.setTimeInterpolation was removed in Premiere 25.4+ (undefined on 26.x);
+          // qe clip.setTimeInterpolationType(0=Frame Sampling, 1=Frame Blend, 2=Optical Flow) still works.
+          app.enableQE();
+          var qeClip = __getQEClip(result);
+          if (!qeClip) return __error("QE clip not found");
+          if (typeof qeClip.setTimeInterpolationType !== "function") return __error("setTimeInterpolationType unavailable in this Premiere build");
+          qeClip.setTimeInterpolationType(2);
 
           var pmbApplied = false;
           if (${addPMB}) {
-            app.enableQE();
-            var qeClip = __getQEClip(result);
             var hadPMB = false;
             for (var i = 0; i < clip.components.numItems; i++) {
               if (clip.components[i].displayName === "Pixel Motion Blur") { hadPMB = true; break; }
@@ -2056,7 +2060,10 @@ export function getEffectsExtendedTools(bridgeOptions: BridgeOptions) {
               try { refValues[propName] = refLumetri.properties[idx].getValue(); } catch(e) {}
             }
           }
-          if (Object.keys(refValues).length === 0) return __error("Could not read any Creative properties from reference");
+          // ExtendScript is ES3 — Object.keys is unavailable; count via for-in instead.
+          var refValueCount = 0;
+          for (var rvk in refValues) { if (refValues.hasOwnProperty(rvk)) refValueCount++; }
+          if (refValueCount === 0) return __error("Could not read any Creative properties from reference");
 
           // Apply to each target
           var targetIds = ${targetIdsLiteral};

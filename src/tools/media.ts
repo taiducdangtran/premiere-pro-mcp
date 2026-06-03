@@ -657,7 +657,23 @@ export function getMediaTools(bridgeOptions: BridgeOptions) {
           }
 
           processItem(rootItem);
-          return __result({ dryRun: dryRun, matched: results.length, results: results });
+          // Cap the results array — a whole-drive prefix can match hundreds of items and blow
+          // past the response token limit. Keep the full count, sample the first RESULT_CAP rows.
+          var RESULT_CAP = 50;
+          var truncated = results.length > RESULT_CAP;
+          var relinkedCount = 0;
+          if (!dryRun) {
+            for (var ri = 0; ri < results.length; ri++) {
+              if (results[ri].relinked === true) relinkedCount++;
+            }
+          }
+          return __result({
+            dryRun: dryRun,
+            matched: results.length,
+            relinked: dryRun ? "dry_run" : relinkedCount,
+            resultsTruncated: truncated,
+            results: truncated ? results.slice(0, RESULT_CAP) : results
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },
