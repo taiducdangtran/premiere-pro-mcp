@@ -28,6 +28,65 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Tool count is **465**. The `tool-modules` test had been under-counting (asserted 457) because it omitted the `stock` module (`stock_search`, `stock_download`); it now enumerates all **30** modules. **315/315 tests pass** (the added `stock` entry also exercises the per-module structure/script-pattern assertions).
 - **CEP panel** footer now reads "465 tools registered".
 
+## [1.2.63] - 2026-05-25 — Phase 4 compose tools + Icons8/Pixabay stock + file-bridge robustness + skill ecosystem
+
+Tool count **459 → 465** (+6 compose tools).
+
+### Added
+
+- **6 compose tools** ([src/tools/effects.ts](src/tools/effects.ts), [src/tools/export.ts](src/tools/export.ts), [src/tools/media.ts](src/tools/media.ts)):
+  - **`rescue_exposure`** — Lumetri Basic delta correction for over/under-exposed clips.
+  - **`smooth_judder`** — Optical Flow time-interpolation + optional Pixel Motion Blur.
+  - **`shot_match_to_reference`** — copy Lumetri Creative look from a reference clip to one or more targets.
+  - **`batch_relink_media`** — batch path-prefix replacement to relink offline media.
+  - **`auto_create_proxies`** — scan a bin/project and create proxies for 4K+ items.
+- **Icons8 stock adapter** ([src/lib/stock/icons8.ts](src/lib/stock/icons8.ts)) — icons + 3D illustrations; `source="icons8"`, `type="photo"`, style prefixes `3d`/`ios`/`fluent`. `StockSource` union extended in [src/lib/stock/types.ts](src/lib/stock/types.ts).
+
+### Changed
+
+- **`apply_mc_look`** extended — `add_detail_pass` (Unsharp Mask chain) + `add_vignette` (Lumetri Vignette) + re-apply guard.
+- **Pixabay Cloudflare bypass** ([src/lib/stock/pixabay.ts](src/lib/stock/pixabay.ts)) — switched from Node `fetch` to `execFileSync` curl (curl-impersonate preferred, system curl fallback) to get past the CF JS challenge; re-added to the sfx/music auto-route. See [docs/bugs/BLOCKED.md](docs/bugs/BLOCKED.md) Pixabay entry.
+
+### Fixed
+
+- **`pollForResponse` CEP writer race** ([src/bridge/file-bridge.ts](src/bridge/file-bridge.ts)) — single 50 ms retry on `JSON.parse` failure, guarding against reading a response file mid-write.
+
+### Notes
+
+- **Skill ecosystem (B6):** new `tglt-effects-palette` (11 recipe groups) + updates to `tglt-motion-effects`, `tglt-color-grading`, `tglt-transitions`, `tglt-stock-fetch` (V2 routing table). `TGLT-SKILL-LIBRARY.md` → 22 skills.
+
+## [1.2.62] - 2026-05-25 — Stock fetch suite (Pexels/Unsplash/Freesound) + 8 TGLT rescue/reference skills
+
+Tool count **457 → 459** (+2 stock tools).
+
+> **Version note:** 1.2.60 and 1.2.61 were never released — the version number jumped 1.2.59 → 1.2.62 (no `package.json` ever carried 1.2.60/1.2.61). No CHANGELOG entries exist for them by design.
+
+### Added
+
+- **`stock_search`** ([src/tools/stock.ts](src/tools/stock.ts), [src/lib/stock/](src/lib/stock/)) — aggregated search across Pexels (video/photo), Unsplash (photo), and Freesound (sfx/music). Per-source adapters: [pexels.ts](src/lib/stock/pexels.ts), [unsplash.ts](src/lib/stock/unsplash.ts), [freesound.ts](src/lib/stock/freesound.ts), [pixabay.ts](src/lib/stock/pixabay.ts) (deprecated this version — Cloudflare 403, unblocked in 1.2.63), with shared [env.ts](src/lib/stock/env.ts) / [types.ts](src/lib/stock/types.ts).
+- **`stock_download`** — saves into `<active-project-dir>/_STOCK/<source>/<type>/` by querying the Premiere bridge for `app.project.path`; falls back to env → `/Volumes/Hi` → `$HOME` when no project is active. Response carries a `savedInto` tag.
+
+### Notes
+
+- **8 new TGLT skills** (symlinked global): `tglt-rescue-footage` (hub), `tglt-exposure-rescue`, `tglt-stabilization-qc`, `tglt-offline-proxy-workflow`, `tglt-shot-matching-advanced`, `tglt-decision-support`, `tglt-quality-gates`, `tglt-stock-fetch`. `TGLT-SKILL-LIBRARY.md` → 21 skills.
+- **Verify-live PASS (Premiere 26.2.2):** `ping` → `mcpServerVersion 1.2.62`; Unsplash + aggregate searches returned results with author/page_url; `stock_download` saved 11.7 MB high-res into the active project's `_STOCK/`.
+
+## [1.2.59] - 2026-05-24 — B3-2 `extract_frame_from_source`: vision via ffmpeg (replaces gone `exportFramePNG`)
+
+Adobe removed `seq.exportFramePNG` / `seq.exportFrameJPEG` on Premiere 25.4+, leaving `capture_frame` a zombie on 26.2.2. This tool spawns ffmpeg on the source media directly and returns a file path the agent can `Read` multimodally. Tool count **457 → 458**.
+
+### Added
+
+- **`extract_frame_from_source`** ([src/tools/export.ts](src/tools/export.ts)) — two modes:
+  - **Mode A (`project_item_id`):** `time_seconds` is source-media time.
+  - **Mode B (`clip_id`):** `time_seconds` is sequence time, auto-mapped to source time via `clip.inPoint + (t − clip.start) × speedRatio`.
+  - Defaults: jpg quality 4, `max_width` 1920 (~100–200 KB/frame). ffmpeg path fallback chain `/opt/homebrew` → `/usr/local` → `/opt/local`.
+
+### Notes
+
+- **Verify-live PASS (Premiere 26.2.2):** Mode A `C7984.MP4 @ 10s` → 103 KB jpg read correctly by vision; Mode B `clip @ seq_t=2s` → computed `source_t = 7.939s` (= 5.939 inPoint + 2 × 1.0 speed), math confirmed.
+- **Side discovery:** `clip.getSpeed()` on 26.2.2 returns a ratio (1.0 = 100%), not a percent. Tool uses a `s>5 ? s/100 : s` heuristic to survive a possible Adobe semantics change. See memory `vision-via-ffmpeg-extract`.
+
 ## [1.2.58] - 2026-05-24 — #143 follow-up: universal dialog-suppression warning on EVERY response
 
 User feedback on the v1.2.57 fix: "Tất cả mở ra phải tự động đóng lại, còn nếu không tự động đóng được phải hiện cảnh báo hoặc thông báo lại cho người dùng." Auto-close is impossible on Premiere 26.x+ (Adobe removed the entire user-interaction subsystem upstream). So the spec collapses to: every tool response on a host where suppression is gone must surface the risk — not just the 4 tools wrapped with `__withDialogsSuppressed`.
