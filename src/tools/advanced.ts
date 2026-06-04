@@ -106,13 +106,15 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
     move_clip_to_track: {
       description:
         "Move a clip to a different track on the same sequence, preserving start time and trim. " +
-        "Sweep #41 rewrite (v1.2.51): the legacy `qeClip.moveToTrack` is broken on Premiere 26.2.2 (every known signature returns 'Illegal type' or 'Not Enough Parameters' — confirmed by Sweep #40). Replaced with a snapshot-and-reinsert workaround: snapshot the projectItem + start/inPoint/outPoint + non-intrinsic effect names, `clip.remove(false,false)`, `seq.insertClip(projItem, startTicks, vTrackIdx, aTrackIdx)` on the target track, restore the timeline trim, then re-add the listed effects by name via QE. " +
+        "Bug #149 rewrite (v1.2.66): ZERO-DATA-LOSS ordering — the v1.2.51 path called `clip.remove()` FIRST then `seq.insertClip()`, but on Premiere 26.2.2 `insertClip` silently no-ops, so the clip vanished entirely (the tool returned `failed` AFTER the source was already gone; only undo recovered it). The new flow is **place → verify → remove**: snapshot the projectItem + start/in/out + non-intrinsic effect names, place a copy on the target track via `seq.overwriteClip` (the mechanism that actually works on 26.2.2), VERIFY the new clip landed, and only then remove the source. If the placement cannot be verified, the tool ABORTS WITHOUT REMOVING the source — the original clip is left untouched (no data loss even when the API is degraded). " +
+        "TARGET SAFETY: `overwriteClip` overwrites whatever occupies the destination range. By default the tool refuses to clobber occupied target-track content — set `allow_overwrite=true` to permit it (occupying clips are reported either way). The source clip's in/out are stamped onto the master projectItem (snapshot+restored) before placement so the copy lands at the exact trimmed length, never over-extending past the intended range. " +
         "CAVEATS surfaced in the response so callers know what was lost: " +
-        "(a) `effectsPreserved` is presence-only — effect parameter VALUES and keyframes are NOT cloned (QE addVideoEffect/addAudioEffect re-adds at defaults); " +
+        "(a) effects are presence-only — parameter VALUES and keyframes are NOT cloned (QE addVideoEffect/addAudioEffect re-adds at defaults); " +
         "(b) intrinsic Motion/Opacity/Volume keyframes are NOT preserved; " +
         "(c) transitions on the source clip's boundaries are dropped with the clip removal; " +
-        "(d) only the targeted track is moved — a linked V+A counterpart stays on its original track (caller can unlink first or call this tool twice). " +
-        "If `force_qe_first=true`, the tool still probes `qeClip.moveToTrack` first (in case a future Adobe build restores it) and only falls back to snapshot+insert when QE genuinely fails — default is false (snapshot path direct, faster).",
+        "(d) only the targeted track is moved — a linked V+A counterpart stays on its original track (caller can unlink first or call this tool twice); " +
+        "(e) speed-changed clips re-land at native speed (the source in/out span differs from the timeline span). " +
+        "If `force_qe_first=true`, the tool still probes the legacy in-place `qeClip.moveToTrack` first (in case a future Adobe build restores it) and only falls back to the place→verify→remove path when QE genuinely fails — default is false.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -126,22 +128,47 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           },
           force_qe_first: {
             type: "boolean",
-            description: "If true, try legacy qeClip.moveToTrack first and only fall back to snapshot+insert on failure. Default false (snapshot path used directly because moveToTrack is confirmed broken on 26.2.2).",
+            description: "If true, try legacy in-place qeClip.moveToTrack first and only fall back to the place→verify→remove path on failure. Default false (moveToTrack is confirmed broken on 26.2.2).",
+          },
+          allow_overwrite: {
+            type: "boolean",
+            description: "If true, allow the move to overwrite clips already occupying the destination range on the target track. Default false → the tool aborts (no mutation) when the target range is occupied, reporting the occupying clips.",
           },
         },
         required: ["node_id", "target_track_index"],
       },
-      handler: async (args: { node_id: string; target_track_index: number; force_qe_first?: boolean }) => {
+      handler: async (args: { node_id: string; target_track_index: number; force_qe_first?: boolean; allow_overwrite?: boolean }) => {
         const forceQeFirst = args.force_qe_first === true;
+        const allowOverwrite = args.allow_overwrite === true;
         const script = buildToolScript(`
-          // Sweep #41 rewrite (v1.2.51).
-          // Legacy path (qeClip.moveToTrack) confirmed broken on Premiere 26.2.2 by Sweep #40:
-          //   - 0-arg / 1-arg(target):       "Not Enough Parameters"
-          //   - 2-arg(target,isAudio):       "Illegal type"
-          //   - 5-arg-legacy(vT,a1...):      "Illegal type"
-          // Adobe SDK signature undiscoverable via runtime probing. Replaced with
-          // snapshot+remove+insertClip workaround, mirroring the pattern from
-          // duplicate_clip and replace_clip_with_file (timeline.ts).
+          // Bug #149 rewrite (v1.2.66): ZERO-DATA-LOSS place->verify->remove.
+          // The v1.2.51 path removed the source FIRST then seq.insertClip()'d, but
+          // insertClip silently no-ops on Premiere 26.2.2 -> the clip vanished and the
+          // tool returned "failed" only AFTER the source was already gone (undo-only
+          // recovery). The legacy in-place qeClip.moveToTrack is also broken on 26.2.2
+          // (Sweep #40: "Not Enough Parameters" / "Illegal type" for every signature).
+          // New flow: snapshot -> overwriteClip a copy onto the target -> VERIFY it
+          // landed -> only THEN remove the source. If the copy can't be verified, abort
+          // WITHOUT removing the source (no data loss even when the API is degraded).
+          // seq.overwriteClip is the placement mechanism that actually works on 26.2.2
+          // (used by overwrite_clip / add_to_timeline).
+
+          // Big-integer (ticks string) comparison — Number() can lose precision on long
+          // sequences, so compare non-negative integer strings by length then lexically.
+          function __tickCmp(a, b) {
+            a = String(a); b = String(b);
+            while (a.length > 1 && a.charAt(0) === "0") { a = a.substring(1); }
+            while (b.length > 1 && b.charAt(0) === "0") { b = b.substring(1); }
+            if (a.length !== b.length) return a.length < b.length ? -1 : 1;
+            if (a < b) return -1;
+            if (a > b) return 1;
+            return 0;
+          }
+          // Half-open ranges [aS,aE) and [bS,bE) overlap iff aS < bE && bS < aE.
+          function __ticksOverlap(aS, aE, bS, bE) {
+            return __tickCmp(aS, bE) < 0 && __tickCmp(bS, aE) < 0;
+          }
+
           app.enableQE();
           var qeSeq = qe.project.getActiveSequence();
           if (!qeSeq) return __error("No active sequence (QE)");
@@ -223,21 +250,28 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
             }
           }
 
-          // Path 2 (default): snapshot + remove + insertClip workaround.
+          // Path 2 (default): PLACE -> VERIFY -> REMOVE (zero data loss, Bug #149).
+          var allowOverwrite = ${allowOverwrite ? "true" : "false"};
           var projItem = clip.projectItem;
           if (!projItem) {
             return __result({
               failed: true,
               tool: "move_clip_to_track",
-              error: "Cannot read clip.projectItem — snapshot path needs a project-item reference to re-insert.",
+              error: "Cannot read clip.projectItem — the place path needs a project-item reference. Source clip left untouched.",
               attempts: attempts
             });
           }
 
+          var startTicks = String(clip.start.ticks);
+          var endTicks = String(clip.end.ticks);
+          var srcNodeId = String(clip.nodeId);
+          var srcProjItemNodeId = null;
+          try { srcProjItemNodeId = String(projItem.nodeId); } catch (ePI) {}
+
           var snapshot = {
             name: clip.name,
-            startTicks: String(clip.start.ticks),
-            endTicks: String(clip.end.ticks),
+            startTicks: startTicks,
+            endTicks: endTicks,
             inPointTicks: null,
             outPointTicks: null,
             disabled: null,
@@ -247,7 +281,7 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           try { snapshot.outPointTicks = String(clip.outPoint.ticks); } catch (eOut) {}
           try { snapshot.disabled = (clip.disabled === true); } catch (eD) {}
 
-          // Snapshot non-intrinsic effects by displayName — re-applied via QE post-insert.
+          // Snapshot non-intrinsic effects by displayName — re-applied via QE post-place.
           var intrinsic = { "Motion":1, "Opacity":1, "Time Remapping":1, "Volume":1, "Channel Volume":1, "Panner":1 };
           try {
             for (var ci = 0; ci < clip.components.numItems; ci++) {
@@ -257,70 +291,142 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
             }
           } catch (eC) { attempts.push("effect snapshot: " + eC.toString()); }
 
-          // Snapshot target-track nodeIds (to find the new clip after insert).
           var destTrack = tracks[target];
+
+          // TARGET SAFETY: refuse to clobber occupied destination range unless allowed.
+          // The copy lands at exactly [startTicks,endTicks) (we stamp the projItem in/out
+          // below), so this overlap check is the true footprint of the overwrite.
+          var occupying = [];
+          for (var oi = 0; oi < destTrack.clips.numItems; oi++) {
+            var oc = destTrack.clips[oi];
+            var ocS = String(oc.start.ticks), ocE = String(oc.end.ticks);
+            if (__ticksOverlap(startTicks, endTicks, ocS, ocE)) {
+              occupying.push({ name: oc.name, nodeId: String(oc.nodeId), startTicks: ocS, endTicks: ocE });
+            }
+          }
+          if (occupying.length > 0 && !allowOverwrite) {
+            return __result({
+              failed: true,
+              aborted: true,
+              dataLossPrevented: true,
+              tool: "move_clip_to_track",
+              error: "Target track index " + target + " is occupied across the clip's range — refusing to overwrite. Move to an empty track or pass allow_overwrite=true. Source clip left untouched.",
+              targetOccupied: occupying,
+              snapshot: snapshot,
+              attempts: attempts
+            });
+          }
+
+          // Snapshot dest nodeIds (to find the NEW clip after placement).
           var beforeIds = {};
           for (var bi = 0; bi < destTrack.clips.numItems; bi++) {
-            beforeIds[destTrack.clips[bi].nodeId] = true;
+            beforeIds[String(destTrack.clips[bi].nodeId)] = true;
           }
 
-          // Remove source.
-          try {
-            clip.remove(false, false);
-            attempts.push("clip.remove(false,false): OK");
-          } catch (eR) {
-            return __result({
-              failed: true,
-              tool: "move_clip_to_track",
-              error: "clip.remove(false,false) threw: " + eR.toString(),
-              attempts: attempts,
-              snapshot: snapshot
-            });
-          }
+          // Stamp the source clip's in/out onto the master projItem so overwriteClip
+          // places a copy of the exact trimmed length (never over-extends past endTicks).
+          // Snapshot+restore the shared bin entry — see master-projectitem-mutation-pattern.
+          var prevInTicks = null, prevOutTicks = null;
+          try { var pIn = projItem.getInPoint(); if (pIn && pIn.ticks) prevInTicks = String(pIn.ticks); } catch (ePin) {}
+          try { var pOut = projItem.getOutPoint(); if (pOut && pOut.ticks) prevOutTicks = String(pOut.ticks); } catch (ePout) {}
 
-          // Insert at same startTicks on target track.
-          var startTicks = snapshot.startTicks;
-          try {
-            if (isAudio) {
-              seq.insertClip(projItem, startTicks, 0, target);
-            } else {
-              seq.insertClip(projItem, startTicks, target, target);
+          var boundedPlacement = true;
+          if (snapshot.inPointTicks !== null && snapshot.outPointTicks !== null) {
+            var stampOk = true;
+            try {
+              projItem.setInPoint(snapshot.inPointTicks, 4);
+              projItem.setOutPoint(snapshot.outPointTicks, 4);
+            } catch (eStamp) { stampOk = false; attempts.push("projItem stamp in/out: " + eStamp.toString()); }
+            if (!stampOk) {
+              // Could not bound the placement length — abort BEFORE placing so we never
+              // over-extend an overwrite into target content the check didn't cover.
+              try { if (prevInTicks !== null) projItem.setInPoint(prevInTicks, 4); } catch (eR1) {}
+              try { if (prevOutTicks !== null) projItem.setOutPoint(prevOutTicks, 4); } catch (eR2) {}
+              return __result({
+                failed: true,
+                aborted: true,
+                dataLossPrevented: true,
+                tool: "move_clip_to_track",
+                error: "Could not stamp source in/out onto the master projectItem; aborting before placement to avoid an unbounded overwrite. Source clip is intact.",
+                snapshot: snapshot,
+                attempts: attempts
+              });
             }
-            attempts.push("seq.insertClip(target=" + target + "): OK");
-          } catch (eI) {
-            return __result({
-              failed: true,
-              tool: "move_clip_to_track",
-              error: "seq.insertClip threw — source clip already removed, manual recovery may be needed: " + eI.toString(),
-              attempts: attempts,
-              snapshot: snapshot
-            });
+          } else {
+            // Synthetic clip (title/matte/bars) with no readable source in/out — placement
+            // length falls back to the projItem default; surface that it wasn't bounded.
+            boundedPlacement = false;
           }
 
-          // Locate the new clip on the destination track via beforeIds diff.
+          // PLACE a copy on the target track via overwriteClip (works on 26.2.2). Source
+          // is NOT removed yet — if this no-ops we must leave the original intact.
+          var placeErr = null;
+          try {
+            if (isAudio) { seq.overwriteClip(projItem, startTicks, -1, target); }
+            else { seq.overwriteClip(projItem, startTicks, target, -1); }
+            attempts.push("seq.overwriteClip(target=" + target + "): OK");
+          } catch (eO) {
+            placeErr = eO.toString();
+            attempts.push("seq.overwriteClip threw: " + placeErr);
+          }
+
+          // Restore the master projItem in/out — ALWAYS, even if placement threw.
+          try { if (prevInTicks !== null) projItem.setInPoint(prevInTicks, 4); } catch (eRr1) {}
+          try { if (prevOutTicks !== null) projItem.setOutPoint(prevOutTicks, 4); } catch (eRr2) {}
+
+          // Locate the new clip: a NEW nodeId at startTicks, ideally from our source projItem.
           var newClip = null;
           for (var ai = 0; ai < destTrack.clips.numItems; ai++) {
             var nc = destTrack.clips[ai];
-            if (!beforeIds[nc.nodeId]) { newClip = nc; break; }
+            if (beforeIds[String(nc.nodeId)]) continue;
+            if (String(nc.start.ticks) !== startTicks) continue;
+            var ncPI = null;
+            try { ncPI = (nc.projectItem ? String(nc.projectItem.nodeId) : null); } catch (eNc) {}
+            if (srcProjItemNodeId === null || ncPI === null || ncPI === srcProjItemNodeId) { newClip = nc; break; }
           }
           if (!newClip) {
-            // Fallback: match by startTicks.
+            // Looser fallback: any new nodeId sitting at startTicks.
             for (var aj = 0; aj < destTrack.clips.numItems; aj++) {
-              if (String(destTrack.clips[aj].start.ticks) === startTicks) { newClip = destTrack.clips[aj]; break; }
+              var nc2 = destTrack.clips[aj];
+              if (!beforeIds[String(nc2.nodeId)] && String(nc2.start.ticks) === startTicks) { newClip = nc2; break; }
             }
           }
+
+          // VERIFY: if the copy can't be found, the placement no-op'd. ABORT WITHOUT
+          // REMOVING the source — the original clip is still on its track (no data loss).
           if (!newClip) {
             return __result({
               failed: true,
+              aborted: true,
+              dataLossPrevented: true,
               tool: "move_clip_to_track",
-              error: "insertClip succeeded but could not locate the new clip on the destination track via nodeId-diff or startTicks scan.",
-              attempts: attempts,
-              snapshot: snapshot
+              error: "Placement could not be verified on target track " + target + " (overwriteClip no-op / degraded API). Source clip was NOT removed and is intact." + (placeErr ? " overwriteClip error: " + placeErr : ""),
+              snapshot: snapshot,
+              attempts: attempts
             });
           }
 
-          // Restore trim (timeline in/out) using the snapshot — insertClip uses projItem's
-          // current in/out by default but the timeline clip may have been trimmed past that.
+          // Placement verified -> NOW remove the source. Re-find it by nodeId on its own
+          // track (the held reference may be stale after the edit).
+          var srcTrack = tracks[result.trackIndex];
+          var srcClip = null;
+          for (var si = 0; si < srcTrack.clips.numItems; si++) {
+            if (String(srcTrack.clips[si].nodeId) === srcNodeId) { srcClip = srcTrack.clips[si]; break; }
+          }
+          if (!srcClip) { srcClip = clip; }
+          var sourceRemoved = false;
+          var duplicateWarning = null;
+          try {
+            srcClip.remove(false, false);
+            sourceRemoved = true;
+            attempts.push("source clip.remove(false,false): OK");
+          } catch (eR) {
+            duplicateWarning = "Copy placed on target but source removal FAILED — the clip now exists on BOTH the source and target tracks (NO data loss; delete the source manually). Error: " + eR.toString();
+            attempts.push("source remove threw: " + eR.toString());
+          }
+
+          // Restore trim on the new clip (idempotent — projItem stamping already landed it
+          // at the right length; this is a belt-and-suspenders correction).
           var trimRestored = { inPoint: false, outPoint: false };
           var mediaType = isAudio ? 2 : 1;
           if (snapshot.inPointTicks !== null && typeof newClip.setInPoint === "function") {
@@ -341,7 +447,7 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
             } catch (eDis) { attempts.push("restore disabled: " + eDis.toString()); }
           }
 
-          // Re-apply non-intrinsic effects by name via QE (values NOT preserved — this is presence-only).
+          // Re-apply non-intrinsic effects by name via QE (values NOT preserved — presence-only).
           var qeTargetTrack = isAudio ? qeSeq.getAudioTrackAt(target) : qeSeq.getVideoTrackAt(target);
           var qeNewClip = null;
           if (qeTargetTrack) {
@@ -368,15 +474,21 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           }
 
           return __result({
-            moved: true,
-            method: "snapshot+insert",
+            moved: sourceRemoved,
+            partial: !sourceRemoved,
+            dataLossPrevented: true,
+            method: "overwrite+verify+remove",
+            sourceRemoved: sourceRemoved,
+            duplicateWarning: duplicateWarning,
             clipName: snapshot.name,
-            newItemNodeId: newClip.nodeId,
+            newItemNodeId: String(newClip.nodeId),
             newItemName: newClip.name,
             sourceTrackIndex: result.trackIndex,
             newTrackIndex: target,
             trackType: result.trackType,
             startTicks: startTicks,
+            boundedPlacement: boundedPlacement,
+            targetOverwrote: occupying,
             trim: {
               inPointSnapshot: snapshot.inPointTicks,
               outPointSnapshot: snapshot.outPointTicks,
@@ -392,8 +504,9 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
             attempts: attempts,
             caveats: [
               "Intrinsic Motion/Opacity/Volume keyframes are NOT preserved.",
-              "Transitions on source-clip boundaries were dropped with clip.remove.",
-              "Linked V+A counterpart (if any) stays on its original track — move it separately."
+              "Transitions on source-clip boundaries were dropped with the source removal.",
+              "Linked V+A counterpart (if any) stays on its original track — move it separately.",
+              "Speed-changed clips re-land at native speed (source in/out span != timeline span)."
             ]
           });
         `);

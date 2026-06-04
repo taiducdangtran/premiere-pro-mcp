@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.66] - 2026-06-04 — `move_clip_to_track` zero-data-loss rewrite (Bug #149)
+
+A P2 verify-live gate on a SANDBOX sequence (Premiere **26.2.2**) caught `move_clip_to_track` **destroying the clip it was asked to move**: the v1.2.51 path removed the source FIRST then called `seq.insertClip()`, but `insertClip` silently no-ops on 26.2.2, so the clip vanished entirely and the tool returned `{ failed: true }` *after* the source was already gone — only `undo` recovered it. Tool count unchanged (**465**).
+
+### Fixed
+
+- **#149 `move_clip_to_track` — clip lost when the re-insert silently no-ops** ([src/tools/advanced.ts](src/tools/advanced.ts)). Reordered to **place → verify → remove** and switched the placement mechanism from the broken `seq.insertClip` to `seq.overwriteClip` (the API that actually works on 26.2.2, already proven by `overwrite_clip` / `add_to_timeline`):
+  1. Snapshot the source (start/in/out, disabled, non-intrinsic effects, projectItem + source nodeIds).
+  2. Stamp the source clip's in/out onto the master projectItem (snapshot+restore — see the master-projectitem-mutation pattern) so the copy lands at exactly `[start, end)` and never over-extends an overwrite past the intended range.
+  3. `overwriteClip` a copy onto the target track — **without removing the source yet**.
+  4. **Verify** the copy landed (new nodeId at `startTicks`, matching the source projectItem). If it can't be verified, **abort without removing the source** → the original clip is left intact (`dataLossPrevented: true`). This is the core fix: a degraded/no-op API can no longer cause data loss.
+  5. Only after verification, remove the source (re-found by nodeId on its own track). If the removal itself fails, the response carries `duplicateWarning` (clip on both tracks — still no data loss).
+- **Target-track safety** — `overwriteClip` clobbers occupied destination ranges, so the tool now refuses to overwrite occupied target content by default. New `allow_overwrite` param (default `false`) opts into it; occupying clips are reported as `targetOverwrote` either way, and a bounded big-integer (ticks) overlap check (`__tickCmp`) avoids `Number()` precision loss on long sequences.
+- The legacy in-place `qeClip.moveToTrack` probe (still broken on 26.2.2) remains behind `force_qe_first` for forward-compat with a future Adobe build.
+
+> **Verified live (2026-06-04, Premiere 26.2.2, mcpServerVersion 1.2.66)** on a SANDBOX sequence — 3 paths PASS: (a) happy-path move to empty track → `moved:true, dataLossPrevented:true`, total clip count unchanged (no loss), copy landed at exact `[start,end)`, source bin item in/out intact; (b) occupied target with `allow_overwrite=false` → `aborted:true`, source untouched, `targetOccupied` reported; (c) `allow_overwrite=true` → overwrote + `targetOverwrote` reported. Sandbox deleted after.
+
 ## [1.2.65] - 2026-06-03 — Verify-live fixes for 4 of the v1.2.63 compose tools (3 broken + 1 partial on 26.2.2)
 
 A live smoke-test of the six v1.2.63 compose tools on Premiere **26.2.2** (project "Lò nướng - Dựng", verified via apply→read-back→undo) found that `apply_mc_look` and `batch_relink_media` worked, but the other four relied on APIs that are gone or property indices that shifted on 26.x. All four now have root-cause fixes. Tool count unchanged (**465**).

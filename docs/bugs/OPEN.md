@@ -1,4 +1,4 @@
-# OPEN BUGS — Bug chưa fix (cập nhật 2026-05-24 sau v1.2.57)
+# OPEN BUGS — Bug chưa fix (cập nhật 2026-06-04 sau v1.2.66)
 
 > **Cách đọc:** đây là bug ACTIONABLE — có thể fix với code-only effort. KHÔNG bao gồm research-blocked (xem [BLOCKED.md](BLOCKED.md)).
 >
@@ -8,20 +8,10 @@
 
 ## Trạng thái hiện tại
 
-**1 open bug: #149 (`move_clip_to_track` data-loss) — phát hiện 2026-06-04 qua P2 verify-live gate trên SANDBOX.**
+**0 open bug.**
 
-#143 (`__withDialogsSuppressed` silent no-op trên 26.2.2) → FIXED v1.2.57. Xem [RESOLVED.md](RESOLVED.md).
-
----
-
-### #149 — `move_clip_to_track` xoá clip rồi không chèn lại được → MẤT CLIP
-
-- **Reproduction:** sequence SANDBOX, clip video C7925 trên V3 (index 2). Gọi `move_clip_to_track(node_id, target_track_index=3)`.
-- **Symptom:** response `{failed:true, error:"insertClip succeeded but could not locate the new clip on the destination track via nodeId-diff or startTicks scan", attempts:["clip.remove(false,false): OK","seq.insertClip(target=3): OK"]}`. Đọc lại cấu trúc: clip video **biến mất hoàn toàn** — V3 còn 2 clip, V4 (target) rỗng, không track nào có clip; audio counterpart còn nguyên trên A1. `undo` khôi phục được clip.
-- **Suspected:** `seq.insertClip(projItem, startTicks, vTrack, aTrack)` trên Premiere 26.2.2 trả OK nhưng **no-op / đặt sai chỗ** (API-degradation pattern giống các bug 26.2.2 khác). Vì tool gọi `clip.remove()` TRƯỚC rồi mới `insertClip` → khi insert im lặng thất bại, clip mất trắng.
-- **Fix direction:** (1) An toàn trước hết — **đảo thứ tự: insert-then-verify-then-remove**, nếu insert không đặt được clip thì abort + KHÔNG remove (zero data-loss kể cả khi API hỏng). (2) Tìm cơ chế move chạy thật trên 26.2.2 (thử `overwriteClip` thay `insertClip`, hoặc QE insert). v1.2.51 "fix" (snapshot+insertClip) KHÔNG chạy trên host hiện tại.
-- **Priority:** P1 (data-loss khi tool báo failed — caller có thể không undo kịp).
-- **Discovered:** P2 verify-live gate, 2026-06-04, SANDBOX trên 26.2.2.
+- #149 (`move_clip_to_track` data-loss) → **FIXED + VERIFIED LIVE v1.2.66** (place→verify→remove + overwriteClip; 3 paths PASS trên SANDBOX 26.2.2 2026-06-04). Xem [RESOLVED.md](RESOLVED.md).
+- #143 (`__withDialogsSuppressed` silent no-op trên 26.2.2) → FIXED v1.2.57. Xem [RESOLVED.md](RESOLVED.md).
 
 ---
 

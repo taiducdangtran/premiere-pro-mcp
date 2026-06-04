@@ -6,6 +6,16 @@
 
 ---
 
+## v1.2.66 (2026-06-04 — P2 verify-live gate data-loss fix, Premiere 26.2.2)
+
+> Found by P2 verify-live gate on a SANDBOX sequence. **Verified live 2026-06-04 on mcpServerVersion 1.2.66** (SANDBOX, 26.2.2): happy-path move (no data loss, copy at exact length, bin item intact), occupied-target abort (source untouched), and `allow_overwrite=true` override all PASS. 315/315 tests + build clean. See [CHANGELOG 1.2.66](../../CHANGELOG.md).
+
+| Bug | Tool / area | Symptom | Fix version | Notes |
+|:---:|---|---|:---:|---|
+| #149 | `move_clip_to_track` | **DATA-LOSS**: `clip.remove()` ran then `seq.insertClip()` silently no-op'd on 26.2.2 → moved clip vanished entirely (tool returned `failed` after source already gone; undo-only recovery) | **v1.2.66** | Reordered to **place → verify → remove**: `overwriteClip` a copy onto target → verify it landed → only then remove source; if unverifiable, abort WITHOUT removing (`dataLossPrevented:true`). Switched `insertClip`→`overwriteClip` (works on 26.2.2). projItem in/out snapshot+restore bounds the copy length; new `allow_overwrite` (default false) guards occupied target ranges. Supersedes the #98/v1.2.51 snapshot+insertClip path that never ran on this host. [src/tools/advanced.ts:106](../../src/tools/advanced.ts#L106) |
+
+---
+
 ## v1.2.65 (2026-06-03 — verify-live smoke-test of v1.2.63 compose tools, Premiere 26.2.2)
 
 > Found by live apply→read-back→undo on project "Lò nướng - Dựng". 2/6 tools already worked (`apply_mc_look`, `batch_relink_media`). **Verified live 2026-06-03 on mcpServerVersion 1.2.65** (apply→read-back→undo, all clips restored): auto_create_proxies→129 candidates, rescue_exposure→3 params written, smooth_judder→Optical Flow, shot_match→Creative copied. See [CHANGELOG 1.2.65](../../CHANGELOG.md).
