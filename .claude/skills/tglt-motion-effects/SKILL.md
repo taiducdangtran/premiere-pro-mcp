@@ -4,7 +4,7 @@ name: tglt-motion-effects
 description: |
   Khâu 5 — Effect & motion graphics theo phong cách TGLT: Transform/Motion
   (reframe, punch-in, pan/zoom), Mask, Gaussian/Lens Blur, Ultra Key phông xanh,
-  Warp Stabilizer, Beauty Box (mịn da), Premiere Composer Impacts, keyframe.
+  Warp Stabilizer, skin soften (mịn da MC, native — thay Beauty Box), Premiere Composer Impacts, keyframe.
   Dùng khi: "ghép effect", "áp hiệu ứng", "motion graphics", "punch-in",
   "key phông xanh", "ổn định hình", "làm mịn da", "thêm mask", "keyframe
   chuyển động". Một phần thư viện dựng video TGLT (hub: tglt-video-editing).
@@ -34,10 +34,33 @@ Liệt kê trước: `list_available_effects`. Khoá fine cut xong mới làm kh
 
 ## Đặc thù theo style
 - **A (ĐỨC)** — Mask + Shape dày để ghép đồ hoạ giải thích; Copy Machine/Pull.
-- **B (HUY)** — **Beauty Box** làm mịn da người dẫn (chữ ký Style B); Camera Lens
-  Blur + Light Leaks tạo "lớp không khí"; Pop Motion cho phần tử bật ra.
+- **B (HUY)** — **`apply_skin_soften`** làm mịn da người dẫn (chữ ký Style B;
+  native, thay Beauty Box đã gỡ — xem §Mịn da MC); Camera Lens Blur + Light
+  Leaks tạo "lớp không khí"; Pop Motion cho phần tử bật ra.
 - **C (PVH)** — Ultra Key compositing; Stroke FX viền chạy; đồ hoạ động chính
   làm ở After Effects, đưa qua Dynamic Link/MOGRT.
+
+## Mịn da MC (skin soften) — KHÔNG cần plugin
+
+`apply_skin_soften(node_id, intensity?, allow_overwrite?)` — native Premiere, 0
+đồng, thay Beauty Box ($199) đã gỡ. Cơ chế **frequency-separation lite**: nhân
+bản clip lên track V+1, áp Gaussian Blur, blend lại bằng Opacity → da mịn (vùng
+tone đồng nhất), mắt-môi-tóc giữ nét qua khe opacity; phông nhận softlight nhẹ
+(DOF giả, hợp aesthetic "sạch hiện đại").
+
+- **Preset:** `light` (blur 12 / opacity 25%, MC xuất hiện vài giây) ·
+  `normal` (20 / 35%, mặc định — review/explainer) · `heavy` (30 / 50%, closeup
+  beauty/cosmetic, đúng gu Style B HUY DƯƠNG).
+- **Điều kiện:** cần 1 video track TRỐNG ngay trên clip nguồn; thiếu →
+  `add_track` trước. V+1 bị chiếm → tool abort (không phá), trừ khi
+  `allow_overwrite=true`.
+- **An toàn:** additive thuần — KHÔNG sửa/xoá clip gốc; đặt bản sao bằng
+  `overwriteClip` rồi verify mới báo thành công (zero data-loss).
+- **KHÔNG mask:** Premiere 26.x đã gỡ mask API; mask cố định không bám mặt MC di
+  chuyển → full-frame blur là cố ý. Cần mask bám mặt chính xác → Magic Bullet
+  Cosmo II hoặc vẽ mask thủ công trong UI.
+- Chạy lại trên cùng clip → xếp thêm 1 bản sao lên track kế tiếp (nhớ xoá bản
+  thừa). Scrub / render preview để chỉnh cường độ.
 
 ## Keyframe
 `add_keyframe` + `set_keyframe_interpolation` — dùng **Bezier/Ease**, KHÔNG

@@ -2,7 +2,9 @@
 
 > **Updated 2026-05-25** — HEAD v1.2.63 (465 tools). Reorg vào ngày này: chỉ giữ item CHƯA làm. DONE → [DONE.md](DONE.md). BLOCKED → [../bugs/BLOCKED.md](../bugs/BLOCKED.md). Lịch sử suite cũ (B0-B6 đầy đủ + spike notes inline) → [`archive/backlog-history-pre-v1263.md`](archive/backlog-history-pre-v1263.md).
 
-**Tool count:** 465 (v1.2.63 = v1.2.62 + 6 compose tools từ B5-B).
+**Tool count:** 466 (v1.2.67 = +`apply_skin_soften`; v1.2.63 = v1.2.62 + 6 compose tools từ B5-B).
+
+**Recently shipped:** **B4-5 `apply_skin_soften`** (v1.2.67, 2026-06-04) — native Beauty Box replacement; live-probed + verify-gated trên SANDBOX 26.2.2 (Impact `AE.Impact_Blur_FX` → blur prop = `Amount`; overwriteClip place→verify; source untouched; span khớp; occupancy-abort OK).
 
 ---
 
@@ -10,7 +12,6 @@
 
 | ID | Item | Effort | Notes |
 |---|---|---|---|
-| **B4-5** | [`apply_skin_soften`](../../src/tools/effects.ts) — Beauty Box replacement | ~2h | Plan: [archive/apply-skin-soften-plan.md](archive/apply-skin-soften-plan.md). Pivot: full-frame Gaussian Blur V+1 opacity 25–50% |
 | **B3-1** | Blend Mode enum mapping probe | 30m | Probe `OptionList` trên 26.2.2 → build lookup table cho `set_blend_mode` |
 | **Smoke v1.2.63** | Verify-live 6 compose tools + stock | ~1h | `rescue_exposure` + `smooth_judder` + `shot_match_to_reference` + `batch_relink_media` + `auto_create_proxies` + Icons8 + Pixabay curl bypass |
 
@@ -60,7 +61,7 @@ Xem [BLOCKED.md](../bugs/BLOCKED.md). Tóm tắt suite-level:
 
 ## Khuyến nghị thứ tự build kế tiếp
 
-1. **B4-5** `apply_skin_soften` — actionable ngay, ~2h, plan viết sẵn
+1. ~~**B4-5** `apply_skin_soften`~~ — ✅ SHIPPED v1.2.67 (2026-06-04)
 2. **B4-3 spike** Face Detection — 30m, unlock big feature hoặc clean-close
 3. **B3-1** Blend Mode probe — 30m, doc enum mapping
 4. **Smoke v1.2.63** — verify 6 compose tools chưa live trên 26.2.2

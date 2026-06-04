@@ -678,6 +678,236 @@ export function getEffectsBlurShadowTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    apply_skin_soften: {
+      description:
+        "Native Premiere skin softening — frequency-separation-lite, a free replacement for the (paid) Beauty Box plugin. " +
+        "Duplicates the source clip onto the video track ABOVE it (V+1), applies Gaussian Blur to the duplicate, and blends it back via Opacity. " +
+        "The blur smooths even-tone skin while the sharp original underneath keeps eyes/lips/hair detail through the opacity gap; the background picks up a gentle softlight (a pleasant fake depth-of-field). " +
+        "Presets: light (blur 12 / opacity 25%, brief on-screen presenter), normal (20 / 35%, default — review/explainer talking-head), heavy (30 / 50%, beauty/cosmetic close-up). " +
+        "NO MASK: Premiere 26.x removed the ExtendScript mask API (see BLOCKED.md), and a fixed mask can't track a moving face, so this is intentionally full-frame. " +
+        "PRECONDITION: an empty video track must exist directly above the source's range (call add_track first if V+1 is missing). If V+1 is occupied across the clip's range the tool ABORTS without mutating unless allow_overwrite=true. " +
+        "DATA-SAFE: additive only — it never removes or edits the source clip. It stamps the source in/out onto the master projectItem (snapshot+restored) so the copy lands at the exact trimmed length, places via overwriteClip (the mechanism that works on 26.2.2 — insertClip silently no-ops, see #149), then VERIFIES the duplicate landed before reporting success. " +
+        "26.x note: Gaussian Blur is now AE.Impact_Blur_FX, so the blur amount property is 'Amount' (legacy 'Blurriness'); 'Repeat Edge Pixels' has no Impact equivalent and honest-skips (Edge Behavior already defaults to repeat). " +
+        "CAVEAT: a speed-changed source re-lands at native length (timeline span ≠ source in/out span) — apply before speed changes, or verify overlay alignment. Running again stacks ANOTHER duplicate on the next track up.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          node_id: { type: "string", description: "Node ID of the source video clip (on V1 or any lower track). The duplicate is placed on the track directly above it." },
+          intensity: {
+            type: "string",
+            enum: ["light", "normal", "heavy"],
+            description: "Strength preset. Default 'normal'. light=blur 12/opacity 25%; normal=blur 20/opacity 35%; heavy=blur 30/opacity 50%.",
+          },
+          allow_overwrite: {
+            type: "boolean",
+            description: "If true, allow the duplicate to overwrite clips already occupying the destination range on V+1. Default false → the tool aborts (no mutation) when V+1 is occupied, reporting the occupying clips.",
+          },
+        },
+        required: ["node_id"],
+      },
+      handler: async (args: { node_id: string; intensity?: string; allow_overwrite?: boolean }) => {
+        const presets: Record<string, { blur: number; opacity: number }> = {
+          light: { blur: 12, opacity: 25 },
+          normal: { blur: 20, opacity: 35 },
+          heavy: { blur: 30, opacity: 50 },
+        };
+        const intensity = args.intensity && presets[args.intensity] ? args.intensity : "normal";
+        const p = presets[intensity];
+        const allowOverwrite = args.allow_overwrite === true;
+
+        const script = buildToolScript(`
+          // Big-integer (ticks string) compare — Number() loses precision on long sequences.
+          function __tickCmp(a, b) {
+            a = String(a); b = String(b);
+            while (a.length > 1 && a.charAt(0) === "0") { a = a.substring(1); }
+            while (b.length > 1 && b.charAt(0) === "0") { b = b.substring(1); }
+            if (a.length !== b.length) return a.length < b.length ? -1 : 1;
+            if (a < b) return -1;
+            if (a > b) return 1;
+            return 0;
+          }
+          // Half-open ranges [aS,aE) and [bS,bE) overlap iff aS < bE && bS < aE.
+          function __ticksOverlap(aS, aE, bS, bE) {
+            return __tickCmp(aS, bE) < 0 && __tickCmp(bS, aE) < 0;
+          }
+
+          app.enableQE();
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("No active sequence (QE)");
+
+          // Bug #136: refuse cross-seq DOM mutation.
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
+          if (!__fc.ok) return __fc.error;
+          var result = __fc.result;
+          if (result.trackType !== "video") return __error("Skin soften is video-only");
+
+          var clip = result.clip;
+          var seq = app.project.activeSequence;
+          var srcTrackIndex = result.trackIndex;
+          var newTrackIndex = srcTrackIndex + 1;
+          if (newTrackIndex >= seq.videoTracks.numTracks) {
+            return __result({
+              failed: true,
+              tool: "apply_skin_soften",
+              error: "Track V" + (newTrackIndex + 1) + " doesn't exist (need an empty video track ABOVE the source). Call add_track first, then retry.",
+              sourceTrackIndex: srcTrackIndex,
+              videoTrackCount: seq.videoTracks.numTracks
+            });
+          }
+
+          var projItem = clip.projectItem;
+          if (!projItem) {
+            return __result({ failed: true, tool: "apply_skin_soften", error: "Cannot read clip.projectItem — needed to duplicate the clip. Source untouched." });
+          }
+
+          var startTicks = String(clip.start.ticks);
+          var endTicks = String(clip.end.ticks);
+          var inPointTicks = null, outPointTicks = null;
+          try { inPointTicks = String(clip.inPoint.ticks); } catch (eIn) {}
+          try { outPointTicks = String(clip.outPoint.ticks); } catch (eOut) {}
+
+          var destTrack = seq.videoTracks[newTrackIndex];
+
+          // TARGET SAFETY: refuse to clobber occupied destination range unless allowed.
+          var occupying = [];
+          for (var oi = 0; oi < destTrack.clips.numItems; oi++) {
+            var oc = destTrack.clips[oi];
+            if (__ticksOverlap(startTicks, endTicks, String(oc.start.ticks), String(oc.end.ticks))) {
+              occupying.push({ name: oc.name, startTicks: String(oc.start.ticks), endTicks: String(oc.end.ticks) });
+            }
+          }
+          var allowOverwrite = ${allowOverwrite ? "true" : "false"};
+          if (occupying.length > 0 && !allowOverwrite) {
+            return __result({
+              failed: true, aborted: true, dataLossPrevented: true,
+              tool: "apply_skin_soften",
+              error: "Track V" + (newTrackIndex + 1) + " is occupied across the clip's range — refusing to overwrite. Free that range, add an empty track above, or pass allow_overwrite=true. Source untouched.",
+              targetOccupied: occupying
+            });
+          }
+
+          // Snapshot dest nodeIds to find the NEW clip after placement.
+          var beforeIds = {};
+          for (var bi = 0; bi < destTrack.clips.numItems; bi++) beforeIds[String(destTrack.clips[bi].nodeId)] = true;
+
+          // Stamp the source in/out onto the master projItem so overwriteClip places a copy
+          // of the exact trimmed length (never over-extends). Snapshot+restore the shared bin
+          // entry — see master-projectitem-mutation-pattern.
+          var prevInTicks = null, prevOutTicks = null;
+          try { var pIn = projItem.getInPoint(); if (pIn && pIn.ticks) prevInTicks = String(pIn.ticks); } catch (ePin) {}
+          try { var pOut = projItem.getOutPoint(); if (pOut && pOut.ticks) prevOutTicks = String(pOut.ticks); } catch (ePout) {}
+
+          if (inPointTicks !== null && outPointTicks !== null) {
+            var stampOk = true;
+            try { projItem.setInPoint(inPointTicks, 4); projItem.setOutPoint(outPointTicks, 4); }
+            catch (eStamp) { stampOk = false; }
+            if (!stampOk) {
+              try { if (prevInTicks !== null) projItem.setInPoint(prevInTicks, 4); } catch (eR1) {}
+              try { if (prevOutTicks !== null) projItem.setOutPoint(prevOutTicks, 4); } catch (eR2) {}
+              return __result({ failed: true, aborted: true, dataLossPrevented: true, tool: "apply_skin_soften", error: "Could not stamp source in/out onto the master projectItem; aborting before placement to avoid an unbounded overwrite. Source untouched." });
+            }
+          }
+
+          // PLACE the duplicate on V+1 (video-only). Source is never removed.
+          var placeErr = null;
+          try { seq.overwriteClip(projItem, startTicks, newTrackIndex, -1); }
+          catch (eO) { placeErr = eO.toString(); }
+
+          // Restore the master projItem in/out — ALWAYS, even if placement threw.
+          try { if (prevInTicks !== null) projItem.setInPoint(prevInTicks, 4); } catch (eRr1) {}
+          try { if (prevOutTicks !== null) projItem.setOutPoint(prevOutTicks, 4); } catch (eRr2) {}
+
+          // VERIFY: a NEW nodeId sitting at startTicks on the dest track.
+          var newClip = null;
+          for (var ai = 0; ai < destTrack.clips.numItems; ai++) {
+            var nc = destTrack.clips[ai];
+            if (!beforeIds[String(nc.nodeId)] && String(nc.start.ticks) === startTicks) { newClip = nc; break; }
+          }
+          if (!newClip) {
+            return __result({
+              failed: true, aborted: true, dataLossPrevented: true,
+              tool: "apply_skin_soften",
+              error: "Duplicate placement could not be verified on V" + (newTrackIndex + 1) + " (overwriteClip no-op / degraded API). Source clip untouched, nothing added." + (placeErr ? " overwriteClip error: " + placeErr : "")
+            });
+          }
+          var newClipNodeId = String(newClip.nodeId);
+
+          // Belt-and-suspenders trim correction on the duplicate (projItem stamp already sized it).
+          try { if (inPointTicks !== null && typeof newClip.setInPoint === "function") newClip.setInPoint(inPointTicks, 1); } catch (eTi) {}
+          try { if (outPointTicks !== null && typeof newClip.setOutPoint === "function") newClip.setOutPoint(outPointTicks, 1); } catch (eTo) {}
+
+          // Resolve the QE wrapper for the duplicate (scan the QE target track for the item at startTicks).
+          var qeTargetTrack = qeSeq.getVideoTrackAt(newTrackIndex);
+          var qeNewClip = null;
+          if (qeTargetTrack) {
+            for (var qi = 0; qi < qeTargetTrack.numItems; qi++) {
+              var qti = qeTargetTrack.getItemAt(qi);
+              if (qti && qti.type !== "Empty" && String(qti.start.ticks) === startTicks) { qeNewClip = qti; break; }
+            }
+          }
+          if (!qeNewClip) {
+            return __result({
+              failed: true, partial: true, dataLossPrevented: true,
+              tool: "apply_skin_soften",
+              error: "Duplicate placed on V" + (newTrackIndex + 1) + " but its QE wrapper could not be resolved to add the blur. The duplicate exists (no data loss); remove it manually or retry.",
+              newClipNodeId: newClipNodeId
+            });
+          }
+
+          // Add Gaussian Blur to the duplicate (idempotency guard).
+          var alreadyBlur = false;
+          for (var ci = 0; ci < newClip.components.numItems; ci++) {
+            if (newClip.components[ci].displayName === "Gaussian Blur") { alreadyBlur = true; break; }
+          }
+          if (!alreadyBlur) {
+            var eff = qe.project.getVideoEffectByName("Gaussian Blur");
+            if (!eff || !eff.name) {
+              return __result({ failed: true, partial: true, dataLossPrevented: true, tool: "apply_skin_soften", error: "Gaussian Blur effect not resolvable; duplicate exists on V" + (newTrackIndex + 1) + " (no data loss).", newClipNodeId: newClipNodeId });
+            }
+            qeNewClip.addVideoEffect(eff);
+          }
+
+          // Set blur amount (Impact alias-aware) + opacity blend.
+          var blurReport = { paramsApplied: [], paramsSkipped: [] };
+          var opReport = { paramsApplied: [], paramsSkipped: [] };
+          for (var j = 0; j < newClip.components.numItems; j++) {
+            var comp = newClip.components[j];
+            if (comp.displayName === "Gaussian Blur") {
+              blurReport = __setEffectParams(comp, [
+                { aliases: ["Blurriness", "Amount"], value: ${p.blur}, label: "blurriness" },
+                { aliases: ["Repeat Edge Pixels"], value: true, label: "repeat_edge_pixels" }
+              ]);
+              if (blurReport.paramsSkipped.length > 0) blurReport.availablePropertyNames = __effectPropNames(comp);
+            }
+            if (comp.displayName === "Opacity") {
+              opReport = __setEffectParams(comp, [
+                { aliases: ["Opacity"], value: ${p.opacity}, label: "opacity" }
+              ]);
+            }
+          }
+
+          return __result({
+            applied: true,
+            tool: "apply_skin_soften",
+            dataLossPrevented: true,
+            originalClipName: clip.name,
+            sourceNodeId: String(clip.nodeId),
+            newClipNodeId: newClipNodeId,
+            sourceTrackIndex: srcTrackIndex,
+            newTrackIndex: newTrackIndex,
+            intensity: "${intensity}",
+            requestedBlurriness: ${p.blur},
+            requestedOpacity: ${p.opacity},
+            blurParams: blurReport,
+            opacityParams: opReport,
+            targetOverwrote: occupying.length > 0 ? occupying : null,
+            note: "Skin soften applied: Gaussian Blur on a V+1 duplicate, blended via Opacity. Blur amount uses Impact 'Amount' on 26.x ('Blurriness' on legacy); 'Repeat Edge Pixels' honest-skips on Impact. Scrub the timeline / render preview to confirm tone; adjust intensity if over/under-smoothed. Running again stacks another duplicate on the next track up."
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     apply_levels: {
       description:
         "Apply Levels effect — input/output black/white point control per channel. Use for fast contrast/exposure correction. " +

@@ -7,7 +7,7 @@
 <!-- AUTOGEN-START:numbers -->
 | Hệ thống | Đếm | Chi tiết |
 |---|---|---|
-| **premiere-pro-mcp** tools | **465** | 38 module trong [`src/tools/`](../src/tools/) (9 effects-* + 29 khác) |
+| **premiere-pro-mcp** tools | **466** | 38 module trong [`src/tools/`](../src/tools/) (9 effects-* + 29 khác) |
 | premiere LOC | 30,389 | TypeScript only |
 | **after-effects-mcp** tools | **132** | [`stdio-server.ts`](file:///Users/tai.ddtran/after-effects-mcp/src/stdio-server.ts) |
 | **Skills** | **29** | 4 higgsfield-* + 23 tglt-* ở [`~/.claude/skills/`](file:///Users/tai.ddtran/.claude/skills) |
@@ -21,7 +21,7 @@
 Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên tool.
 
 <!-- AUTOGEN-START:modules -->
-### Effects family (9 modules, 139 tools)
+### Effects family (9 modules, 140 tools)
 
 | Module | Lines | Tools | First → Last |
 |---|---|---|---|
@@ -29,7 +29,7 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [effects-generate.ts](../src/tools/effects-generate.ts) | 1891 | 24 | `apply_arithmetic` → `apply_cell_pattern` |
 | [effects-perspective-flip.ts](../src/tools/effects-perspective-flip.ts) | 1533 | 22 | `apply_sdr_conform` → `apply_turbulent_displace` |
 | [effects-stylize.ts](../src/tools/effects-stylize.ts) | 1267 | 21 | `set_effect_enabled` → `apply_reduce_interlace_flicker` |
-| [effects-blur-shadow.ts](../src/tools/effects-blur-shadow.ts) | 1046 | 17 | `apply_lens_distortion_correction` → `apply_lut` |
+| [effects-blur-shadow.ts](../src/tools/effects-blur-shadow.ts) | 1276 | 18 | `apply_lens_distortion_correction` → `apply_lut` |
 | [effects-key-stabilize-lumetri.ts](../src/tools/effects-key-stabilize-lumetri.ts) | 1186 | 11 | `stabilize_clip` → `apply_mc_look` |
 | [effects-vr.ts](../src/tools/effects-vr.ts) | 799 | 11 | `apply_vr_color_gradients` → `apply_vr_glow` |
 | [effects-core.ts](../src/tools/effects-core.ts) | 452 | 7 | `apply_effect` → `color_correct` |
