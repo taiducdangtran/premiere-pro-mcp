@@ -1,10 +1,11 @@
 # BACKLOG — Actionable feature work
 
-> **Updated 2026-06-04** — HEAD v1.2.71 (468 tools). Reorg gốc 2026-05-25: chỉ giữ item CHƯA làm. DONE → [DONE.md](DONE.md). BLOCKED → [../bugs/BLOCKED.md](../bugs/BLOCKED.md). Lịch sử suite cũ (B0-B6 đầy đủ + spike notes inline) → [`archive/backlog-history-pre-v1263.md`](archive/backlog-history-pre-v1263.md).
+> **Updated 2026-06-04** — HEAD v1.2.72 (468 tools). Reorg gốc 2026-05-25: chỉ giữ item CHƯA làm. DONE → [DONE.md](DONE.md). BLOCKED → [../bugs/BLOCKED.md](../bugs/BLOCKED.md). Lịch sử suite cũ (B0-B6 đầy đủ + spike notes inline) → [`archive/backlog-history-pre-v1263.md`](archive/backlog-history-pre-v1263.md).
 
 **Tool count:** 468 (v1.2.70 = +`ripple_delete_range` +`analyze_transcript_gaps`; v1.2.67 = +`apply_skin_soften`; v1.2.63 = v1.2.62 + 6 compose tools từ B5-B).
 
 **Recently shipped:**
+- **B5-E Mixkit stock provider** (v1.2.72, 2026-06-04) — free SFX + music, keyless, CEP-safe (Node fetch). Path-slug search (Mixkit `?q=` is fake client-side; verified). Video dropped (1080 account-gated HTTP 403; Pexels covers free HD/4K). Node-runtime verified live. `src/lib/stock/mixkit.ts`.
 - **Auto rough-cut primitives** (v1.2.70, 2026-06-04) — `ripple_delete_range` (xoá khoảng [start,end] + dồn gap đồng bộ V/A, 2-pha abort-safe, NTSC integer-grid) + `analyze_transcript_gaps` (SRT/VTT-first vì captionTracks gone trên 26.x). Live-verified SANDBOX + 3-agent adversarial review → 2 CRITICAL data-loss fixed. Spec: [auto-rough-cut-spec.md](auto-rough-cut-spec.md).
 - **`move_clip` #125-redux fix** (v1.2.71, 2026-06-04) — `clip.start=Time` RESIZES (méo clip) trên 26.2.2 → đổi sang `clip.move(Time)` + verify start AND duration; `new_track_index` honest-fail → `move_clip_to_track`. Live-verified.
 - **B4-5 `apply_skin_soften`** (v1.2.67, 2026-06-04) — native Beauty Box replacement; live-probed + verify-gated trên SANDBOX 26.2.2 (Impact `AE.Impact_Blur_FX` → blur prop = `Amount`; overwriteClip place→verify; source untouched; span khớp; occupancy-abort OK).
@@ -27,7 +28,7 @@
 |---|---|---|---|
 | **B4-3** | `apply_face_tracking_mask` | 30m | LIKELY BLOCKED — probe `clip.detectFaces / faceTracker / Auto Reframe.Face Detected Frames` |
 | **B5-C** | `apply_stabilization_qc` orchestrator | 1–2h | ffmpeg + motion-vector cross-process, phức tạp |
-| **B5-E Mixkit** | Stock scrape adapter (free SFX+music+video) | 6–8h | Brittle HTML scrape; cân nhắc trước build |
+| ~~B5-E Mixkit~~ | ✅ **SHIPPED v1.2.72** | — | sfx/music only (keyless, CEP-safe Node fetch). Path-slug search (`?q=` is fake client-side); video dropped (1080 account-gated 403, Pexels covers HD). Node-verified live. |
 
 ## ⚪ DEFERRED (chờ trigger)
 
@@ -71,7 +72,7 @@ Xem [BLOCKED.md](../bugs/BLOCKED.md). Tóm tắt suite-level:
 
 1. **B4-3 spike** Face Detection — 30m, unlock big feature hoặc clean-close (likely BLOCKED).
 2. **B3-1** Blend Mode — ⏸ cần user OK đầu tư **sweep thủ công 27 mode** (no-option-list API; phải chọn dropdown từng mode để đọc cặp enum). Không phải 30m như note cũ.
-3. **B5-E Mixkit** — consider nếu cần SFX/music ngoài Freesound (effort 6-8h, scrape brittle).
+3. ~~**B5-E Mixkit**~~ — ✅ SHIPPED v1.2.72 (sfx/music). Còn lại B4-3 + B3-1 đều **gated bởi host** (live-probe / dropdown sweep) — chờ host hồi.
 
 ## Bài học (rút từ 4 spike batch + B0-5 revert)
 
