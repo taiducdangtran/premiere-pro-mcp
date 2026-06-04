@@ -15,6 +15,7 @@ import { pixabay } from "../lib/stock/pixabay.js";
 import { freesound } from "../lib/stock/freesound.js";
 import { unsplash } from "../lib/stock/unsplash.js";
 import { iconify } from "../lib/stock/iconify.js";
+import { mixkit } from "../lib/stock/mixkit.js";
 import { getOutputDir } from "../lib/stock/env.js";
 import {
   StockProvider,
@@ -30,6 +31,7 @@ const PROVIDERS: Record<StockSource, StockProvider> = {
   freesound,
   unsplash,
   iconify,
+  mixkit,
 };
 
 /**
@@ -52,8 +54,9 @@ const AUTO_ROUTE: Record<StockType, StockSource[]> = {
   // Photo: Pexels first (more product/commercial style, license clean), Unsplash
   // second (more lifestyle/artistic). Set aggregate=true to query both.
   photo: ["pexels", "unsplash"],
-  sfx: ["freesound", "pixabay"],
-  music: ["freesound", "pixabay"],
+  // sfx/music: Freesound first, then Mixkit (keyless, CEP-safe) before Pixabay (dead in CEP).
+  sfx: ["freesound", "mixkit", "pixabay"],
+  music: ["freesound", "mixkit", "pixabay"],
 };
 
 function ok(data: unknown): CommandResult {
@@ -133,8 +136,9 @@ export function getStockTools(bridgeOptions: BridgeOptions) {
   return {
     stock_search: {
       description:
-        "Search free stock libraries (Pexels, Unsplash, Iconify, Freesound) for video, photo, icon, music, or SFX. " +
-        "Returns up to `limit` results. Use `source=auto` (default) — video → Pexels; photo → Pexels then Unsplash (set `aggregate=true` to query both for variety); sfx/music → Freesound. " +
+        "Search free stock libraries (Pexels, Unsplash, Iconify, Freesound, Mixkit) for video, photo, icon, music, or SFX. " +
+        "Returns up to `limit` results. Use `source=auto` (default) — video → Pexels; photo → Pexels then Unsplash (set `aggregate=true` to query both for variety); sfx/music → Freesound then Mixkit. " +
+        "Mixkit (source='mixkit') is FREE + keyless (no API token) for SFX + music via an HTML scrape that works inside Premiere's CEP sandbox (unlike Pixabay); Mixkit Free License (use in projects OK, no standalone redistribution). Mixkit video is NOT exposed (full-res is account-gated; Pexels covers free HD/4K video). " +
         "For icons use `source='iconify'` with `type='photo'` — 200k+ open-source icons (Material Symbols, Lucide, Tabler, Phosphor, Solar, mdi, …), FREE, no API key. Returned `id` is `prefix:name` (e.g. 'lucide:search'); download_url is a transparent PNG (rasterized from the Iconify SVG via wsrv.nl) that imports into Premiere with no dialog. " +
         "Returns array of `{ id, source, type, title, download_url, preview_url, license, width, height, duration_seconds, author, page_url }` — caller picks one and passes `id` + `source` + `type` to `stock_download`. " +
         "Requires API tokens in <repo>/.env (PEXELS_API_KEY, UNSPLASH_ACCESS_KEY, FREESOUND_API_KEY). Iconify needs no key. " +
@@ -159,10 +163,10 @@ export function getStockTools(bridgeOptions: BridgeOptions) {
           },
           source: {
             type: "string",
-            enum: ["auto", "pexels", "pixabay", "freesound", "unsplash", "iconify"],
+            enum: ["auto", "pexels", "pixabay", "freesound", "unsplash", "iconify", "mixkit"],
             description:
               "Provider to query. 'auto' (default) tries best-match provider for the type, then fallback. " +
-              "Set explicit (e.g. 'iconify') to bypass router. Iconify requires type='photo'.",
+              "Set explicit (e.g. 'iconify', 'mixkit') to bypass router. Iconify requires type='photo'; Mixkit supports sfx/music.",
           },
           limit: {
             type: "number",
@@ -259,7 +263,7 @@ export function getStockTools(bridgeOptions: BridgeOptions) {
           },
           source: {
             type: "string",
-            enum: ["pexels", "pixabay", "freesound", "unsplash", "iconify"],
+            enum: ["pexels", "pixabay", "freesound", "unsplash", "iconify", "mixkit"],
             description: "Provider that returned the asset (must match stock_search result.source).",
           },
           type: {

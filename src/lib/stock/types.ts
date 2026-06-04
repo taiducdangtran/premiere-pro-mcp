@@ -3,7 +3,7 @@
 // v1.2.69: Icons8 (paid search) replaced by Iconify (free, keyless; PNG via wsrv.nl).
 
 export type StockType = "video" | "photo" | "music" | "sfx";
-export type StockSource = "pexels" | "pixabay" | "freesound" | "unsplash" | "iconify";
+export type StockSource = "pexels" | "pixabay" | "freesound" | "unsplash" | "iconify" | "mixkit";
 
 export interface StockResult {
   /** Source-specific ID for `stock_download` to fetch the full asset. */

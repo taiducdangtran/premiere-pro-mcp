@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.72] - 2026-06-04 — Mixkit stock provider (free SFX + music, keyless, CEP-safe) — B5-E
+
+Adds **Mixkit** as a `stock_search` / `stock_download` source for free SFX + music — keyless (no API token), and CEP-safe because it uses plain Node `fetch` (not a spawned curl like Pixabay, which the CEP sandbox blocks). Tool count unchanged (**468** — Mixkit is a new provider behind the existing two stock tools).
+
+> **Spike-first (the project's hard rule) paid off twice here.** (1) A reachability spike confirmed Mixkit is server-rendered HTML with no Cloudflare challenge — viable via Node `fetch`. (2) Self-verifying the search caught that `?q=` does NOT filter server-side (it's client-side JS; `?q=swoosh`, `?q=rain`, `?q=dog` returned identical default lists) — the real filter is the URL path segment `/free-sound-effects/<slug>/`, which returns relevant results and a clean empty set for unknown slugs. (3) A download spike caught that Mixkit's full-res 1080 video is account-gated (HTTP 403 from any keyless fetch), so **video is intentionally not exposed** (Pexels already covers free HD/4K video); only the verified-downloadable SFX/music MP3s (HTTP 206) ship.
+
+### Added
+
+- **Mixkit stock adapter** ([src/lib/stock/mixkit.ts](src/lib/stock/mixkit.ts)) — `supports: ["sfx","music"]`. Search slugifies the query into Mixkit's path-based tag page (`/free-sound-effects/<slug>/`, `/free-stock-music/<slug>/`), scrapes the server-rendered cards (id + title + preview URL via the `audio-player` data-attrs and `item-grid-card__title`), and returns `StockResult[]`. Asset URLs are deterministic from the id, so `resolveDownloadUrl` needs no second request: sfx → `…/active_storage/sfx/<id>/<id>-preview.mp3`, music → `…/music/<id>/<id>.mp3`. License: Mixkit Free License (surfaced + `page_url` for attribution). **Verified live (2026-06-04)** against mixkit.co from the Node runtime: relevant results for sfx/music incl. multi-word queries ("glass break" → "Glass break with hammer thud"), clean empty for nonsense slugs, and asset MP3s fetch with HTTP 206.
+- Wired into [src/tools/stock.ts](src/tools/stock.ts): added to `PROVIDERS`, to `AUTO_ROUTE` for sfx/music (Freesound → **Mixkit** → Pixabay, so the CEP-working free source is tried before the CEP-dead Pixabay), and to both tools' `source` enums. `StockSource` in [src/lib/stock/types.ts](src/lib/stock/types.ts) gains `"mixkit"`.
+
 ## [1.2.71] - 2026-06-04 — `move_clip` data-corruption fix (Bug #125 redux — `clip.start=` resizes, not moves)
 
 The v1.2.70 `ripple_delete_range` work surfaced that `clip.start = Time` RESIZES a clip on Premiere 26.2.2 (stretches the left edge, corrupts the source range) instead of moving it. `move_clip` (the #125 v1.2.31 fix) tried exactly that API FIRST and verified only `clip.start.ticks == target`, so it reported `moved:true` on a corrupted clip. Tool count unchanged (**468**).
