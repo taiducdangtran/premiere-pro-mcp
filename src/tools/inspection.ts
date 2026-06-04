@@ -1,5 +1,6 @@
 import { buildToolScript, escapeForExtendScript } from "../bridge/script-builder.js";
 import { sendCommand, BridgeOptions } from "../bridge/file-bridge.js";
+import { cacheGet, cacheSet, DEFAULT_TTL_MS } from "../lib/result-cache.js";
 
 export function getInspectionTools(bridgeOptions: BridgeOptions) {
   return {
@@ -249,6 +250,14 @@ export function getInspectionTools(bridgeOptions: BridgeOptions) {
             type: "boolean",
             description: "Include the per-clip effects array (default: true). Set false to shrink output on effect-heavy clips.",
           },
+          use_cache: {
+            type: "boolean",
+            description: "B2-3 (opt-in, default false): cache the result keyed by the sequence's STRUCTURAL fingerprint + these args. A repeated identical call returns the cached payload (with `cached:true`) ONLY while the timeline is unchanged (any add/move/trim/rename invalidates it) AND within cache_ttl_seconds. Safe for read-only inspection; never affects normal (uncached) behavior.",
+          },
+          cache_ttl_seconds: {
+            type: "number",
+            description: "TTL for use_cache entries in seconds (default 30). Caps staleness even if a change somehow didn't alter the fingerprint.",
+          },
         },
       },
       handler: async (args: {
@@ -257,10 +266,42 @@ export function getInspectionTools(bridgeOptions: BridgeOptions) {
         tracks_limit?: number;
         clips_per_track_limit?: number;
         include_effects?: boolean;
+        use_cache?: boolean;
+        cache_ttl_seconds?: number;
       }) => {
         const seqLookup = args.sequence_id
           ? `var seq = __findSequence("${escapeForExtendScript(args.sequence_id)}"); if (!seq) return __error("Sequence not found");`
           : `var seq = app.project.activeSequence; if (!seq) return __error("No active sequence");`;
+
+        // B2-3: opt-in fingerprint-keyed cache. Cheap fingerprint fetch first; on a hit
+        // (same structure + within TTL) we skip the expensive full-info script entirely.
+        let cacheKey: string | null = null;
+        if (args.use_cache === true) {
+          const fpScript = buildToolScript(`
+            ${seqLookup}
+            var fp = __getSequenceFingerprint(seq);
+            if (!fp) return __error("Could not fingerprint sequence");
+            return __result(fp);
+          `);
+          const fpRes = await sendCommand(fpScript, bridgeOptions);
+          if (fpRes.success) {
+            const fp = (fpRes as { data: { seqId: string; fingerprint: string } }).data;
+            const argSig = JSON.stringify({
+              s: args.sequence_id ?? "_active",
+              so: args.summary_only === true,
+              tl: typeof args.tracks_limit === "number" ? args.tracks_limit : -1,
+              cl: typeof args.clips_per_track_limit === "number" ? args.clips_per_track_limit : -1,
+              ie: args.include_effects !== false,
+            });
+            cacheKey = `full_seq_info:${fp.seqId}:${fp.fingerprint}:${argSig}`;
+            const hit = cacheGet(cacheKey);
+            if (hit !== undefined) {
+              return { success: true, data: { ...(hit as Record<string, unknown>), cached: true } };
+            }
+          }
+          // fingerprint failed → fall through to a normal uncached fetch (no key set).
+        }
+
         const summaryOnly = args.summary_only === true;
         const tracksLimit = typeof args.tracks_limit === "number" ? args.tracks_limit : -1;
         const clipsPerTrackLimit = typeof args.clips_per_track_limit === "number" ? args.clips_per_track_limit : -1;
@@ -550,6 +591,42 @@ export function getInspectionTools(bridgeOptions: BridgeOptions) {
           }
 
           return __result(info);
+        `);
+        const res = await sendCommand(script, bridgeOptions);
+        // B2-3: store on success when caching was requested + fingerprint resolved.
+        if (cacheKey && res.success) {
+          const ttlMs = typeof args.cache_ttl_seconds === "number" && args.cache_ttl_seconds > 0
+            ? args.cache_ttl_seconds * 1000
+            : DEFAULT_TTL_MS;
+          cacheSet(cacheKey, (res as { data: unknown }).data, ttlMs);
+        }
+        return res;
+      },
+    },
+
+    get_sequence_fingerprint: {
+      description:
+        "B2-3 (v1.2.75): return a deterministic STRUCTURAL fingerprint of a sequence — a djb2 hash over the sorted list of `name@startTicks@durTicks` for every clip across all video+audio tracks (track index dropped). " +
+        "Same layout ⇒ same fingerprint; any add / move / trim / rename / ripple ⇒ different fingerprint. " +
+        "Cheap change-detection: fingerprint → do work → fingerprint again → compare, to know whether the timeline shifted underneath you WITHOUT re-fetching full sequence info. Also the cache key behind get_full_sequence_info `use_cache`.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          sequence_id: {
+            type: "string",
+            description: "Sequence name or ID. Uses active sequence if omitted.",
+          },
+        },
+      },
+      handler: async (args: { sequence_id?: string }) => {
+        const seqLookup = args.sequence_id
+          ? `var seq = __findSequence("${escapeForExtendScript(args.sequence_id)}"); if (!seq) return __error("Sequence not found");`
+          : `var seq = app.project.activeSequence; if (!seq) return __error("No active sequence");`;
+        const script = buildToolScript(`
+          ${seqLookup}
+          var fp = __getSequenceFingerprint(seq);
+          if (!fp) return __error("Could not fingerprint sequence");
+          return __result(fp);
         `);
         return sendCommand(script, bridgeOptions);
       },

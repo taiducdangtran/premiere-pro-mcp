@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.75] - 2026-06-04 — Deferred batch cleared: Lumetri value modes (B2-2) + sequence fingerprint/cache (B2-3) + local RAG tooling (B1-7)
+
+Tool count **470** (+1: `get_sequence_fingerprint`).
+
+### Added
+
+- **B2-3 `get_sequence_fingerprint`** ([src/tools/inspection.ts](src/tools/inspection.ts)) + **result cache** ([src/lib/result-cache.ts](src/lib/result-cache.ts)). The fingerprint is a deterministic djb2 hash over the sorted `name@startTicks@durTicks` list of every clip across all tracks (track index dropped, per CVP) — same layout ⇒ same hash; any add/move/trim/rename/ripple ⇒ different. Cheap change-detection without re-fetching full info. **`get_full_sequence_info` gains an opt-in `use_cache`** (default false) keyed by that fingerprint + a `cache_ttl_seconds` (default 30): a repeated identical call returns the cached payload (`cached:true`) ONLY while the timeline is unchanged AND within TTL. **Safety model** (the cache was flagged a stale-data risk in BACKLOG): opt-in only, fingerprint-invalidated, TTL-bounded, read-only — normal uncached behavior is untouched. 7 unit tests in [tests/lib/result-cache.test.ts](tests/lib/result-cache.test.ts). **Verified live (26.2.2):** fingerprint of the active 95-clip sequence = `2d70da97`, deterministic across repeated calls.
+
+### Changed
+
+- **B2-2 Lumetri value modes** — `color_correct` gains `value_mode: "absolute" | "relative"` (default `absolute` — behavior unchanged). In `relative` mode each value is a DELTA added to the property's current value (read-then-add), enabling composite/brand-kit grading ("nudge Exposure +0.3 from wherever it is"). Values are clamped to documented ranges and the result reports each property's `{value, mode, current, clamped}`. Powered by a new `__computeLumetriValue` helper in [src/bridge/script-builder.ts](src/bridge/script-builder.ts). **Verified live:** absolute/relative/clamp-high/clamp-low/no-current-fallback all compute correctly on-host.
+
+### Tooling (not an MCP tool)
+
+- **B1-7 local RAG** ([scripts/tglt-rag.mjs](scripts/tglt-rag.mjs)) — a **zero-dependency, scope-safe** RAG CLI for the TGLT knowledge base, living inside the repo (does NOT touch the external `tglt-video-editing` skill dir; the skill can shell out to it). Section-aware ~280-word chunker + BM25 keyword retrieval + `expandToWindows(radius)` neighbor expansion + 0.3 threshold. The semantic half (Xenova/all-MiniLM-L6-v2, 384-dim, per the original spec) is an **optional** upgrade that activates only if `@huggingface/transformers` is installed — keeping the server's clean 2-dependency footprint intact unless opted in. The corpus (73 TGLT projects) stays external (pass its dir to `index`). **Verified:** indexed repo `docs/` → 305 chunks; query "stabilization motion qc" surfaced the right docs with neighbor windows; lexical-only (no model) as designed.
+
 ## [1.2.74] - 2026-06-04 — Stabilization QC tool (B5-C) + effect-alias lookup helper (B2-1); B4-4 confirmed BLOCKED
 
 Tool count **469** (+1: `apply_stabilization_qc`).

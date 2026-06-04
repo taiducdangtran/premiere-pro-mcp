@@ -707,6 +707,75 @@ function __findAudioEffectByAliases(names) {
   return null;
 }
 
+// B2-2 (v1.2.75): Lumetri value computation with absolute/relative modes + optional clamp.
+// Lumetri props are absolute (setValue overwrites) and Premiere clamps internally, but a
+// composite / brand-kit orchestrator often wants delta-only ("nudge Exposure +0.3 from
+// wherever it currently is") or to pre-clamp to a documented UI range before writing.
+// This centralizes that so the 4 Lumetri entry points don't each re-implement it.
+//   prop:      the property object (must support getValue) — pass null to skip the read.
+//   requested: the number the caller passed.
+//   mode:      "relative" → current + requested; anything else → "absolute" (requested as-is).
+//   min/max:   optional clamp bounds (non-number = no clamp on that side).
+// Returns { value, mode, current, clamped }. Does NOT call setValue — caller sets value.
+function __computeLumetriValue(prop, requested, mode, min, max) {
+  var current = null;
+  if (prop) { try { current = prop.getValue(); } catch (e) {} }
+  if (typeof current !== "number") current = null;
+  var isRel = (mode === "relative");
+  var v = (isRel && current !== null) ? (current + requested) : requested;
+  var clamped = false;
+  if (typeof min === "number" && v < min) { v = min; clamped = true; }
+  if (typeof max === "number" && v > max) { v = max; clamped = true; }
+  return { value: v, mode: (isRel ? "relative" : "absolute"), current: current, clamped: clamped };
+}
+
+// B2-3 (v1.2.75): djb2 string hash → unsigned hex. ES3-safe (no >>> issues handled below).
+function __djb2(str) {
+  var h = 5381;
+  for (var i = 0; i < str.length; i++) {
+    h = (((h << 5) + h) + str.charCodeAt(i)) & 0xFFFFFFFF;
+  }
+  // Force unsigned 32-bit before hex (ES3: h can be negative after & 0xFFFFFFFF).
+  if (h < 0) h = h + 4294967296;
+  return h.toString(16);
+}
+
+// B2-3 (v1.2.75): deterministic STRUCTURAL fingerprint of a sequence — a sorted list of
+// "V|name@startTicks@durTicks" / "A|..." across all video+audio tracks (track INDEX dropped,
+// matching CVP's getSequenceFingerprint), djb2-hashed. Same layout => same fingerprint; any
+// add / move / trim / rename / ripple ⇒ different. Cheap change-detection: an agent can
+// fingerprint, do work, fingerprint again, and compare to know whether the timeline shifted
+// underneath it WITHOUT re-fetching full sequence info. Also the cache key for opt-in result
+// caching (get_full_sequence_info use_cache). Returns null if seq missing.
+function __getSequenceFingerprint(seq) {
+  if (!seq) return null;
+  var parts = [];
+  var vCount = 0, aCount = 0;
+  try { vCount = seq.videoTracks.numTracks; } catch (e) {}
+  for (var t = 0; t < vCount; t++) {
+    var vt = seq.videoTracks[t];
+    var n = 0; try { n = vt.clips.numItems; } catch (e2) {}
+    for (var c = 0; c < n; c++) {
+      try { var cl = vt.clips[c]; parts.push("V|" + cl.name + "@" + cl.start.ticks + "@" + cl.duration.ticks); } catch (e3) {}
+    }
+  }
+  try { aCount = seq.audioTracks.numTracks; } catch (e4) {}
+  for (var t2 = 0; t2 < aCount; t2++) {
+    var at = seq.audioTracks[t2];
+    var n2 = 0; try { n2 = at.clips.numItems; } catch (e5) {}
+    for (var c2 = 0; c2 < n2; c2++) {
+      try { var ac = at.clips[c2]; parts.push("A|" + ac.name + "@" + ac.start.ticks + "@" + ac.duration.ticks); } catch (e6) {}
+    }
+  }
+  parts.sort();
+  return {
+    seqId: seq.sequenceID,
+    seqName: seq.name,
+    clipCount: parts.length,
+    fingerprint: __djb2(parts.join(";"))
+  };
+}
+
 // Bug #137 family (v1.2.37): every destructive op should call this with the
 // payload it would have returned. The helper appends persistedToDisk + warning
 // + saveError fields, and (when autoSave is true) calls app.project.save()

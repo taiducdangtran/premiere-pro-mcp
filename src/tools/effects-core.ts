@@ -337,7 +337,10 @@ export function getEffectsCoreTools(bridgeOptions: BridgeOptions) {
     },
 
     color_correct: {
-      description: "Apply basic color correction to a clip using Lumetri Color",
+      description:
+        "Apply basic color correction to a clip using Lumetri Color. " +
+        "B2-2 (v1.2.75): `value_mode` — `absolute` (default, value overwrites) or `relative` (value is a DELTA added to the property's current value, e.g. nudge Exposure +0.3 from wherever it is). " +
+        "Values are clamped to documented ranges; the result reports each property's `{value, mode, current, clamped}` so you can see what actually landed.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -345,20 +348,26 @@ export function getEffectsCoreTools(bridgeOptions: BridgeOptions) {
             type: "string",
             description: "Node ID of the clip",
           },
-          exposure: { type: "number", description: "Exposure adjustment (-4.0 to 4.0)" },
-          contrast: { type: "number", description: "Contrast adjustment (-100 to 100)" },
-          highlights: { type: "number", description: "Highlights adjustment (-100 to 100)" },
-          shadows: { type: "number", description: "Shadows adjustment (-100 to 100)" },
-          whites: { type: "number", description: "Whites adjustment (-100 to 100)" },
-          blacks: { type: "number", description: "Blacks adjustment (-100 to 100)" },
-          temperature: { type: "number", description: "Color temperature adjustment" },
-          tint: { type: "number", description: "Tint adjustment" },
-          saturation: { type: "number", description: "Saturation (0-200, 100 = normal)" },
+          value_mode: {
+            type: "string",
+            enum: ["absolute", "relative"],
+            description: "absolute (default): each value overwrites. relative: each value is a delta added to the current property value (read-then-add). Useful for composite/brand-kit grading.",
+          },
+          exposure: { type: "number", description: "Exposure (absolute -4.0..4.0; clamped -5..5). In relative mode this is a delta." },
+          contrast: { type: "number", description: "Contrast (-100..100). Delta in relative mode." },
+          highlights: { type: "number", description: "Highlights (-100..100). Delta in relative mode." },
+          shadows: { type: "number", description: "Shadows (-100..100). Delta in relative mode." },
+          whites: { type: "number", description: "Whites (-100..100). Delta in relative mode." },
+          blacks: { type: "number", description: "Blacks (-100..100). Delta in relative mode." },
+          temperature: { type: "number", description: "Color temperature (unclamped). Delta in relative mode." },
+          tint: { type: "number", description: "Tint (unclamped). Delta in relative mode." },
+          saturation: { type: "number", description: "Saturation (0..200, 100 = normal). Delta in relative mode." },
         },
         required: ["node_id"],
       },
       handler: async (args: {
         node_id: string;
+        value_mode?: "absolute" | "relative";
         exposure?: number;
         contrast?: number;
         highlights?: number;
@@ -369,15 +378,21 @@ export function getEffectsCoreTools(bridgeOptions: BridgeOptions) {
         tint?: number;
         saturation?: number;
       }) => {
+        const valueMode = args.value_mode === "relative" ? "relative" : "absolute";
+        // Per-property [min,max] clamp ranges. null = no clamp on that side.
+        // Each line: prop displayName, requested value, clamp min, clamp max, changes key.
+        const cc = (displayName: string, value: number, min: string, max: string, key: string) =>
+          `if (name === "${displayName}") { var c = __computeLumetriValue(prop, ${value}, __vmode, ${min}, ${max}); try { prop.setValue(c.value, true); changes.${key} = c; } catch(eCC) { changes.${key} = { error: eCC.toString(), requested: ${value} }; } }`;
         // First apply Lumetri Color effect, then set its properties
         const script = buildToolScript(`
           app.enableQE();
+          var __vmode = "${valueMode}";
           var qeSeq = qe.project.getActiveSequence();
           if (!qeSeq) return __error("No active sequence (QE)");
-          
+
           var result = __findClip("${escapeForExtendScript(args.node_id)}");
           if (!result) return __error("Clip not found");
-          
+
           // Apply Lumetri Color if not already present
           var clip = result.clip;
           var hasLumetri = false;
@@ -387,7 +402,7 @@ export function getEffectsCoreTools(bridgeOptions: BridgeOptions) {
               break;
             }
           }
-          
+
           if (!hasLumetri) {
             var qeTrack = qeSeq.getVideoTrackAt(result.trackIndex);
             var qeClip = __getQEClip(result);
@@ -397,13 +412,12 @@ export function getEffectsCoreTools(bridgeOptions: BridgeOptions) {
             qeClip.addVideoEffect(lumetriFound.effect);
           }
 
-          // Set Lumetri properties.
+          // Set Lumetri properties via __computeLumetriValue (B2-2: absolute/relative + clamp).
           // Bug #74: "Saturation" appears 3x in Lumetri (Basic / Creative / Color Wheels).
           // Iterating in order and stopping at first "Saturation" hits Basic Correction
           // — which is what we want — but the OTHER two Saturation entries are color
-          // arrays, not numbers, and if Premiere reorders props in a future build, we'd
-          // hit a non-number first and throw "Invalid parameter". We now skip any
-          // Saturation prop whose current value is not a plain number.
+          // arrays, not numbers. We skip any Saturation prop whose current value is not a
+          // plain number (also makes relative-mode read safe — non-number current → absolute).
           var changes = {};
           var saturationAttempts = 0;
           var saturationErrors = [];
@@ -413,23 +427,22 @@ export function getEffectsCoreTools(bridgeOptions: BridgeOptions) {
               for (var p = 0; p < comp.properties.numItems; p++) {
                 var prop = comp.properties[p];
                 var name = prop.displayName;
-                ${args.exposure !== undefined ? `if (name === "Exposure") { try { prop.setValue(${args.exposure}, true); changes.exposure = ${args.exposure}; } catch(eE) {} }` : ""}
-                ${args.contrast !== undefined ? `if (name === "Contrast") { try { prop.setValue(${args.contrast}, true); changes.contrast = ${args.contrast}; } catch(eC) {} }` : ""}
-                ${args.highlights !== undefined ? `if (name === "Highlights") { try { prop.setValue(${args.highlights}, true); changes.highlights = ${args.highlights}; } catch(eH) {} }` : ""}
-                ${args.shadows !== undefined ? `if (name === "Shadows") { try { prop.setValue(${args.shadows}, true); changes.shadows = ${args.shadows}; } catch(eS) {} }` : ""}
-                ${args.whites !== undefined ? `if (name === "Whites") { try { prop.setValue(${args.whites}, true); changes.whites = ${args.whites}; } catch(eW) {} }` : ""}
-                ${args.blacks !== undefined ? `if (name === "Blacks") { try { prop.setValue(${args.blacks}, true); changes.blacks = ${args.blacks}; } catch(eB) {} }` : ""}
-                ${args.temperature !== undefined ? `if (name === "Temperature") { try { prop.setValue(${args.temperature}, true); changes.temperature = ${args.temperature}; } catch(eT) {} }` : ""}
-                ${args.tint !== undefined ? `if (name === "Tint") { try { prop.setValue(${args.tint}, true); changes.tint = ${args.tint}; } catch(eTi) {} }` : ""}
+                ${args.exposure !== undefined ? cc("Exposure", args.exposure, "-5", "5", "exposure") : ""}
+                ${args.contrast !== undefined ? cc("Contrast", args.contrast, "-100", "100", "contrast") : ""}
+                ${args.highlights !== undefined ? cc("Highlights", args.highlights, "-100", "100", "highlights") : ""}
+                ${args.shadows !== undefined ? cc("Shadows", args.shadows, "-100", "100", "shadows") : ""}
+                ${args.whites !== undefined ? cc("Whites", args.whites, "-100", "100", "whites") : ""}
+                ${args.blacks !== undefined ? cc("Blacks", args.blacks, "-100", "100", "blacks") : ""}
+                ${args.temperature !== undefined ? cc("Temperature", args.temperature, "null", "null", "temperature") : ""}
+                ${args.tint !== undefined ? cc("Tint", args.tint, "null", "null", "tint") : ""}
                 ${args.saturation !== undefined ? `
                 if (name === "Saturation") {
                   saturationAttempts++;
                   var curVal = null;
                   try { curVal = prop.getValue(); } catch(eGS) {}
-                  // Only treat as Basic Correction Saturation if the current value is a
-                  // simple number (not an [r,g,b] array — those are Color Wheels variants).
                   if (typeof curVal === "number" && changes.saturation === undefined) {
-                    try { prop.setValue(${args.saturation}, true); changes.saturation = ${args.saturation}; }
+                    var cSat = __computeLumetriValue(prop, ${args.saturation}, __vmode, 0, 200);
+                    try { prop.setValue(cSat.value, true); changes.saturation = cSat; }
                     catch(eSt) { saturationErrors.push("idx " + p + " setValue: " + eSt.toString()); }
                   }
                 }
@@ -442,7 +455,7 @@ export function getEffectsCoreTools(bridgeOptions: BridgeOptions) {
             return __error("Bug #74: could not set Lumetri Saturation. Attempts=" + saturationAttempts + " errors=" + saturationErrors.join("; "));
           }` : ""}
 
-          return __result({ colorCorrected: true, clipName: clip.name, changes: changes });
+          return __result({ colorCorrected: true, clipName: clip.name, valueMode: __vmode, changes: changes });
         `);
         return sendCommand(script, bridgeOptions);
       },
