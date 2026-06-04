@@ -343,7 +343,9 @@ export function getClipboardTools(bridgeOptions: BridgeOptions) {
     },
 
     set_blend_mode: {
-      description: "Set the blend mode on a video clip. Uses the Opacity effect's Blend Mode property.",
+      description:
+        "Set the blend mode on a video clip (the Opacity effect's Blend Mode). " +
+        "Bug #B3-1 fix (v1.2.73): on Premiere 26.2.2 the Opacity component exposes TWO coupled 'Blend Mode' properties — an internal enum-ID (a scattered permutation of 0–26, NOT the menu order) and a menu-index — and the UI writes BOTH. The old handler wrote a single 1–27 sequential value to only the first property, so it set the WRONG mode (or none). The correct (enum-ID, menu-index) pair for each of the 27 modes was reverse-engineered by a live UI sweep (manually selecting each dropdown entry and reading both DOM values) on 26.2.2 and is hard-coded below; the handler writes both properties and read-back verifies the result. Accepts 'Linear Dodge', 'Linear Dodge (Add)', or 'Add' for the additive mode.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -366,15 +368,29 @@ export function getClipboardTools(bridgeOptions: BridgeOptions) {
         required: ["node_id", "blend_mode"],
       },
       handler: async (args: { node_id: string; blend_mode: string }) => {
-        const blendModeMap: Record<string, number> = {
-          "Normal": 1, "Dissolve": 2, "Darken": 3, "Multiply": 4, "Color Burn": 5,
-          "Linear Burn": 6, "Darker Color": 7, "Lighten": 8, "Screen": 9, "Color Dodge": 10,
-          "Linear Dodge": 11, "Lighter Color": 12, "Overlay": 13, "Soft Light": 14,
-          "Hard Light": 15, "Vivid Light": 16, "Linear Light": 17, "Pin Light": 18,
-          "Hard Mix": 19, "Difference": 20, "Exclusion": 21, "Subtract": 22, "Divide": 23,
-          "Hue": 24, "Saturation": 25, "Color": 26, "Luminosity": 27
+        // [enum-ID (prop #1), menu-index (prop #2)] — reverse-engineered via live UI
+        // sweep on Premiere 26.2.2 (B3-1). prop #1 is a permutation of 0–26 (the bug:
+        // the old code assumed sequential 1–27); prop #2 is the dropdown position.
+        const BLEND_MODE_PAIRS: Record<string, [number, number]> = {
+          "Normal": [18, 0], "Dissolve": [6, 1], "Darken": [3, 3], "Multiply": [17, 4],
+          "Color Burn": [1, 5], "Linear Burn": [13, 6], "Darker Color": [4, 7],
+          "Lighten": [11, 9], "Screen": [22, 10], "Color Dodge": [2, 11],
+          "Linear Dodge": [14, 12], "Lighter Color": [12, 13],
+          "Overlay": [19, 15], "Soft Light": [23, 16], "Hard Light": [8, 17],
+          "Vivid Light": [24, 18], "Linear Light": [15, 19], "Pin Light": [20, 20], "Hard Mix": [9, 21],
+          "Difference": [5, 23], "Exclusion": [7, 24], "Subtract": [25, 25], "Divide": [26, 26],
+          "Hue": [10, 28], "Saturation": [21, 29], "Color": [0, 30], "Luminosity": [16, 31],
         };
-        const modeValue = blendModeMap[args.blend_mode] ?? 1;
+        let mode = args.blend_mode;
+        if (mode === "Linear Dodge (Add)" || mode === "Add") mode = "Linear Dodge";
+        const pair = BLEND_MODE_PAIRS[mode];
+        if (!pair) {
+          return {
+            success: false,
+            error: `Unknown blend_mode "${args.blend_mode}". Valid: ${Object.keys(BLEND_MODE_PAIRS).join(", ")}`,
+          };
+        }
+        const [enumId, menuIdx] = pair;
 
         const script = buildToolScript(`
           // Bug #136: refuse cross-seq DOM mutation.
@@ -383,23 +399,37 @@ export function getClipboardTools(bridgeOptions: BridgeOptions) {
           var result = __fc.result;
 
           var clip = result.clip;
-          var set = false;
+          var op = null;
           for (var i = 0; i < clip.components.numItems; i++) {
-            var comp = clip.components[i];
-            if (comp.displayName === "Opacity") {
-              for (var p = 0; p < comp.properties.numItems; p++) {
-                if (comp.properties[p].displayName === "Blend Mode") {
-                  comp.properties[p].setValue(${modeValue}, true);
-                  set = true;
-                  break;
-                }
-              }
-              break;
-            }
+            if (clip.components[i].displayName === "Opacity") { op = clip.components[i]; break; }
+          }
+          if (!op) return __error("No Opacity component on clip (not a video clip?)");
+
+          // Collect BOTH "Blend Mode" properties in order (#1 = enum-ID, #2 = menu-index).
+          var bm = [];
+          for (var p = 0; p < op.properties.numItems; p++) {
+            if (op.properties[p].displayName === "Blend Mode") bm.push(op.properties[p]);
+          }
+          if (bm.length < 2) {
+            return __error("Expected 2 'Blend Mode' properties on Opacity, found " + bm.length +
+              " — host blend-mode layout differs from the 26.2.2 B3-1 sweep; update set_blend_mode pairs.");
           }
 
-          if (!set) return __error("Could not find Blend Mode property on clip");
-          return __result({ blendMode: "${escapeForExtendScript(args.blend_mode)}", clip: clip.name });
+          bm[0].setValue(${enumId}, true);
+          bm[1].setValue(${menuIdx}, true);
+
+          // Read-back verify (write→read on the same property is reliable, unlike UI→DOM).
+          var r1 = bm[0].getValue(), r2 = bm[1].getValue();
+          var verified = (Math.abs(r1 - ${enumId}) < 0.5 && Math.abs(r2 - ${menuIdx}) < 0.5);
+
+          return __result({
+            blendMode: "${escapeForExtendScript(mode)}",
+            target: [${enumId}, ${menuIdx}],
+            readBack: [r1, r2],
+            verified: verified,
+            clip: clip.name,
+            note: verified ? null : "Read-back did not match target — host blend-mode enums may differ from the 26.2.2 sweep."
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },

@@ -8,6 +8,17 @@
 
 ## Confirmed upstream-zombie / API gone
 
+### B4-3 `apply_face_tracking_mask` — no scriptable face detection or mask tracking (Premiere 26.2.2 spike 2026-06-04)
+- **Premiere version probed:** `app.version` = `"26.2.2"`.
+- **Probe output:**
+  - Face detection DOM: `app.detectFaces` / `app.faceDetection` / `seq.detectFaces` / `seq.autoReframe` → ALL `undefined`. No scriptable face detection.
+  - Effect surface: the full 134-effect list ([`list_available_effects`](../../src/tools/effects.ts)) has NO face/tracking effect — only `Mask`, `Mask2`, `Track Matte Key`, `Auto Reframe`, `Auto Align`. No Mocha, no "Face Tracker", no "Object/Mask Tracking".
+  - ⚠️ `qe.project.getVideoEffectByName(name)` returns a **truthy stub for ANY string** (verified with a fake name) — NOT a valid existence check; ignore "found" from it.
+  - Mask tracking is UI-only (mask DOM suite gone — see "Mask API gone" below, B0-2).
+- **Why blocked:** needs (a) face detection → no API, AND (b) mask-track-to-face → UI-only. Both legs unavailable on 26.2.2.
+- **Workaround:** Premiere UI (Effect Controls mask → Track) or AE (mocha/face tracking) round-trip. No MCP path.
+- **Reference:** spike 2026-06-04 (B4-3).
+
 ### #96 `add_universal_counting_leader`
 - **Probe status:** `qe.project.newUniversalCountingLeader` exists (length=0, variadic) nhưng mọi signature combo probed (0-arg, 1-3 ints, 4-5 ints, string + ints, path + bool) trả `"Not Enough Parameters"` hoặc `"Illegal Parameter type"`.
 - **Sweep:** #40 (v1.2.48).

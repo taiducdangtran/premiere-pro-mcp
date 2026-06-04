@@ -1,10 +1,11 @@
 # BACKLOG — Actionable feature work
 
-> **Updated 2026-06-04** — HEAD v1.2.72 (468 tools). Reorg gốc 2026-05-25: chỉ giữ item CHƯA làm. DONE → [DONE.md](DONE.md). BLOCKED → [../bugs/BLOCKED.md](../bugs/BLOCKED.md). Lịch sử suite cũ (B0-B6 đầy đủ + spike notes inline) → [`archive/backlog-history-pre-v1263.md`](archive/backlog-history-pre-v1263.md).
+> **Updated 2026-06-04** — HEAD v1.2.73 (468 tools). Reorg gốc 2026-05-25: chỉ giữ item CHƯA làm. DONE → [DONE.md](DONE.md). BLOCKED → [../bugs/BLOCKED.md](../bugs/BLOCKED.md). Lịch sử suite cũ (B0-B6 đầy đủ + spike notes inline) → [`archive/backlog-history-pre-v1263.md`](archive/backlog-history-pre-v1263.md).
 
 **Tool count:** 468 (v1.2.70 = +`ripple_delete_range` +`analyze_transcript_gaps`; v1.2.67 = +`apply_skin_soften`; v1.2.63 = v1.2.62 + 6 compose tools từ B5-B).
 
 **Recently shipped:**
+- **B3-1 `set_blend_mode` fix** (v1.2.73, 2026-06-04) — Opacity has 2 coupled "Blend Mode" props (enum-ID = permutation of 0–26, NOT menu order, + menu-index); old code wrote 1 sequential value to 1 prop → wrong mode. 27-mode UI sweep → paired table; writes both props + read-back. Verified end-to-end. `src/tools/clipboard.ts`. (B4-3 face-tracking probed same day → BLOCKED, see [../bugs/BLOCKED.md](../bugs/BLOCKED.md).)
 - **B5-E Mixkit stock provider** (v1.2.72, 2026-06-04) — free SFX + music, keyless, CEP-safe (Node fetch). Path-slug search (Mixkit `?q=` is fake client-side; verified). Video dropped (1080 account-gated HTTP 403; Pexels covers free HD/4K). Node-runtime verified live. `src/lib/stock/mixkit.ts`.
 - **Auto rough-cut primitives** (v1.2.70, 2026-06-04) — `ripple_delete_range` (xoá khoảng [start,end] + dồn gap đồng bộ V/A, 2-pha abort-safe, NTSC integer-grid) + `analyze_transcript_gaps` (SRT/VTT-first vì captionTracks gone trên 26.x). Live-verified SANDBOX + 3-agent adversarial review → 2 CRITICAL data-loss fixed. Spec: [auto-rough-cut-spec.md](auto-rough-cut-spec.md).
 - **`move_clip` #125-redux fix** (v1.2.71, 2026-06-04) — `clip.start=Time` RESIZES (méo clip) trên 26.2.2 → đổi sang `clip.move(Time)` + verify start AND duration; `new_track_index` honest-fail → `move_clip_to_track`. Live-verified.
@@ -20,13 +21,13 @@
 
 | ID | Item | Effort | Notes |
 |---|---|---|---|
-| **B3-1** | Blend Mode enum — fix `set_blend_mode` | ~1-2h (sweep) | **Probed 2026-06-04 — bigger than 30m.** Opacity (`AE.ADBE Opacity`) có **2** property "Blend Mode" (idx1 default 18, idx2 default 0); UI set 1 mode → ghi **CẢ HAI** với 2 enum nội bộ KHÁC nhau (Normal=18/0, Soft Light=23/16 — không theo thứ tự dropdown). Current code ghi idx1 với map 1-27 → SAI. Cần sweep thủ công 27 mode (user chọn dropdown → đọc cặp giá trị) để dựng paired table. No-option-list API. ⏸ defer cho tới khi user OK đầu tư sweep. |
+| ~~B3-1~~ | Blend Mode enum — fix `set_blend_mode` | — | ✅ **SHIPPED v1.2.73.** 27-mode UI sweep done (user-driven); built paired (enum-ID, menu-index) table — enum-ID = permutation of 0–26, not menu order (that was the bug). Handler writes BOTH props + read-back verify. Verified live + end-to-end (script-set Multiply → UI shows Multiply). |
 
 ## 🟡 WAITING ON SPIKE (probe trước khi code)
 
 | ID | Item | Spike cost | Likely outcome |
 |---|---|---|---|
-| **B4-3** | `apply_face_tracking_mask` | 30m | LIKELY BLOCKED — probe `clip.detectFaces / faceTracker / Auto Reframe.Face Detected Frames` |
+| ~~B4-3~~ | `apply_face_tracking_mask` | — | ❌ **BLOCKED** (probed 2026-06-04) → moved to [../bugs/BLOCKED.md](../bugs/BLOCKED.md). No scriptable face detection (`detectFaces`/`faceTracker` undefined), no face/track effect in the 134-effect list, mask-track UI-only. `getVideoEffectByName` returns truthy for any name (not a valid check). |
 | **B5-C** | `apply_stabilization_qc` orchestrator | 1–2h | ffmpeg + motion-vector cross-process, phức tạp |
 | ~~B5-E Mixkit~~ | ✅ **SHIPPED v1.2.72** | — | sfx/music only (keyless, CEP-safe Node fetch). Path-slug search (`?q=` is fake client-side); video dropped (1080 account-gated 403, Pexels covers HD). Node-verified live. |
 
@@ -70,9 +71,9 @@ Xem [BLOCKED.md](../bugs/BLOCKED.md). Tóm tắt suite-level:
 
 > ✅ Đã xong: B4-5 (v1.2.67), Smoke v1.2.63 stock gate, auto rough-cut (v1.2.70), move_clip #125-redux + #149 (v1.2.66/71). **Bug backlog = 0.** Các item còn lại đều cần spike hoặc quyết định đầu tư.
 
-1. **B4-3 spike** Face Detection — 30m, unlock big feature hoặc clean-close (likely BLOCKED).
-2. **B3-1** Blend Mode — ⏸ cần user OK đầu tư **sweep thủ công 27 mode** (no-option-list API; phải chọn dropdown từng mode để đọc cặp enum). Không phải 30m như note cũ.
-3. ~~**B5-E Mixkit**~~ — ✅ SHIPPED v1.2.72 (sfx/music). Còn lại B4-3 + B3-1 đều **gated bởi host** (live-probe / dropdown sweep) — chờ host hồi.
+> ✅ B4-3 (BLOCKED, clean-closed), B3-1 (SHIPPED v1.2.73), B5-E Mixkit (SHIPPED v1.2.72) đều đã xử lý 2026-06-04. **Không còn ACTIONABLE/SPIKE item nào.** Còn lại chỉ DEFERRED (chờ trigger) + BLOCKED (Adobe API gone).
+
+1. (trống — backlog actionable đã cạn; xem nhóm ⚪ DEFERRED bên dưới nếu có trigger mới)
 
 ## Bài học (rút từ 4 spike batch + B0-5 revert)
 

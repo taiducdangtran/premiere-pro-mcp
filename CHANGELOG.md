@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.73] - 2026-06-04 — `set_blend_mode` correctness fix (B3-1) + B4-3 face-tracking confirmed BLOCKED
+
+Tool count unchanged (**468**).
+
+### Fixed
+
+- **B3-1 `set_blend_mode` — set the WRONG blend mode (or none) on Premiere 26.2.2** ([src/tools/clipboard.ts](src/tools/clipboard.ts)). The Opacity component exposes **TWO coupled `Blend Mode` properties** — an internal enum-ID that is a scattered **permutation of 0–26** (NOT the menu order) plus a menu-index — and the UI writes BOTH. The old handler wrote a single **sequential 1–27** value to only the FIRST property, so e.g. "Multiply" wrote 4 to prop #1 (whose real value for Multiply is 17) and never touched prop #2 → wrong mode. The correct `(enum-ID, menu-index)` pair for all 27 modes was reverse-engineered by a **live UI sweep on 26.2.2** (manually selecting each of the 27 dropdown entries and reading both DOM values, since there is no option-list API to read the mapping). The handler now writes both properties from a hard-coded lookup table and read-back verifies. Accepts `Linear Dodge` / `Linear Dodge (Add)` / `Add`. **Verified live (2026-06-04, SANDBOX, 26.2.2):** all sampled modes write→read-back match, and a script-set "Multiply" shows "Multiply" in the Effect Controls dropdown (end-to-end). Full table — `Normal (18,0)`, `Dissolve (6,1)`, `Darken (3,3)`, `Multiply (17,4)`, `Color Burn (1,5)`, `Linear Burn (13,6)`, `Darker Color (4,7)`, `Lighten (11,9)`, `Screen (22,10)`, `Color Dodge (2,11)`, `Linear Dodge (14,12)`, `Lighter Color (12,13)`, `Overlay (19,15)`, `Soft Light (23,16)`, `Hard Light (8,17)`, `Vivid Light (24,18)`, `Linear Light (15,19)`, `Pin Light (20,20)`, `Hard Mix (9,21)`, `Difference (5,23)`, `Exclusion (7,24)`, `Subtract (25,25)`, `Divide (26,26)`, `Hue (10,28)`, `Saturation (21,29)`, `Color (0,30)`, `Luminosity (16,31)`.
+
+### Blocked (not a regression — Adobe API absent on 26.2.2)
+
+- **B4-3 `apply_face_tracking_mask` — not buildable on 26.2.2.** Live-probe confirmed there is no scriptable face detection (`app/seq.detectFaces`, `faceTracker` all `undefined`), no face/tracking effect in the 134-effect list (only `Mask`, `Mask2`, `Track Matte Key`, `Auto Reframe`, `Auto Align`), and mask tracking is UI-only (the mask DOM suite was gutted in 26.x, B0-2). `qe.project.getVideoEffectByName()` returns a truthy stub for ANY name (incl. fake) so it is NOT a valid existence check. Documented in [docs/bugs/BLOCKED.md](docs/bugs/BLOCKED.md); not shipped.
+
 ## [1.2.72] - 2026-06-04 — Mixkit stock provider (free SFX + music, keyless, CEP-safe) — B5-E
 
 Adds **Mixkit** as a `stock_search` / `stock_download` source for free SFX + music — keyless (no API token), and CEP-safe because it uses plain Node `fetch` (not a spawned curl like Pixabay, which the CEP sandbox blocks). Tool count unchanged (**468** — Mixkit is a new provider behind the existing two stock tools).
