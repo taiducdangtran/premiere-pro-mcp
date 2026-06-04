@@ -1,12 +1,15 @@
 # BACKLOG — Actionable feature work
 
-> **Updated 2026-05-25** — HEAD v1.2.63 (465 tools). Reorg vào ngày này: chỉ giữ item CHƯA làm. DONE → [DONE.md](DONE.md). BLOCKED → [../bugs/BLOCKED.md](../bugs/BLOCKED.md). Lịch sử suite cũ (B0-B6 đầy đủ + spike notes inline) → [`archive/backlog-history-pre-v1263.md`](archive/backlog-history-pre-v1263.md).
+> **Updated 2026-06-04** — HEAD v1.2.71 (468 tools). Reorg gốc 2026-05-25: chỉ giữ item CHƯA làm. DONE → [DONE.md](DONE.md). BLOCKED → [../bugs/BLOCKED.md](../bugs/BLOCKED.md). Lịch sử suite cũ (B0-B6 đầy đủ + spike notes inline) → [`archive/backlog-history-pre-v1263.md`](archive/backlog-history-pre-v1263.md).
 
-**Tool count:** 466 (v1.2.67 = +`apply_skin_soften`; v1.2.63 = v1.2.62 + 6 compose tools từ B5-B).
+**Tool count:** 468 (v1.2.70 = +`ripple_delete_range` +`analyze_transcript_gaps`; v1.2.67 = +`apply_skin_soften`; v1.2.63 = v1.2.62 + 6 compose tools từ B5-B).
 
 **Recently shipped:**
+- **Auto rough-cut primitives** (v1.2.70, 2026-06-04) — `ripple_delete_range` (xoá khoảng [start,end] + dồn gap đồng bộ V/A, 2-pha abort-safe, NTSC integer-grid) + `analyze_transcript_gaps` (SRT/VTT-first vì captionTracks gone trên 26.x). Live-verified SANDBOX + 3-agent adversarial review → 2 CRITICAL data-loss fixed. Spec: [auto-rough-cut-spec.md](auto-rough-cut-spec.md).
+- **`move_clip` #125-redux fix** (v1.2.71, 2026-06-04) — `clip.start=Time` RESIZES (méo clip) trên 26.2.2 → đổi sang `clip.move(Time)` + verify start AND duration; `new_track_index` honest-fail → `move_clip_to_track`. Live-verified.
 - **B4-5 `apply_skin_soften`** (v1.2.67, 2026-06-04) — native Beauty Box replacement; live-probed + verify-gated trên SANDBOX 26.2.2 (Impact `AE.Impact_Blur_FX` → blur prop = `Amount`; overwriteClip place→verify; source untouched; span khớp; occupancy-abort OK).
 - **v1.2.68 polish (2026-06-04):** `auto_create_proxies` dedup theo media path (live: 130→85, 45 dupes); `stabilize_with_freeze_fallback` freeze branch — fix "Illegal Parameter type" (đổi sang signature `setSpeed(spd,'1',…)` của set_clip_speed_qe) + verify→honest-fail (setSpeed(0) là **silent no-op** trên 26.2.2 — verified; không còn báo "frozen" giả).
+- **#149 `move_clip_to_track` data-loss** (v1.2.66, 2026-06-04) — place→verify→remove + overwriteClip; 3 paths verified live SANDBOX. Xem [../bugs/RESOLVED.md](../bugs/RESOLVED.md).
 
 **Smoke v1.2.63 — DONE (verify-live 2026-06-04, host 26.2.2 MCP v1.2.67):** 5 compose tools đã verify trước đó (#144–#148 + auto_create_proxies dedup live 130→85). Stock: **Pexels ✅, Freesound ✅** (Node fetch, OK trong CEP). **Icons8** honest-fail "Missing ICONS8_API_KEY" (chưa cấu hình key — không phải lỗi). **Pixabay ❌** — `curl exit 56` trong CEP (shell curl ra 200; CEP-spawned curl bị chặn net, nhiều khả năng app-sandbox; Node fetch thì CF-block). Pixabay coi như chết trong CEP — xem [[pixabay-cloudflare-block]]. KHÔNG respike (Pexels/Unsplash/Freesound đã đủ phủ).
 
@@ -51,8 +54,8 @@ Xem [BLOCKED.md](../bugs/BLOCKED.md). Tóm tắt suite-level:
 - ✅ `apply_track_matte_key` (v1.2.54) — PASS, read-back matte=4 / Composite=Alpha.
 - ✅ `build_rough_cut_from_script` — PASS, 3 marker↔broll ghép đúng + cap theo media length; **B1-1 master in/out restore verified** (item bin về nguyên trạng).
 - ✅ `build_intro_sequence` — PASS, orchestrator chạy hết: bars-tone placed + MOGRT import+place (Adobe built-in .mogrt). Text-slot honest-report `textApplied:false` khi slot name không khớp MOGRT (per-MOGRT, không phải lỗi tool).
-- ✅ `stabilize_with_freeze_fallback` — PASS nhánh stabilize (Warp áp đúng, analysis nền). Nhánh freeze honest-fail (`qeClip.setSpeed` "Illegal Parameter type" trên 26.2.2 — documented, có workaround). *Follow-up tùy chọn: wire freeze branch sang cơ chế speed-zero chạy được (như set_clip_speed_qe).*
-- ⛔ `move_clip_to_track` (v1.2.51) — **FAIL: DATA-LOSS.** `clip.remove` OK nhưng `seq.insertClip` no-op trên 26.2.2 → mất clip. Mở bug **#149** ([../bugs/OPEN.md](../bugs/OPEN.md)). Cần fix: insert-then-verify-then-remove + cơ chế move chạy thật.
+- ✅ `stabilize_with_freeze_fallback` — PASS nhánh stabilize (Warp áp đúng, analysis nền). Freeze-branch follow-up **DONE v1.2.68**: chuyển sang signature `setSpeed(spd,'1',…)`, nhưng `setSpeed(0)` là silent no-op trên 26.2.2 → verify→honest-fail (trỏ UI Add Frame Hold / `extract_frame_from_source`). Không còn "frozen" giả.
+- ✅ `move_clip_to_track` (v1.2.51) — was **FAIL: DATA-LOSS** (`clip.remove` OK nhưng `seq.insertClip` no-op → mất clip) → **FIXED + verified live v1.2.66** (#149: place→verify→remove + overwriteClip; 3 paths PASS SANDBOX). Xem [../bugs/RESOLVED.md](../bugs/RESOLVED.md).
 
 > Verify trên sequence SANDBOX (tạo từ footage thật → test → delete). Quy tắc mới: KHÔNG apply→undo trên bản dựng official.
 
@@ -64,11 +67,11 @@ Xem [BLOCKED.md](../bugs/BLOCKED.md). Tóm tắt suite-level:
 
 ## Khuyến nghị thứ tự build kế tiếp
 
-1. ~~**B4-5** `apply_skin_soften`~~ — ✅ SHIPPED v1.2.67 (2026-06-04)
-2. **B4-3 spike** Face Detection — 30m, unlock big feature hoặc clean-close
-3. **B3-1** Blend Mode probe — 30m, doc enum mapping
-4. **Smoke v1.2.63** — verify 6 compose tools chưa live trên 26.2.2
-5. **B5-E Mixkit** — consider nếu cần SFX/music ngoài Freesound + Pixabay (cân nhắc effort 6-8h brittle)
+> ✅ Đã xong: B4-5 (v1.2.67), Smoke v1.2.63 stock gate, auto rough-cut (v1.2.70), move_clip #125-redux + #149 (v1.2.66/71). **Bug backlog = 0.** Các item còn lại đều cần spike hoặc quyết định đầu tư.
+
+1. **B4-3 spike** Face Detection — 30m, unlock big feature hoặc clean-close (likely BLOCKED).
+2. **B3-1** Blend Mode — ⏸ cần user OK đầu tư **sweep thủ công 27 mode** (no-option-list API; phải chọn dropdown từng mode để đọc cặp enum). Không phải 30m như note cũ.
+3. **B5-E Mixkit** — consider nếu cần SFX/music ngoài Freesound (effort 6-8h, scrape brittle).
 
 ## Bài học (rút từ 4 spike batch + B0-5 revert)
 
