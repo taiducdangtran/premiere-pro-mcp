@@ -41,6 +41,305 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    ripple_delete_range: {
+      description:
+        "Remove a time range [start, end] from the active sequence and ripple-close the gap across ALL targeted tracks UNIFORMLY (keeps audio/video in sync). " +
+        "This is the missing primitive for auto rough-cut: `ripple_delete` only closes one clip's gap per track, which DESYNCS tracks whose content differs across the range. This tool instead razors every targeted track at `start` and `end`, lifts the isolated middle segments, then translates every downstream clip LEFT by exactly (end - start) on every track — so all tracks shift by the same amount regardless of their per-track structure. " +
+        "Verified-live mechanism (Premiere 26.2.2, 2026-06-04): the downstream shift uses `clip.move(Time)`, which TRANSLATES the clip (start AND end shift, source in/out preserved). It does NOT use `clip.start = Time` — that RESIZES the left edge (stretches the clip and corrupts its source range), a real bug caught during SANDBOX verification. `clip.remove(false,false)` is a true LIFT here (leaves a gap, no ripple). Each razor is DOM-clip-count read-back verified (reuses the #128 `razor_all_tracks` mechanism); downstream clips are re-found by nodeId after the lift (refs go stale across a collection-mutating remove) and each move is read-back verified to sub-frame tolerance. The frame grid is computed as an INTEGER tick value so NTSC (29.97/23.976) boundaries land on Premiere's true grid. " +
+        "TWO-PHASE / ABORT-SAFE: it first razors + validates every targeted track, then mutates only if ALL are safe. If a targeted track is LOCKED with clips in the range, or a clip still straddles a boundary after razoring (a silent razor no-op), the whole op ABORTS before any lift/move — `removed:false, aborted:true, abortReasons[]` — so no track is left desynced and no content is lost (the only thing done is harmless razor cuts, Ctrl+Z to revert). Locked tracks that are EMPTY in the range are skipped harmlessly. With `ripple_markers=true` (default) sequence markers after `start` shift left by the removed duration and markers inside the range are deleted. " +
+        "CAVEATS: (a) for multiple ranges, call latest-range-first (end→start, descending time) so earlier timecodes don't shift under you — the orchestrator must order them; (b) if any single downstream move fails read-back the response carries `syncIntegrity:false` + the offending clip so the caller can undo.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          start_seconds: { type: "number", description: "Range start in seconds (>= 0)." },
+          end_seconds: { type: "number", description: "Range end in seconds (must be > start_seconds)." },
+          track_type: {
+            type: "string",
+            enum: ["video", "audio", "both"],
+            description: "Which track types to ripple (default 'both'). Use 'both' to keep linked V+A in sync.",
+          },
+          ripple_markers: {
+            type: "boolean",
+            description: "Also shift sequence markers after `start` left by the removed duration (markers inside the range are deleted). Default true.",
+          },
+        },
+        required: ["start_seconds", "end_seconds"],
+      },
+      handler: async (args: { start_seconds: number; end_seconds: number; track_type?: string; ripple_markers?: boolean }) => {
+        const trackType = (args.track_type === "video" || args.track_type === "audio") ? args.track_type : "both";
+        const rippleMarkers = args.ripple_markers !== false;
+        const script = buildToolScript(`
+          // ripple_delete_range (auto rough-cut primitive). Building blocks are all
+          // host-verified: QE razor + DOM clip-count read-back (#128 razor_all_tracks),
+          // DOM lift (clip.remove(false,false)), DOM start-set probe-chain (#125 move_clip).
+          app.enableQE();
+          var seq = app.project.activeSequence;
+          if (!seq) return __error("No active sequence");
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("QE active sequence unavailable");
+
+          // Frame grid as an INTEGER tick value. TICKS_PER_SECOND/fps can be fractional on
+          // NTSC (29.97/23.976) when fps is the rounded decimal; a fractional ticksPerFrame
+          // would push snapped boundaries off Premiere's true grid (razor snaps to the real
+          // frame) and mis-classify clips → data loss. Round to the nearest integer tick.
+          var fps = __getSequenceFps(seq);
+          var ticksPerFrame = (typeof fps === "number" && fps > 0) ? Math.round(TICKS_PER_SECOND / fps) : 0;
+          function snapTicks(tk) {
+            if (ticksPerFrame <= 0) return Math.round(tk);
+            return Math.round(tk / ticksPerFrame) * ticksPerFrame; // integer (tk/int*int)
+          }
+
+          var startTicks = snapTicks(__secondsToTicks(${args.start_seconds}));
+          var endTicks = snapTicks(__secondsToTicks(${args.end_seconds}));
+          var delta = endTicks - startTicks;
+          if (delta <= 0) {
+            return __error("ripple_delete_range: end_seconds (" + ${args.end_seconds} + ") must be > start_seconds (" + ${args.start_seconds} + ") and at least one frame apart.");
+          }
+          if (startTicks < 0) {
+            return __error("ripple_delete_range: start_seconds must be >= 0.");
+          }
+
+          var startSec = __ticksToSeconds(String(startTicks));
+          var endSec = __ticksToSeconds(String(endTicks));
+          var startTc = __ticksToTimecode(String(startTicks), fps);
+          var endTc = __ticksToTimecode(String(endTicks), fps);
+          // Bucketing uses a HALF-FRAME slack (sub-frame grid drift must not mis-classify);
+          // the move read-back uses a QUARTER-FRAME slack (tight enough to flag a 1-frame
+          // desync, loose enough for clip.move float rounding).
+          var htol = (ticksPerFrame > 0) ? Math.round(ticksPerFrame / 2) : 2500000;
+          var shiftTol = (ticksPerFrame > 0) ? Math.round(ticksPerFrame / 4) : 1250000;
+
+          function findByNodeId(domTrack, nodeId) {
+            for (var i = 0; i < domTrack.clips.numItems; i++) {
+              if (String(domTrack.clips[i].nodeId) === nodeId) return domTrack.clips[i];
+            }
+            return null;
+          }
+
+          // QE razor (mirrors razor_all_tracks #128): try ticks, verify DOM clip count grew,
+          // else retry timecode form. boundary=true => a cut already exists there (not a fail).
+          function razorAt(qeTrack, domTrack, tk) {
+            var before = domTrack.clips.numItems;
+            var onBoundary = false;
+            for (var c = 0; c < before; c++) {
+              if (Math.abs(parseFloat(domTrack.clips[c].start.ticks) - tk) < htol ||
+                  Math.abs(parseFloat(domTrack.clips[c].end.ticks) - tk) < htol) { onBoundary = true; break; }
+            }
+            if (onBoundary) return { split: false, boundary: true };
+            try { qeTrack.razor(String(tk)); } catch (e1) {}
+            if (domTrack.clips.numItems <= before) {
+              try { qeTrack.razor(__ticksToTimecode(String(tk), fps)); } catch (e2) {}
+            }
+            return { split: domTrack.clips.numItems > before, boundary: false };
+          }
+
+          // Translate a clip LEFT by deltaTicks, preserving duration AND source in/out.
+          // Verified live (2026-06-04, 26.2.2): clip.move(Time) TRANSLATES (start+end shift,
+          // inPoint/outPoint unchanged). clip.start = Time instead RESIZES the left edge
+          // (stretches the clip, corrupts source) — never use it for a move.
+          function shiftLeftVerified(clip, deltaTicks) {
+            if (typeof clip.move !== "function") return null;
+            var startBefore;
+            try { startBefore = parseFloat(clip.start.ticks); } catch (eSB) { return null; }
+            var target = startBefore - deltaTicks;
+            try { var d = new Time(); d.seconds = -(deltaTicks / TICKS_PER_SECOND); clip.move(d); }
+            catch (eMv) { return null; }
+            var startAfter;
+            try { startAfter = parseFloat(clip.start.ticks); } catch (eSA) { return null; }
+            return (Math.abs(startAfter - target) <= shiftTol) ? "move" : null;
+          }
+
+          function isLocked(domTrack) {
+            try {
+              if (typeof domTrack.isLocked === "function") return domTrack.isLocked();
+              if (typeof domTrack.isLocked !== "undefined") return domTrack.isLocked === true;
+            } catch (eL) {}
+            return false;
+          }
+          // Does the track have any clip overlapping [startTicks, endTicks)?
+          function overlapsRange(domTrack) {
+            for (var i = 0; i < domTrack.clips.numItems; i++) {
+              var cs = parseFloat(domTrack.clips[i].start.ticks);
+              var ce = parseFloat(domTrack.clips[i].end.ticks);
+              if (cs < endTicks - htol && ce > startTicks + htol) return true;
+            }
+            return false;
+          }
+
+          // Collect targeted DOM/QE track pairs.
+          var pairs = [];
+          if ("${trackType}" !== "audio") {
+            for (var vt = 0; vt < seq.videoTracks.numTracks; vt++) {
+              pairs.push({ type: "video", index: vt, dom: seq.videoTracks[vt], qe: qeSeq.getVideoTrackAt(vt) });
+            }
+          }
+          if ("${trackType}" !== "video") {
+            for (var at = 0; at < seq.audioTracks.numTracks; at++) {
+              pairs.push({ type: "audio", index: at, dom: seq.audioTracks[at], qe: qeSeq.getAudioTrackAt(at) });
+            }
+          }
+
+          // ===== PHASE A: razor + validate (NO lift/move yet) =====
+          // A locked or un-cleanly-razored track that has content in the range would desync
+          // the others, so we plan every track first and ABORT (before any destructive edit)
+          // if any targeted track can't be rippled cleanly. The only mutation in this phase
+          // is razoring (adds cut points — no data loss, undoable).
+          var plan = [], abortReasons = [], lockedSkipped = 0, trackResults = [];
+
+          for (var p = 0; p < pairs.length; p++) {
+            var pr = pairs[p];
+            if (!pr.dom || !pr.qe) continue;
+
+            if (isLocked(pr.dom)) {
+              if (overlapsRange(pr.dom)) {
+                abortReasons.push((pr.type) + " track " + pr.index + " is LOCKED but has clips in the range — rippling the others would desync it. Unlock it or exclude it (track_type).");
+              } else {
+                lockedSkipped++;
+                trackResults.push({ type: pr.type, index: pr.index, skipped: "locked (empty in range)" });
+              }
+              continue;
+            }
+
+            var rS = razorAt(pr.qe, pr.dom, startTicks);
+            var rE = razorAt(pr.qe, pr.dom, endTicks);
+
+            // Classify by half-open membership using a half-frame slack. A clip that is
+            // neither fully-inside nor purely upstream/downstream STRADDLES a boundary =>
+            // razor failed there => unsafe to proceed (would lift a clip that extends past
+            // the range, i.e. delete wanted content).
+            var middles = [], downs = [], straddle = null;
+            for (var ci = 0; ci < pr.dom.clips.numItems; ci++) {
+              var cl = pr.dom.clips[ci];
+              var cs = parseFloat(cl.start.ticks);
+              var ce = parseFloat(cl.end.ticks);
+              var fullyInside = (cs >= startTicks - htol && ce <= endTicks + htol);
+              var isUpstream = (ce <= startTicks + htol);
+              var isDownstream = (cs >= endTicks - htol);
+              if (fullyInside) middles.push({ nodeId: String(cl.nodeId) });
+              else if (isUpstream) { /* untouched */ }
+              else if (isDownstream) downs.push({ nodeId: String(cl.nodeId), os: cs });
+              else { straddle = { name: cl.name, startSeconds: __ticksToSeconds(String(cs)), endSeconds: __ticksToSeconds(String(ce)) }; break; }
+            }
+            if (straddle) {
+              abortReasons.push((pr.type) + " track " + pr.index + " has a clip straddling a boundary after razor (razor no-op?) — '" + straddle.name + "' [" + straddle.startSeconds + "," + straddle.endSeconds + "]. Aborted to avoid deleting wanted content.");
+              continue;
+            }
+            downs.sort(function (a, b) { return a.os - b.os; }); // left-to-right
+            plan.push({ pr: pr, middles: middles, downs: downs, rS: rS, rE: rE });
+          }
+
+          // ABORT before any lift/move if any track is unsafe (zero data loss; the razor
+          // cuts added above are harmless and can be undone with Ctrl+Z).
+          if (abortReasons.length > 0) {
+            return __result({
+              removed: false, aborted: true, syncIntegrity: false,
+              tool: "ripple_delete_range",
+              start: startSec, end: endSec, durationRemoved: __ticksToSeconds(String(delta)),
+              abortReasons: abortReasons,
+              note: "Aborted before any lift/move to keep tracks in sync — no clips were deleted or shifted. Razor cut-points may have been added (harmless; Ctrl+Z to revert)."
+            });
+          }
+
+          // ===== PHASE B: mutate (all targeted tracks validated clean) =====
+          var clipsDeleted = 0, clipsShifted = 0, shiftFailures = [];
+          for (var pl = 0; pl < plan.length; pl++) {
+            var tp = plan[pl];
+            // lift middles — re-find by nodeId each time (the collection re-indexes on remove)
+            var deletedHere = 0;
+            for (var m = 0; m < tp.middles.length; m++) {
+              var mc = findByNodeId(tp.pr.dom, tp.middles[m].nodeId);
+              if (mc) { try { mc.remove(false, false); deletedHere++; } catch (eRm) {} }
+            }
+            // move downstream — re-find by nodeId AFTER the lifts (refs can go stale across
+            // a collection-mutating remove; mirrors move_clip_to_track's nodeId re-find).
+            var shiftedHere = 0;
+            for (var dn = 0; dn < tp.downs.length; dn++) {
+              var dc = findByNodeId(tp.pr.dom, tp.downs[dn].nodeId);
+              if (!dc) { shiftFailures.push({ type: tp.pr.type, index: tp.pr.index, nodeId: tp.downs[dn].nodeId, reason: "clip not found after lift" }); continue; }
+              var sig = shiftLeftVerified(dc, delta);
+              if (sig === "move") shiftedHere++;
+              else {
+                var nm = ""; try { nm = dc.name; } catch (eN) {}
+                shiftFailures.push({ type: tp.pr.type, index: tp.pr.index, clip: nm, fromSeconds: __ticksToSeconds(String(tp.downs[dn].os)) });
+              }
+            }
+            clipsDeleted += deletedHere;
+            clipsShifted += shiftedHere;
+            trackResults.push({
+              type: tp.pr.type, index: tp.pr.index,
+              razorStart: tp.rS.split, razorStartBoundary: tp.rS.boundary,
+              razorEnd: tp.rE.split, razorEndBoundary: tp.rE.boundary,
+              clipsDeleted: deletedHere, clipsShifted: shiftedHere
+            });
+          }
+
+          // markers — integer-safe shift; surface failures instead of swallowing them.
+          var markersShifted = 0, markersDeleted = 0, markerFailures = 0;
+          if (${rippleMarkers ? "true" : "false"}) {
+            try {
+              var mk = seq.markers;
+              if (mk && mk.numMarkers > 0) {
+                var toDelete = [], toShift = [];
+                var cur = mk.getFirstMarker();
+                while (cur) {
+                  var mt = parseFloat(cur.start.ticks);
+                  if (mt >= startTicks - htol && mt < endTicks - htol) toDelete.push(cur);
+                  else if (mt >= endTicks - htol) toShift.push(cur);
+                  cur = mk.getNextMarker(cur);
+                }
+                for (var sM = 0; sM < toShift.length; sM++) {
+                  try {
+                    var newT = Math.round(parseFloat(toShift[sM].start.ticks) - delta);
+                    var tt = new Time(); tt.ticks = String(newT);
+                    toShift[sM].start = tt; markersShifted++;
+                  } catch (eMs) { markerFailures++; }
+                }
+                for (var dM = 0; dM < toDelete.length; dM++) {
+                  try { mk.deleteMarker(toDelete[dM]); markersDeleted++; } catch (eMd) { markerFailures++; }
+                }
+              }
+            } catch (eMk) {}
+          }
+
+          // new duration: scan ALL tracks (an untargeted track may be the longest).
+          var newEnd = 0;
+          try {
+            for (var qv = 0; qv < seq.videoTracks.numTracks; qv++) {
+              var dtv = seq.videoTracks[qv];
+              for (var qvc = 0; qvc < dtv.clips.numItems; qvc++) { var cev = parseFloat(dtv.clips[qvc].end.ticks); if (cev > newEnd) newEnd = cev; }
+            }
+            for (var qa = 0; qa < seq.audioTracks.numTracks; qa++) {
+              var dta = seq.audioTracks[qa];
+              for (var qac = 0; qac < dta.clips.numItems; qac++) { var cea = parseFloat(dta.clips[qac].end.ticks); if (cea > newEnd) newEnd = cea; }
+            }
+          } catch (eDur) {}
+
+          var videoAffected = 0, audioAffected = 0;
+          for (var pl2 = 0; pl2 < plan.length; pl2++) {
+            if (plan[pl2].pr.type === "video") videoAffected++; else audioAffected++;
+          }
+
+          return __result({
+            removed: (clipsDeleted > 0 || clipsShifted > 0),
+            start: startSec, end: endSec, durationRemoved: __ticksToSeconds(String(delta)),
+            startTimecode: startTc, endTimecode: endTc,
+            tracksAffected: { video: videoAffected, audio: audioAffected },
+            clipsDeleted: clipsDeleted, clipsShifted: clipsShifted,
+            markersShifted: markersShifted, markersDeleted: markersDeleted, markerFailures: markerFailures,
+            lockedSkipped: lockedSkipped,
+            newSequenceDuration: __ticksToSeconds(String(newEnd)),
+            syncIntegrity: (shiftFailures.length === 0),
+            shiftFailures: shiftFailures,
+            trackResults: trackResults,
+            note: (shiftFailures.length > 0)
+              ? "One or more downstream clips could not be shifted/verified — sync may be broken on those tracks. Undo and retry."
+              : "Range ripple-deleted uniformly across targeted tracks. For multiple ranges call latest-first (end→start) to avoid timecode drift."
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     // ⚠️ DATA-CORRUPTION SAFETY: roll/slide/slip in 25.4 QE have a unit-conversion regression
     // that causes massive clip displacement (~69,600s for a 0.5s offset) when called with
     // ticks-string. The exact correct signature is unknown without controlled testing

@@ -1,8 +1,14 @@
 # Spec — Auto Rough-Cut từ Transcript (Premiere-MCP)
 
-> **Trạng thái:** 📋 SPEC để Dev Premiere implement · 2026-06-04
+> **Trạng thái:** ✅ ĐÃ IMPLEMENT trong **v1.2.70** (2026-06-04) — cả 2 tool đã build + live-verify trên Premiere 26.2.2.
 > **Nguồn gốc:** AE-MCP Phase 9.2 (xem `~/after-effects-mcp/docs/phases/phase-9-ai-premium.md`). Bản scope AE chốt: "auto-edit thuộc Premiere, không phải AE" → tách sang đây.
 > **Người viết:** Claude (AE-MCP session) · **Người làm:** Dev Premiere-MCP
+
+> ### 🔧 Kết quả implement (v1.2.70 — đọc trước)
+> - **`ripple_delete_range`** ✅ build + **live-verify PASS** (single-clip + 3-clip case): V≡A sync, source in/out giữ nguyên, duration co đúng delta. [src/tools/advanced.ts](../../src/tools/advanced.ts)
+> - **`analyze_transcript_gaps`** ✅ build — **đổi hướng**: parse file **.srt/.vtt** là chính (xem dưới), captionTracks chỉ là fallback 25.4. [src/tools/captions.ts](../../src/tools/captions.ts)
+> - ⚠️ **SỬA giả định sai của spec (probe live 26.2.2):** `seq.captionTracks` = **undefined** (đã gone), nên `get_captions` KHÔNG đọc được transcript trên host hiện tại — mục 3 & 6 đã sửa bên dưới. `seq.transcribe` / `importCaptionFile` / `exportCaptionFile` cũng gone.
+> - ⚠️ **Gotcha quan trọng cho mọi tool dịch clip:** `clip.start = Time` KHÔNG di chuyển clip — nó **resize mép trái** (kéo dãn, hỏng source). Phải dùng **`clip.move(Time)`** (translate start+end, giữ inPoint/outPoint). `clip.remove(false,false)` = LIFT (để lại gap, không ripple). Bug này bị bắt đúng lúc live-verify.
 
 ---
 
@@ -26,8 +32,9 @@ Tính năng này **KHÔNG phải 1 tool AI làm hết**. Chia 3 lớp:
 
 | Tool có sẵn | File | Dùng được cho việc gì | Ghi chú |
 |---|---|---|---|
-| `transcribe_sequence` | `src/tools/captions.ts` | ❌ **HỎNG** | `seq.transcribe` bị gỡ ở Premiere 25.4 (Bug #64). Transcript phải tạo bằng UI (Window > Text > Transcript) rồi đọc qua caption. |
-| `get_caption_tracks` / `get_captions` | `src/tools/captions.ts` | ✅ Lấy transcript | `get_captions(track_index)` trả caption (text, start/end). **Đây là nguồn transcript thực tế.** |
+| `transcribe_sequence` | `src/tools/captions.ts` | ❌ **HỎNG** | `seq.transcribe` bị gỡ ở Premiere 25.4 (Bug #64). Đã honest-fail sẵn. |
+| `get_caption_tracks` / `get_captions` | `src/tools/captions.ts` | ❌ **ZOMBIE trên 26.2.2** | ~~"nguồn transcript thực tế"~~ — SAI. Probe live 2026-06-04: `seq.captionTracks` = **undefined** trên 26.2.2 → 2 tool này trả rỗng. Chỉ chạy trên 25.4. **Nguồn transcript thật trên 26.x = file .srt/.vtt export từ UI Transcript panel.** |
+| `analyze_transcript_gaps` (MỚI) | `src/tools/captions.ts` | ✅ Lấy segments + gaps | Param `srt_path` (ưu tiên, parse .srt/.vtt) hoặc `track_index` (fallback 25.4). Read-only. |
 | `scene_edit_detection` | `src/tools/advanced.ts` | ✅ Cắt cảnh B-roll | `performSceneEditDetectionOnSelection('CreateMarkers'|'ApplyCuts', linkedAudio, 'Low/Medium/HighSensitivity')`. Cho phần hình, không phải thoại. |
 | `cut_to_markers` | `src/tools/track-targeting.ts` | ✅ Razor theo marker | Razor across all tracks tại mỗi marker (+ type filter + offset). |
 | `razor_all_tracks` / `razor_timeline_at_time` | `src/tools/timeline.ts` | ✅ Razor 1 điểm | Building block razor. |
@@ -135,9 +142,11 @@ analyze_transcript_gaps: {
 Đây là recipe Claude chạy, dùng tool ở trên. Ghi vào skill `tglt-cut-rhythm` (hoặc `tglt-video-editing`), không phải tool mới.
 
 ```
-1. (UI 1 lần) User: Window > Text > Transcript > Transcribe Sequence → có caption track.
-2. get_caption_tracks → chọn track. get_captions(track_index)  → transcript segments.
-   (hoặc analyze_transcript_gaps → segments + gaps sẵn)
+1. (UI 1 lần) User: Window > Text > Transcript > Transcribe Sequence,
+   rồi EXPORT transcript/captions ra file .srt (vì captionTracks DOM đã gone trên 26.x).
+2. analyze_transcript_gaps(srt_path="/path/to.srt", min_gap_seconds=0.8)
+   → segments + gaps (im lặng) tính sẵn.
+   (Trên Premiere 25.4: có thể bỏ srt_path, dùng track_index đọc captionTracks.)
 3. Claude ĐỌC segments, quyết định ranges cần xoá:
    - im lặng: gap >= ngưỡng (vd 0.8s)
    - filler: segment chỉ chứa "ờ/à/ừm/uh/um/kiểu như/thì là...", hoặc lặp câu

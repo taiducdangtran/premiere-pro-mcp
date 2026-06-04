@@ -444,5 +444,158 @@ export function getCaptionTools(bridgeOptions: BridgeOptions) {
         return sendCommand(script, bridgeOptions);
       },
     },
+
+    analyze_transcript_gaps: {
+      description:
+        "Read a transcript and return its segments plus computed silence gaps between them — a READ-ONLY helper for auto rough-cut. Surfaces candidate dead-air ranges; does NOT cut anything (feed gaps to `ripple_delete_range`). " +
+        "TRANSCRIPT SOURCE: prefer `srt_path` — on Premiere 26.2.2 `seq.captionTracks` is GONE (verified live), so the DOM caption path is a no-op on the current host; the realistic source is a transcript/caption file exported from the UI (Window > Text > Transcript, then Export to .srt/.vtt). Pass that file path. If `srt_path` is omitted the tool falls back to reading caption track `track_index` from the DOM (works on Premiere 25.4, returns an honest note when captionTracks is unavailable). " +
+        "Filler/off-topic detection is intentionally NOT done here — that is semantic and belongs to the orchestrator (Claude reads `segments` and decides which to remove). This tool only computes the deterministic part (silence gaps).",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          srt_path: {
+            type: "string",
+            description: "Path to a transcript/caption file (.srt or .vtt) exported from Premiere's Transcript panel. Strongly preferred on Premiere 26.x where the caption-track DOM is gone.",
+          },
+          track_index: {
+            type: "number",
+            description: "Caption track index (0-based) to read when `srt_path` is omitted. Default 0. Only works on hosts where seq.captionTracks exists (Premiere 25.4).",
+          },
+          min_gap_seconds: {
+            type: "number",
+            description: "Only report gaps >= this many seconds as silence candidates. Default 0.8.",
+          },
+        },
+      },
+      handler: async (args: { srt_path?: string; track_index?: number; min_gap_seconds?: number }) => {
+        const trackIndex = typeof args.track_index === "number" ? args.track_index : 0;
+        const minGap = typeof args.min_gap_seconds === "number" ? args.min_gap_seconds : 0.8;
+        const srtPath = args.srt_path ? escapeForExtendScript(args.srt_path) : "";
+        const script = buildToolScript(`
+          var SEG_CAP = 500;
+          var minGap = ${minGap};
+          var srtPath = "${srtPath}";
+          var segments = [];
+          var source = null;
+          var truncated = false; // set when a parsed cue is dropped by SEG_CAP
+
+          function tcToSeconds(h, m, s, ms) {
+            // h is undefined for the VTT short form (MM:SS.mmm, no hours); ms is undefined
+            // for integer-second timestamps (HH:MM:SS with no fraction). Both -> 0.
+            var hh = (h === undefined || h === null || h === "") ? 0 : parseInt(h, 10);
+            var frac = (ms === undefined || ms === null || ms === "") ? 0 : (parseInt(ms, 10) / Math.pow(10, String(ms).length));
+            return hh * 3600 + parseInt(m, 10) * 60 + parseInt(s, 10) + frac;
+          }
+
+          if (srtPath) {
+            // --- Parse an .srt/.vtt file (the real path on Premiere 26.x) ---
+            var f = new File(srtPath);
+            if (!f.exists) return __error("analyze_transcript_gaps: file not found: " + srtPath);
+            f.encoding = "UTF-8";
+            if (!f.open("r")) return __error("analyze_transcript_gaps: cannot open file: " + srtPath);
+            var content = f.read();
+            f.close();
+            source = "file:" + (srtPath.toLowerCase().indexOf(".vtt") >= 0 ? "vtt" : "srt");
+
+            // normalize: strip BOM, CRLF->LF, and trailing per-line whitespace (so a
+            // "blank" separator line that contains spaces/tabs still splits blocks).
+            content = content.replace(/\\uFEFF/g, "").replace(/\\r\\n/g, "\\n").replace(/\\r/g, "\\n").replace(/[ \\t]+\\n/g, "\\n");
+            var blocks = content.split(/\\n\\n+/);
+            // hours AND milliseconds are optional so all of HH:MM:SS,mmm (SRT / full VTT),
+            // MM:SS.mmm (short VTT) and HH:MM:SS (no fraction) parse.
+            // groups: [hh?,mm,ss,ms?, hh2?,mm2,ss2,ms2?].
+            var timeRe = /(?:(\\d{1,2}):)?(\\d{1,2}):(\\d{2})(?:[,.](\\d{1,3}))?\\s*-->\\s*(?:(\\d{1,2}):)?(\\d{1,2}):(\\d{2})(?:[,.](\\d{1,3}))?/;
+            var idx = 0;
+            for (var b = 0; b < blocks.length; b++) {
+              var lines = blocks[b].split("\\n");
+              var startS = null, endS = null, textLines = [];
+              for (var li = 0; li < lines.length; li++) {
+                var mm = lines[li].match(timeRe);
+                // accept ONLY the first timing line per block; a later line that happens to
+                // contain a timecode (caption text quoting a time) is treated as text.
+                if (mm && startS === null) {
+                  startS = tcToSeconds(mm[1], mm[2], mm[3], mm[4]);
+                  endS = tcToSeconds(mm[5], mm[6], mm[7], mm[8]);
+                } else if (startS !== null) {
+                  // every non-empty line after the timing line is caption text
+                  // (index/cue-id lines appear BEFORE timing and are skipped)
+                  if (lines[li] !== "") textLines.push(lines[li]);
+                }
+              }
+              if (startS !== null && endS !== null) {
+                idx++;
+                if (segments.length < SEG_CAP) {
+                  segments.push({ index: idx, text: textLines.join(" "), start: startS, end: endS });
+                } else { truncated = true; }
+              }
+            }
+          } else {
+            // --- Fallback: read caption track from the DOM (Premiere 25.4 only) ---
+            var seq = app.project.activeSequence;
+            if (!seq) return __error("No active sequence");
+            if (typeof seq.captionTracks === "undefined" || !seq.captionTracks) {
+              return __result({
+                segmentCount: 0, segments: [], gaps: [], totalSilence: 0, source: "none",
+                note: "seq.captionTracks is unavailable on this host (gone on Premiere 26.x). Export the transcript/captions to an .srt/.vtt from the UI (Window > Text > Transcript) and pass it via srt_path."
+              });
+            }
+            if (${trackIndex} >= seq.captionTracks.numTracks) {
+              return __result({ segmentCount: 0, segments: [], gaps: [], totalSilence: 0, source: "captionTrack",
+                note: "Caption track index ${trackIndex} out of range (have " + seq.captionTracks.numTracks + ")." });
+            }
+            source = "captionTrack:" + ${trackIndex};
+            var ct = seq.captionTracks[${trackIndex}];
+            if (ct && ct.clips) {
+              for (var i = 0; i < ct.clips.numItems; i++) {
+                var clip = ct.clips[i];
+                if (segments.length < SEG_CAP) {
+                  segments.push({ index: i + 1, text: clip.name || "",
+                    start: __ticksToSeconds(clip.start.ticks), end: __ticksToSeconds(clip.end.ticks) });
+                } else { truncated = true; }
+              }
+            }
+          }
+
+          // sort by start (defensive — files are usually ordered already)
+          segments.sort(function (a, b) { return a.start - b.start; });
+
+          function r3(x) { return Math.round(x * 1000) / 1000; }
+
+          // Compute silence gaps. Measure each gap from the RUNNING-MAXIMUM end seen so far,
+          // not just the immediately-preceding segment's end — otherwise a short caption
+          // NESTED inside a long one would report phantom dead-air over live speech (which,
+          // fed to ripple_delete_range, would delete spoken content).
+          var gaps = [], totalSilence = 0;
+          if (segments.length > 0 && segments[0].start >= minGap) {
+            gaps.push({ afterSegment: 0, start: 0, end: r3(segments[0].start), duration: r3(segments[0].start) });
+            totalSilence += segments[0].start;
+          }
+          if (segments.length > 0) {
+            var prevEnd = segments[0].end, prevEndIdx = segments[0].index;
+            for (var g = 1; g < segments.length; g++) {
+              var gap = segments[g].start - prevEnd;
+              if (gap >= minGap) {
+                gaps.push({ afterSegment: prevEndIdx, start: r3(prevEnd), end: r3(segments[g].start), duration: r3(gap) });
+                totalSilence += gap;
+              }
+              if (segments[g].end > prevEnd) { prevEnd = segments[g].end; prevEndIdx = segments[g].index; }
+            }
+          }
+
+          return __result({
+            segmentCount: segments.length,
+            segmentsTruncated: truncated,
+            segments: segments,
+            gapCount: gaps.length,
+            gaps: gaps,
+            totalSilence: r3(totalSilence),
+            source: source,
+            minGapSeconds: minGap,
+            note: "Gaps >= min_gap_seconds are deterministic silence candidates. Filler (e.g. o/a/um/uh) and off-topic detection is semantic — read the segments array and choose ranges, then remove via ripple_delete_range (latest-range-first)."
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
   };
 }

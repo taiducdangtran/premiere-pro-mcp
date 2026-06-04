@@ -173,12 +173,12 @@ describe("Tool Module Structure", () => {
 });
 
 describe("Total Tool Count", () => {
-  it("all modules together have 466 tools", () => {
+  it("all modules together have 468 tools", () => {
     let total = 0;
     for (const mod of ALL_MODULES) {
       total += Object.keys(mod.getter(bridgeOptions)).length;
     }
-    expect(total).toBe(466);
+    expect(total).toBe(468);
   });
 
   it("there are 30 modules", () => {

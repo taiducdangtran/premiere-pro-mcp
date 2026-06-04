@@ -147,6 +147,7 @@ function humanize(
     move_playhead_to_edit: "Di chuyển playhead đến edit",
     get_caption_tracks: "Đọc caption tracks",
     get_captions: "Đọc captions",
+    analyze_transcript_gaps: "Phân tích khoảng lặng transcript",
   };
 
   if (READ_LABELS[tool]) {
@@ -444,6 +445,7 @@ function humanize(
   }
   if (tool === "trim_clip") { return { label: "Trim clip", detail: "", category: "write" }; }
   if (tool === "ripple_delete") { return { label: "Ripple delete", detail: "", category: "write" }; }
+  if (tool === "ripple_delete_range") { return { label: "Ripple delete khoảng (giữ sync)", detail: "", category: "write" }; }
   if (tool === "roll_edit") { return { label: "Roll edit", detail: "", category: "write" }; }
   if (tool === "slide_edit") { return { label: "Slide edit", detail: "", category: "write" }; }
   if (tool === "slip_edit") { return { label: "Slip edit", detail: "", category: "write" }; }
