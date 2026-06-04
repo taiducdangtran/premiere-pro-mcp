@@ -1134,6 +1134,7 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
       description:
         "Compose tool (v1.2.63 B5-B): scan project items in a bin (or all items) and create proxies for those that need them. " +
         "Identifies items that are 4K+ resolution or large files. Calls manage_proxies action='create' on each candidate. " +
+        "Deduplicates by media path (same source file in multiple bins is counted/proxied once); `duplicatesSkipped` reports how many repeats were collapsed. " +
         "Note: item.createProxy API was removed in Premiere 25.4+ — on affected builds, returns a list of items that need proxies with a UI workaround instruction. " +
         "Useful for getting a report of what needs proxying even when the API is unavailable.",
       parameters: {
@@ -1173,6 +1174,11 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
 
           var candidates = [];
           var processed = [];
+          // Dedup by media path: the same source file can appear as a ProjectItem in
+          // multiple bins (or as duplicate items), and each would otherwise be counted
+          // — and proxied — separately. One proxy per unique media file is what's wanted.
+          var seenPaths = {};
+          var duplicatesSkipped = 0;
 
           // Premiere 25.4+ removed projectItem.getFrameWidth/getFrameHeight (undefined on 26.x).
           // Fall back to parsing "WIDTH x HEIGHT" from the item's VideoInfo metadata column.
@@ -1202,13 +1208,19 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
               var w = dims.w;
               var h = dims.h;
               if (w >= minWidth) {
-                candidates.push({ name: item.name, width: w, height: h, path: mp });
-                if (!dryRun) {
-                  if (typeof item.createProxy === "function") {
-                    try { item.createProxy("", 0); processed.push({ name: item.name, status: "proxy_started" }); }
-                    catch(e) { processed.push({ name: item.name, status: "error", error: e.toString() }); }
-                  } else {
-                    processed.push({ name: item.name, status: "api_removed", note: "createProxy removed in 25.4. Use Project menu > Proxies > Create Proxies in UI." });
+                var dedupKey = mp ? ("path:" + mp) : ("name:" + item.name);
+                if (seenPaths[dedupKey]) {
+                  duplicatesSkipped++;
+                } else {
+                  seenPaths[dedupKey] = true;
+                  candidates.push({ name: item.name, width: w, height: h, path: mp });
+                  if (!dryRun) {
+                    if (typeof item.createProxy === "function") {
+                      try { item.createProxy("", 0); processed.push({ name: item.name, status: "proxy_started" }); }
+                      catch(e) { processed.push({ name: item.name, status: "error", error: e.toString() }); }
+                    } else {
+                      processed.push({ name: item.name, status: "api_removed", note: "createProxy removed in 25.4. Use Project menu > Proxies > Create Proxies in UI." });
+                    }
                   }
                 }
               }
@@ -1222,6 +1234,7 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
           return __result({
             dryRun: dryRun,
             candidateCount: candidates.length,
+            duplicatesSkipped: duplicatesSkipped,
             minWidthFilter: minWidth,
             candidates: candidates,
             processed: dryRun ? [] : processed

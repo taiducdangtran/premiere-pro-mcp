@@ -4,7 +4,9 @@
 
 **Tool count:** 466 (v1.2.67 = +`apply_skin_soften`; v1.2.63 = v1.2.62 + 6 compose tools từ B5-B).
 
-**Recently shipped:** **B4-5 `apply_skin_soften`** (v1.2.67, 2026-06-04) — native Beauty Box replacement; live-probed + verify-gated trên SANDBOX 26.2.2 (Impact `AE.Impact_Blur_FX` → blur prop = `Amount`; overwriteClip place→verify; source untouched; span khớp; occupancy-abort OK).
+**Recently shipped:**
+- **B4-5 `apply_skin_soften`** (v1.2.67, 2026-06-04) — native Beauty Box replacement; live-probed + verify-gated trên SANDBOX 26.2.2 (Impact `AE.Impact_Blur_FX` → blur prop = `Amount`; overwriteClip place→verify; source untouched; span khớp; occupancy-abort OK).
+- **v1.2.68 polish (2026-06-04):** `auto_create_proxies` dedup theo media path (live: 130→85, 45 dupes); `stabilize_with_freeze_fallback` freeze branch — fix "Illegal Parameter type" (đổi sang signature `setSpeed(spd,'1',…)` của set_clip_speed_qe) + verify→honest-fail (setSpeed(0) là **silent no-op** trên 26.2.2 — verified; không còn báo "frozen" giả).
 
 ---
 
@@ -12,7 +14,7 @@
 
 | ID | Item | Effort | Notes |
 |---|---|---|---|
-| **B3-1** | Blend Mode enum mapping probe | 30m | Probe `OptionList` trên 26.2.2 → build lookup table cho `set_blend_mode` |
+| **B3-1** | Blend Mode enum — fix `set_blend_mode` | ~1-2h (sweep) | **Probed 2026-06-04 — bigger than 30m.** Opacity (`AE.ADBE Opacity`) có **2** property "Blend Mode" (idx1 default 18, idx2 default 0); UI set 1 mode → ghi **CẢ HAI** với 2 enum nội bộ KHÁC nhau (Normal=18/0, Soft Light=23/16 — không theo thứ tự dropdown). Current code ghi idx1 với map 1-27 → SAI. Cần sweep thủ công 27 mode (user chọn dropdown → đọc cặp giá trị) để dựng paired table. No-option-list API. ⏸ defer cho tới khi user OK đầu tư sweep. |
 | **Smoke v1.2.63** | Verify-live 6 compose tools + stock | ~1h | `rescue_exposure` + `smooth_judder` + `shot_match_to_reference` + `batch_relink_media` + `auto_create_proxies` + Icons8 + Pixabay curl bypass |
 
 ## 🟡 WAITING ON SPIKE (probe trước khi code)

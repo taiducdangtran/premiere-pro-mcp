@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.68] - 2026-06-04 — backlog polish: auto_create_proxies dedup + freeze-branch honesty
+
+Two backlog polish fixes, both live-probed on Premiere **26.2.2**. Tool count unchanged (**466**).
+
+### Fixed
+
+- **`auto_create_proxies` — duplicate candidates** ([src/tools/export.ts](src/tools/export.ts)). The scan pushed a candidate for every qualifying ProjectItem, so the same source file living in multiple bins (or as duplicate items) was counted — and proxied — repeatedly. Now deduplicates by media path; `duplicatesSkipped` reports how many repeats were collapsed. Live-verified on the active project: 130 raw → **85 unique** (45 dupes skipped).
+- **`stabilize_with_freeze_fallback` — freeze branch lied / threw** ([src/tools/effects-key-stabilize-lumetri.ts](src/tools/effects-key-stabilize-lumetri.ts)). The freeze path called `qeClip.setSpeed(0.001, false, …)`, whose boolean 2nd arg throws "Illegal Parameter type" on 26.2.2. Fixed to the proven string-`"1"` signature ladder shared with `set_clip_speed_qe` (so it no longer errors). A live probe then revealed `setSpeed(0)` is a **silent no-op** there (speed stays 1.0; nonzero values shift source in/out without holding a frame), so the branch now **verifies the speed actually dropped** and honest-fails (`mode:'freeze_pending'`, returning `speedBefore/After` + `speedAttempts`) instead of falsely reporting `'frozen'`. The honest-fail points to the real freeze paths: UI *Add Frame Hold*, or `extract_frame_from_source` → import → overwrite. The stabilize branch (default) is unaffected.
+
 ## [1.2.67] - 2026-06-04 — `apply_skin_soften` — native Beauty Box replacement (B4-5)
 
 Adds a free, native-effects skin-softening tool to replace the (paid) Beauty Box plugin the user uninstalled, for the TGLT presenter/showcase workflow. Tool count **465 → 466**. Live-probed on Premiere **26.2.2** before implementation.

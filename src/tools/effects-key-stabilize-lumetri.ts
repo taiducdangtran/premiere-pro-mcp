@@ -243,7 +243,7 @@ export function getEffectsKeyStabilizeLumetriTools(bridgeOptions: BridgeOptions)
       description:
         "Editor-feedback wrapper (P1 #6 from docs/plans/archive/editor-feedback-2026-05.md): HUY DƯƠNG's handheld b-roll workflow — stabilize OR freeze the clip in one call. Plan recommends option (c) user-override (no auto residual-motion measurement; Premiere exposes no API for that). So this wrapper is a binary switch: `force_freeze=false` (default) applies Warp Stabilizer with smooth-motion defaults; `force_freeze=true` skips Warp and attempts the freeze branch with optional Ken Burns. " +
         "Stabilize branch: applies Warp Stabilizer via QE (idempotent — reuses existing), sets Smoothness / Result / Framing / Method, returns AnalysisStatusCounter so caller can poll background analysis. " +
-        "Freeze branch (force_freeze=true): on Premiere 26.2.2 the DOM-level `seq.exportFramePNG`/`exportFrameJPEG` APIs are removed (bug #100 honest-fail), so the wrapper does NOT chain to `freeze_frame`. Instead it tries `trackItem.setSpeed(0, true)` (clip-level speed-to-zero = static frame) which is the next-best path that works on QE-DOM hosts. If `setSpeed(0)` is unavailable, returns honest-fail with the UI workaround tip. When the freeze path succeeds and `ken_burns=true`, also applies Transform + 2 keyframes Scale Width/Height (`ken_burns_scale_from` → `ken_burns_scale_to`) across the clip duration for the classic Ken Burns drift. " +
+        "Freeze branch (force_freeze=true): on Premiere 26.2.2 the DOM-level `seq.exportFramePNG`/`exportFrameJPEG` APIs are removed (bug #100 honest-fail), so the wrapper does NOT chain to `freeze_frame`. Instead it attempts clip speed→0 via the proven QE `qeClip.setSpeed(spd,'1',false,false,false)` signature ladder (shared with set_clip_speed_qe; the old boolean-2nd-arg form threw 'Illegal Parameter type'), then VERIFIES the speed actually dropped. On Premiere 26.2.2 `setSpeed(0)` is a silent no-op (verified 2026-06-04), so the branch honest-fails (`mode:'freeze_pending'`, returning speedBefore/After + speedAttempts) and points to the real freeze paths — UI 'Add Frame Hold', or extract_frame_from_source → import → overwrite. It never falsely reports 'frozen'. When the freeze path succeeds and `ken_burns=true`, also applies Transform + 2 keyframes Scale Width/Height (`ken_burns_scale_from` → `ken_burns_scale_to`) across the clip duration for the classic Ken Burns drift. " +
         "Per-clip; video-only.",
       parameters: {
         type: "object" as const,
@@ -358,31 +358,70 @@ export function getEffectsKeyStabilizeLumetriTools(bridgeOptions: BridgeOptions)
             });
           }
 
-          // --- Freeze branch: setSpeed(0) + optional Ken Burns Transform ---
-          var trackItem = clip;
+          // --- Freeze branch: attempt QE setSpeed->0, VERIFY it actually froze, honest-fail if not ---
+          // Polish (v1.2.68): the old path called qeClip.setSpeed(0.001, false, false, false),
+          // whose boolean 2nd arg throws "Illegal Parameter type" on 26.2.2. Fixed to the proven
+          // string-"1" signature ladder (shared with set_clip_speed_qe) so the call no longer
+          // errors. BUT a live probe (2026-06-04, 26.2.2) showed setSpeed(0) is a SILENT NO-OP
+          // there — speed stays 1.0 — and nonzero values shift source in/out erratically without
+          // holding a frame. So we VERIFY the speed actually dropped and refuse to claim "frozen"
+          // when it didn't (zero false-success — same discipline as #149).
           var speedSet = false;
           var speedMethod = null;
           var speedError = null;
-          try {
-            if (typeof trackItem.setSpeed === "function") {
-              trackItem.setSpeed(0.001, true);  // 0 not accepted by some builds; epsilon ≈ effective freeze
-              speedSet = true;
-              speedMethod = "trackItem.setSpeed(0.001)";
-            } else if (qeClip && typeof qeClip.setSpeed === "function") {
-              try { qeClip.setSpeed(0.001, false, false, false); speedSet = true; speedMethod = "qeClip.setSpeed(0.001)"; }
-              catch(eQS) { speedError = "qeClip.setSpeed threw: " + eQS.toString(); }
-            } else {
-              speedError = "neither trackItem.setSpeed nor qeClip.setSpeed is a function";
+          var speedAttempts = [];
+          var speedBefore = null, speedAfter = null;
+          try { if (typeof clip.getSpeed === "function") speedBefore = clip.getSpeed(); } catch(eSB) {}
+          function __trySetSpeed(spd) {
+            var sigs = [
+              { args: [spd, "1", false, false, false], label: "setSpeed(" + spd + ",'1',false,false,false)" },
+              { args: [spd, "1", false, false], label: "setSpeed(" + spd + ",'1',false,false)" },
+              { args: [spd, "1", false], label: "setSpeed(" + spd + ",'1',false)" },
+              { args: [spd, "1"], label: "setSpeed(" + spd + ",'1')" },
+              { args: [spd], label: "setSpeed(" + spd + ")" }
+            ];
+            for (var s = 0; s < sigs.length; s++) {
+              var attempt = { signature: sigs[s].label, thrown: false };
+              try {
+                var a = sigs[s].args;
+                if (a.length === 5) qeClip.setSpeed(a[0], a[1], a[2], a[3], a[4]);
+                else if (a.length === 4) qeClip.setSpeed(a[0], a[1], a[2], a[3]);
+                else if (a.length === 3) qeClip.setSpeed(a[0], a[1], a[2]);
+                else if (a.length === 2) qeClip.setSpeed(a[0], a[1]);
+                else qeClip.setSpeed(a[0]);
+                attempt.ok = true; speedAttempts.push(attempt);
+                return sigs[s].label;
+              } catch(eS) {
+                attempt.thrown = true; attempt.error = eS.toString();
+                speedAttempts.push(attempt);
+              }
             }
-          } catch(eSS) { speedError = "trackItem.setSpeed threw: " + eSS.toString(); }
+            return null;
+          }
+          if (qeClip && typeof qeClip.setSpeed === "function") {
+            speedMethod = __trySetSpeed(0);
+            if (!speedMethod) speedMethod = __trySetSpeed(0.01);
+            if (!speedMethod) speedError = "qeClip.setSpeed rejected every signature/value variant (see speedAttempts)";
+          } else {
+            speedError = "qeClip.setSpeed is not a function on this build";
+          }
+          try { if (typeof clip.getSpeed === "function") speedAfter = clip.getSpeed(); } catch(eSA) {}
+          // VERIFY the speed dropped toward 0. On 26.2.2 it won't (no-op) -> honest-fail below.
+          var speedDropped = (speedBefore !== null && speedAfter !== null && speedBefore > 0)
+            ? (speedAfter < speedBefore * 0.5) : false;
+          speedSet = (speedMethod !== null) && speedDropped;
 
           if (!speedSet) {
             return __result({
               mode: "freeze_pending",
               available: false,
               clipName: clip.name,
-              error: speedError || "speed-to-zero path unavailable",
-              workaround: "On 26.2.2 the freeze_frame API (exportFramePNG/JPEG) is removed (bug #100) AND clip.setSpeed may be gone. UI fallback: select the clip → Clip menu → Speed/Duration → set Speed=0% (or 1%) → OK. For Ken Burns drift, also apply apply_transform with Scale keyframes manually."
+              speedMethodTried: speedMethod,
+              speedBefore: speedBefore,
+              speedAfter: speedAfter,
+              speedAttempts: speedAttempts,
+              error: speedError || ("QE setSpeed did not produce a static frame: on Premiere 26.2.2 setSpeed(0) is a silent no-op (speed stayed at " + speedAfter + "); nonzero values shift source in/out without holding a frame."),
+              workaround: "Real freeze on 26.2.2: (1) UI — right-click the clip > Add Frame Hold (or Frame Hold Options). (2) Programmatic — extract_frame_from_source on this clip, import the PNG, then overwrite it across the clip's range for a true held frame. Legacy freeze_frame/exportFramePNG is removed (bug #100). NOTE: the stabilize branch (force_freeze=false, default) works normally."
             });
           }
 
@@ -444,9 +483,10 @@ export function getEffectsKeyStabilizeLumetriTools(bridgeOptions: BridgeOptions)
             clipName: clip.name,
             speedSet: speedSet,
             speedMethod: speedMethod,
+            speedAttempts: speedAttempts,
             kenBurnsApplied: kenBurnsApplied,
             kenBurnsKeyframes: kenBurnsKeys,
-            note: "Speed set to ~0% (epsilon for compatibility with builds that reject exactly 0). Ken Burns drifts scale across the clip duration."
+            note: "Speed set to ~0 via QE setSpeed (true 0 first, epsilon fallback for builds that reject exactly 0). Ken Burns drifts scale across the clip duration."
           });
         `);
         return sendCommand(script, bridgeOptions);
