@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.74] - 2026-06-04 — Stabilization QC tool (B5-C) + effect-alias lookup helper (B2-1); B4-4 confirmed BLOCKED
+
+Tool count **469** (+1: `apply_stabilization_qc`).
+
+### Added
+
+- **B5-C `apply_stabilization_qc`** ([src/tools/effects-key-stabilize-lumetri.ts](src/tools/effects-key-stabilize-lumetri.ts)) — measure how shaky a clip's SOURCE media is, and (compare mode) verify a stabilization pass actually reduced motion. Reads the raw source file with **stock ffmpeg** (`tblend=all_mode=difference,signalstats` → per-frame `YAVG` motion-energy via `metadata=print`) and reports `meanMotion / p95 / max / jitter`, a heuristic band (`stable/mild/moderate/shaky`) + smoothness/crop recommendation. Mode A `clip_id` (analyzes the clip's used inPoint→outPoint range), Mode B `project_item_id`, Mode C `media_path` (direct file, no host call). `compare_path` → before/after `motionReductionPct` + verdict (`effective ≥40% / partial / negligible / worse`) — the rigorous QC signal. **Metric is a luminance frame-difference PROXY, not optical-flow vectors** — the installed ffmpeg (8.0.1, homebrew) lacks libvidstab/`vidstabdetect`, so motion vectors aren't available; the proxy captures camera shake + subject motion + flicker, hence single-clip bands are heuristic and the before/after delta on the same content is the reliable measure. Analyzed length is capped (`max_analyze_seconds`, default 15) and downscaled (`scale_width`, default 320) for speed. **Verified live (2026-06-04, host 26.2.2):** resolve-clip ran on real clip `C7984.MP4` (range 5.92→17.63s); the ffmpeg pipeline on that real footage gave mean=2.540/jitter=3.492 ("moderate"), and an ffmpeg-`deshake`d copy of the same range scored mean=1.028/jitter=1.235 → `motionReductionPct=59.5%` → verdict `effective`. By-name MCP-tool gate pending host "Reconnect MCP" (new dist).
+
+- **B2-1 `__findEffectByAliases` / `__findAudioEffectByAliases`** effect-LEVEL multi-alias lookup helpers ([src/bridge/script-builder.ts](src/bridge/script-builder.ts)). The #140 family guards PROPERTY-name renames; this guards the layer above — the EFFECT lookup itself. A wrapper that calls `getVideoEffectByName("Gaussian Blur")` single-shot silently fails if Adobe renames the effect-level matchName. The helper tries each candidate name in order and returns the first whose `.name` is truthy (the only valid existence check — bogus names resolve to `.name === ""`, **verified live 26.2.2**). Migrated 2 representative high-value call sites (`color_correct` → Lumetri Color; `apply_skin_soften` → Gaussian Blur) to demonstrate the pattern; remaining single-shot lookups migrate gradually. **Verified live:** helper skips a bogus alias and resolves `Lumetri Color` via its 2nd alias; resolves `Gaussian Blur`; returns `null` when all aliases are bogus.
+
+### Blocked (not a regression — Adobe API absent on 26.2.2)
+
+- **B4-4 `apply_frequency_separation` — not buildable on 26.2.2.** Live-probe confirmed no per-pixel Subtract / Apply-Image primitive: `Calculations`, `Arithmetic`, `Compound Arithmetic`, `Set Matte`, `Channel Mixer`, `Blend` all resolve to `.name === ""` (absent), and a full 134-effect scan surfaced only `Extract, Levels, Turbulent Displace, Track Matte Key, Invert, Channel Blur, Channel Mix, Compound Blur` — none performs `(original − blurred)`. True FS needs the `(a−b)+128` high-freq layer Linear-Lit over a blurred low layer; without a subtract effect that requires grouping two source layers, impossible without fragile `nest_clips` precompose gymnastics for marginal gain on moving video. `apply_skin_soften` (B4-5) already covers the practical retouch need. Documented in [docs/bugs/BLOCKED.md](docs/bugs/BLOCKED.md); not shipped.
+
 ## [1.2.73] - 2026-06-04 — `set_blend_mode` correctness fix (B3-1) + B4-3 face-tracking confirmed BLOCKED
 
 Tool count unchanged (**468**).

@@ -19,6 +19,16 @@
 - **Workaround:** Premiere UI (Effect Controls mask → Track) or AE (mocha/face tracking) round-trip. No MCP path.
 - **Reference:** spike 2026-06-04 (B4-3).
 
+### B4-4 `apply_frequency_separation` — no per-pixel Subtract / Apply-Image primitive (Premiere 26.2.2 spike 2026-06-04)
+- **Premiere version probed:** `app.version` = `"26.2.2"`.
+- **Probe output:** `qe.project.getVideoEffectByName(name).name` (the valid existence check — bogus names resolve to `.name === ""`, verified this spike) returned EMPTY for every subtract-capable effect classic frequency separation needs:
+  - ❌ `Calculations`, ❌ `Arithmetic`, ❌ `Compound Arithmetic`, ❌ `Set Matte`, ❌ `Channel Mixer`, ❌ `Blend` — all `.name === ""` (not available).
+  - Full 134-effect scan for `/calc|arithm|subtract|differ|channel|blend|matte|invert|compound/i` returned only: `Extract, Levels, Turbulent Displace, Track Matte Key, Invert, Channel Blur, Channel Mix, Compound Blur`. No effect performs a per-pixel `(original − blurred)` subtract or Photoshop-style "Apply Image".
+- **Why blocked:** true frequency separation = high-freq layer `(original − blur + 0.5)` over a low-freq (blurred) layer with Linear Light blend. The `(a − b)` subtract + `×2/+128` offset step requires Calculations/Arithmetic (gone) OR a blend-mode reconstruction that needs to *group* two source layers (original + inverted-blur@50%) and Linear-Light that group over the low layer — Premiere blend modes compose strictly bottom-up with no grouping, so it is impossible without `nest_clips` precompose gymnastics (2 nests + per-resolution/speed fragility) for marginal gain on MOVING video.
+- **Assessment:** archive already rated B4-4 `LOW VALUE` / overkill for moving footage; the host probe now adds a hard technical blocker (subtract primitive removed — same Adobe-API-removal pattern as B0/B4-3). A blend+blur "FS" would just duplicate the already-shipped `apply_skin_soften` (B4-5) with no real texture-preservation benefit.
+- **Workaround:** `apply_skin_soften` (B4-5, v1.2.67) covers the practical retouch need (dup → Gaussian Blur → opacity blend; texture preserved via opacity). For true photo-grade FS use Photoshop / AE. If nesting-based FS is ever genuinely required, build via `nest_clips` (accepted as fragile/low-value).
+- **Reference:** spike 2026-06-04 (B4-4), effect-list scan via `execute_extendscript`.
+
 ### #96 `add_universal_counting_leader`
 - **Probe status:** `qe.project.newUniversalCountingLeader` exists (length=0, variadic) nhưng mọi signature combo probed (0-arg, 1-3 ints, 4-5 ints, string + ints, path + bool) trả `"Not Enough Parameters"` hoặc `"Illegal Parameter type"`.
 - **Sweep:** #40 (v1.2.48).

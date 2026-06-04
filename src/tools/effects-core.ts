@@ -391,9 +391,10 @@ export function getEffectsCoreTools(bridgeOptions: BridgeOptions) {
           if (!hasLumetri) {
             var qeTrack = qeSeq.getVideoTrackAt(result.trackIndex);
             var qeClip = __getQEClip(result);
-            var lumetriEff = qe.project.getVideoEffectByName("Lumetri Color");
-            if (!lumetriEff || !lumetriEff.name) return __error("Lumetri Color effect unavailable in this Premiere build");
-            qeClip.addVideoEffect(lumetriEff);
+            // B2-1: alias-lookup survives an effect-level rename (see __findEffectByAliases).
+            var lumetriFound = __findEffectByAliases(["Lumetri Color", "AE.ADBE Lumetri", "Lumetri"]);
+            if (!lumetriFound) return __error("Lumetri Color effect unavailable in this Premiere build");
+            qeClip.addVideoEffect(lumetriFound.effect);
           }
 
           // Set Lumetri properties.

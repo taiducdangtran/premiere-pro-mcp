@@ -667,6 +667,46 @@ function __effectPropNames(comp) {
   return names;
 }
 
+// B2-1 (v1.2.74): effect-LEVEL multi-alias lookup. The #140 family showed Adobe
+// renames PROPERTY displayNames between builds (Direction→Angle, …); __setEffectParams
+// guards that. This guards the layer above it — the EFFECT lookup itself. A wrapper
+// that calls qe.project.getVideoEffectByName("Gaussian Blur") single-shot silently
+// fails (and may still report applied:true) if Adobe renames the effect-level
+// matchName/displayName. __findEffectByAliases tries each candidate in order and
+// returns the first that resolves.
+//
+// Validity signal (verified live, 26.2.2): getVideoEffectByName ALWAYS returns a
+// QEVideoEffect object; for an unknown name its .name is "" (empty string). So
+// truthy .name is the only existence check — a bogus name does NOT return null.
+//   names: array of display-name / matchName candidates, tried in order.
+// Returns { effect, matchedName, resolvedName } or null when none resolve.
+function __findEffectByAliases(names) {
+  if (!names) return null;
+  app.enableQE();
+  for (var i = 0; i < names.length; i++) {
+    var nm = names[i];
+    if (!nm) continue;
+    var e = null;
+    try { e = qe.project.getVideoEffectByName(nm); } catch (eF) { continue; }
+    if (e && e.name) return { effect: e, matchedName: nm, resolvedName: String(e.name) };
+  }
+  return null;
+}
+
+// Audio sibling of __findEffectByAliases — same contract via getAudioEffectByName.
+function __findAudioEffectByAliases(names) {
+  if (!names) return null;
+  app.enableQE();
+  for (var i = 0; i < names.length; i++) {
+    var nm = names[i];
+    if (!nm) continue;
+    var e = null;
+    try { e = qe.project.getAudioEffectByName(nm); } catch (eF) { continue; }
+    if (e && e.name) return { effect: e, matchedName: nm, resolvedName: String(e.name) };
+  }
+  return null;
+}
+
 // Bug #137 family (v1.2.37): every destructive op should call this with the
 // payload it would have returned. The helper appends persistedToDisk + warning
 // + saveError fields, and (when autoSave is true) calls app.project.save()

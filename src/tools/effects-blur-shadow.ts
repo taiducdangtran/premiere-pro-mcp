@@ -860,11 +860,12 @@ export function getEffectsBlurShadowTools(bridgeOptions: BridgeOptions) {
             if (newClip.components[ci].displayName === "Gaussian Blur") { alreadyBlur = true; break; }
           }
           if (!alreadyBlur) {
-            var eff = qe.project.getVideoEffectByName("Gaussian Blur");
-            if (!eff || !eff.name) {
+            // B2-1: alias-lookup survives an effect-level rename (Impact migration / 27+).
+            var blurFound = __findEffectByAliases(["Gaussian Blur", "AE.Impact_Blur_FX", "Gaussian Blur (Legacy)"]);
+            if (!blurFound) {
               return __result({ failed: true, partial: true, dataLossPrevented: true, tool: "apply_skin_soften", error: "Gaussian Blur effect not resolvable; duplicate exists on V" + (newTrackIndex + 1) + " (no data loss).", newClipNodeId: newClipNodeId });
             }
-            qeNewClip.addVideoEffect(eff);
+            qeNewClip.addVideoEffect(blurFound.effect);
           }
 
           // Set blur amount (Impact alias-aware) + opacity blend.

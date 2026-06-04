@@ -1,5 +1,98 @@
 import { buildToolScript, escapeForExtendScript } from "../bridge/script-builder.js";
 import { sendCommand, BridgeOptions } from "../bridge/file-bridge.js";
+import { execFileSync } from "node:child_process";
+import { readFileSync, existsSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// B5-C (v1.2.74): stabilization QC. ffmpeg locate — same candidate ladder as export.ts.
+function findFfmpegBin(): string | null {
+  const candidates = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"];
+  for (const c of candidates) { if (existsSync(c)) return c; }
+  return null;
+}
+
+interface MotionStats {
+  frames: number;
+  meanMotion: number;
+  p95Motion: number;
+  maxMotion: number;
+  jitter: number; // stddev of the per-frame motion series — the shake signature
+}
+
+// Measure inter-frame motion energy of a media file over a range, using STOCK ffmpeg
+// (this host's build lacks libvidstab → no vidstabdetect; verified 2026-06-04). We use
+// `tblend=all_mode=difference,signalstats` and read the per-frame YAVG (mean luma of the
+// difference frame) via `metadata=print`. Higher YAVG = more change between consecutive
+// frames. This is a luminance frame-difference PROXY — it captures camera shake AND
+// subject motion AND exposure flicker — so it is most rigorous as a RELATIVE before/after
+// delta on the same content (subject motion is constant across the two, so the reduction
+// is attributable to stabilization). Downscaling to ~320px speeds the pass and damps noise.
+function analyzeMotion(opts: {
+  ffmpegBin: string;
+  sourcePath: string;
+  startSeconds?: number;
+  durationSeconds?: number;
+  scaleWidth: number;
+}): { ok: true; stats: MotionStats } | { ok: false; error: string } {
+  if (!existsSync(opts.sourcePath)) {
+    return { ok: false, error: `Source media not found on disk: ${opts.sourcePath}` };
+  }
+  const tag = `${process.pid}_${Date.now()}_${Math.round(opts.startSeconds ?? 0)}`;
+  const logPath = join(tmpdir(), `pp_motionqc_${tag}.log`);
+  const vf = `scale=${opts.scaleWidth}:-2,tblend=all_mode=difference,signalstats,metadata=print:file=${logPath}`;
+  const args: string[] = ["-hide_banner", "-loglevel", "error"];
+  if (opts.startSeconds && opts.startSeconds > 0) args.push("-ss", String(opts.startSeconds));
+  if (opts.durationSeconds && opts.durationSeconds > 0) args.push("-t", String(opts.durationSeconds));
+  args.push("-i", opts.sourcePath, "-an", "-vf", vf, "-f", "null", "-");
+  try {
+    execFileSync(opts.ffmpegBin, args, { stdio: "pipe", timeout: 120000 });
+  } catch (e) {
+    const stderr = (e as { stderr?: Buffer }).stderr?.toString() ?? "";
+    try { if (existsSync(logPath)) unlinkSync(logPath); } catch { /* ignore */ }
+    return { ok: false, error: `ffmpeg failed: ${e instanceof Error ? e.message : String(e)}. stderr: ${stderr.slice(-400)}` };
+  }
+  let txt = "";
+  try { txt = readFileSync(logPath, "utf8"); } catch (e) {
+    return { ok: false, error: `Could not read ffmpeg metadata log: ${e instanceof Error ? e.message : String(e)}` };
+  } finally {
+    try { if (existsSync(logPath)) unlinkSync(logPath); } catch { /* ignore */ }
+  }
+  const ys: number[] = [];
+  const re = /lavfi\.signalstats\.YAVG=([0-9.]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(txt)) !== null) ys.push(parseFloat(m[1]));
+  if (ys.length === 0) {
+    return { ok: false, error: "No motion samples parsed — clip too short (<2 frames) or ffmpeg filter chain unsupported." };
+  }
+  const n = ys.length;
+  const mean = ys.reduce((a, b) => a + b, 0) / n;
+  const max = ys.reduce((a, b) => Math.max(a, b), 0);
+  const sorted = [...ys].sort((a, b) => a - b);
+  const p95 = sorted[Math.min(n - 1, Math.floor(n * 0.95))];
+  const variance = ys.reduce((a, b) => a + (b - mean) * (b - mean), 0) / n;
+  const jitter = Math.sqrt(variance);
+  return {
+    ok: true,
+    stats: {
+      frames: n,
+      meanMotion: Math.round(mean * 1000) / 1000,
+      p95Motion: Math.round(p95 * 1000) / 1000,
+      maxMotion: Math.round(max * 1000) / 1000,
+      jitter: Math.round(jitter * 1000) / 1000,
+    },
+  };
+}
+
+// Heuristic band for a single clip's mean motion energy (scale=320 frame-difference YAVG).
+// These thresholds are approximate — the reliable signal is the before/after delta in
+// compare mode. Documented as such in the tool description and output.
+function motionBand(mean: number): { band: string; recommendation: string } {
+  if (mean < 0.5) return { band: "stable", recommendation: "Minimal inter-frame motion. Stabilization likely unnecessary; if applied, use low smoothness (≤20) to avoid needless crop." };
+  if (mean < 1.5) return { band: "mild", recommendation: "Mild motion. Warp Stabilizer at smoothness ~20–40 should hold with minimal crop. Consider stabilize_clip method 'Smoothness'." };
+  if (mean < 3.0) return { band: "moderate", recommendation: "Moderate motion/handheld. Smoothness ~40–60; expect noticeable crop. Verify result with a compare-mode QC pass against the stabilized export." };
+  return { band: "shaky", recommendation: "High motion/shaky. Smoothness 50–80 likely needed; expect heavy crop (10–20%). If crop is unacceptable, consider stabilize_with_freeze_fallback or reshoot. Always QC the result in compare mode." };
+}
 
 export function getEffectsKeyStabilizeLumetriTools(bridgeOptions: BridgeOptions) {
   return {
@@ -490,6 +583,141 @@ export function getEffectsKeyStabilizeLumetriTools(bridgeOptions: BridgeOptions)
           });
         `);
         return sendCommand(script, bridgeOptions);
+      },
+    },
+
+    apply_stabilization_qc: {
+      description:
+        "Stabilization QC / motion analysis — measure how shaky a clip's SOURCE media is, and (compare mode) verify a stabilization pass actually reduced motion. " +
+        "Reads the raw source file with ffmpeg; does NOT include timeline Warp Stabilizer / Lumetri / transforms (those aren't in the source). " +
+        "Mode A (clip_id): analyze the clip's used source range (inPoint→outPoint). Mode B (project_item_id): analyze from start. Mode C (media_path): analyze a file directly (no host call). " +
+        "Set `compare_path` to a second file (e.g. a stabilized export) → reports motion-reduction % and a pass/partial/negligible verdict — this delta is the reliable QC signal. " +
+        "METRIC CAVEAT: this is a luminance frame-difference proxy (tblend difference + signalstats YAVG), NOT optical-flow motion vectors — the installed ffmpeg lacks libvidstab/vidstabdetect. It captures camera shake AND subject motion AND exposure flicker, so single-clip bands are heuristic; the before/after delta on the same content is rigorous. " +
+        "Requires ffmpeg (`/opt/homebrew/bin/ffmpeg` → `/usr/local/bin/ffmpeg`). Pairs with stabilize_clip / configure_warp_stabilizer / stabilize_with_freeze_fallback.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          clip_id: { type: "string", description: "Timeline clip nodeId (Mode A). Analyzes the clip's used source range (inPoint→outPoint)." },
+          project_item_id: { type: "string", description: "Project item nodeId or name (Mode B). Analyzes source from start_seconds for max_analyze_seconds." },
+          media_path: { type: "string", description: "Absolute path to a media file (Mode C). No Premiere call — analyze the file directly." },
+          compare_path: { type: "string", description: "Optional second media file (e.g. the stabilized export). When set, reports before/after motion-reduction % + verdict. This delta is the most reliable QC signal." },
+          start_seconds: { type: "number", description: "Start offset into the source (seconds). Default: clip.inPoint for Mode A, else 0." },
+          duration_seconds: { type: "number", description: "Length to analyze (seconds). Default: clip range for Mode A, else max_analyze_seconds. Capped at max_analyze_seconds." },
+          max_analyze_seconds: { type: "number", description: "Hard cap on analyzed length to keep the pass fast (default 15). Long clips are truncated to this." },
+          scale_width: { type: "number", description: "Downscale width for analysis (default 320). Lower = faster, less sensitive. Both files use the same scale in compare mode." },
+        },
+        required: [],
+      },
+      handler: async (args: {
+        clip_id?: string;
+        project_item_id?: string;
+        media_path?: string;
+        compare_path?: string;
+        start_seconds?: number;
+        duration_seconds?: number;
+        max_analyze_seconds?: number;
+        scale_width?: number;
+      }) => {
+        const ffmpegBin = findFfmpegBin();
+        if (!ffmpegBin) {
+          return { success: false, error: "ffmpeg not found at /opt/homebrew/bin/ffmpeg or /usr/local/bin/ffmpeg. Install: brew install ffmpeg" };
+        }
+        if (!args.clip_id && !args.project_item_id && !args.media_path) {
+          return { success: false, error: "apply_stabilization_qc: provide clip_id (Mode A), project_item_id (Mode B), or media_path (Mode C)." };
+        }
+
+        const maxAnalyze = args.max_analyze_seconds && args.max_analyze_seconds > 0 ? args.max_analyze_seconds : 15;
+        const scaleWidth = args.scale_width && args.scale_width >= 64 ? Math.round(args.scale_width) : 320;
+
+        // Resolve the primary source path + range.
+        let sourcePath = args.media_path ?? "";
+        let startSeconds = args.start_seconds ?? 0;
+        let durationSeconds = args.duration_seconds ?? maxAnalyze;
+        let itemName = args.media_path ? args.media_path.split("/").pop() ?? "(file)" : "";
+        let resolvedRange: unknown = null;
+
+        if (!args.media_path) {
+          const resolveScript = buildToolScript(`
+            var item = null;
+            var rangeStart = null, rangeDur = null;
+            ${args.clip_id ? `
+            var fc = __findClip("${escapeForExtendScript(args.clip_id)}");
+            if (!fc) return __error("Clip not found in active sequence: ${escapeForExtendScript(args.clip_id)}");
+            var clip = fc.clip;
+            item = clip.projectItem;
+            if (!item) return __error("Clip has no projectItem (synthetic/title clip — no source media to analyze).");
+            if (clip.mediaType && String(clip.mediaType).toLowerCase().indexOf("audio") >= 0) return __error("Clip is audio — motion QC is video-only.");
+            var inPt = clip.inPoint.seconds;
+            var outPt = clip.outPoint.seconds;
+            rangeStart = inPt;
+            rangeDur = (outPt > inPt) ? (outPt - inPt) : null;
+            ` : `
+            item = __findProjectItem("${escapeForExtendScript(args.project_item_id ?? "")}");
+            if (!item) return __error("Project item not found: ${escapeForExtendScript(args.project_item_id ?? "")}");
+            `}
+            var mediaPath = "";
+            try { if (typeof item.getMediaPath === "function") mediaPath = item.getMediaPath(); } catch(eM) {}
+            if (!mediaPath) return __error("No media path on item: " + (item.name || "unknown") + " (offline / proxy-only / synthetic?).");
+            return __result({ sourcePath: mediaPath, itemName: item.name, rangeStart: rangeStart, rangeDur: rangeDur });
+          `);
+          const resolved = await sendCommand(resolveScript, bridgeOptions);
+          if (!resolved.success) return resolved;
+          const rd = (resolved as { data: { sourcePath: string; itemName: string; rangeStart: number | null; rangeDur: number | null } }).data;
+          sourcePath = rd.sourcePath;
+          itemName = rd.itemName;
+          resolvedRange = { rangeStart: rd.rangeStart, rangeDur: rd.rangeDur };
+          // Default the analyzed window to the clip's used range (Mode A) when caller didn't override.
+          if (args.start_seconds === undefined && typeof rd.rangeStart === "number") startSeconds = rd.rangeStart;
+          if (args.duration_seconds === undefined && typeof rd.rangeDur === "number" && rd.rangeDur > 0) durationSeconds = rd.rangeDur;
+        }
+
+        // Enforce the analyze cap.
+        const truncated = durationSeconds > maxAnalyze;
+        if (truncated) durationSeconds = maxAnalyze;
+
+        const primary = analyzeMotion({ ffmpegBin, sourcePath, startSeconds, durationSeconds, scaleWidth });
+        if (!primary.ok) return { success: false, error: primary.error };
+
+        const band = motionBand(primary.stats.meanMotion);
+        const out: Record<string, unknown> = {
+          tool: "apply_stabilization_qc",
+          mode: args.clip_id ? "clip" : args.project_item_id ? "project_item" : "media_path",
+          sourcePath,
+          itemName,
+          analyzedRange: { startSeconds: Math.round(startSeconds * 1000) / 1000, durationSeconds: Math.round(durationSeconds * 1000) / 1000, truncatedToCap: truncated, capSeconds: maxAnalyze },
+          scaleWidth,
+          motion: primary.stats,
+          band: band.band,
+          recommendation: band.recommendation,
+          metricNote: "meanMotion/p95/max/jitter are scale-normalized luminance frame-difference (YAVG) — a motion-energy PROXY, not optical-flow vectors (libvidstab absent). jitter (stddev) is the shake signature: high jitter relative to mean ≈ shake; high mean + low jitter ≈ smooth sustained pan. For a rigorous verdict use compare_path.",
+        };
+        if (resolvedRange) out.clipSourceRange = resolvedRange;
+
+        // Compare mode: analyze the second file over the same window + scale and report the delta.
+        if (args.compare_path) {
+          const compare = analyzeMotion({ ffmpegBin, sourcePath: args.compare_path, startSeconds: args.start_seconds ?? 0, durationSeconds, scaleWidth });
+          if (!compare.ok) {
+            out.compareError = compare.error;
+          } else {
+            const before = primary.stats.meanMotion;
+            const after = compare.stats.meanMotion;
+            const reductionPct = before > 0 ? Math.round((1 - after / before) * 1000) / 10 : 0;
+            let verdict: string;
+            if (reductionPct >= 40) verdict = "effective";
+            else if (reductionPct >= 10) verdict = "partial";
+            else if (reductionPct > -10) verdict = "negligible";
+            else verdict = "worse"; // stabilized file shows MORE motion energy than original
+            out.compare = {
+              comparePath: args.compare_path,
+              compareMotion: compare.stats,
+              motionReductionPct: reductionPct,
+              verdict,
+              note: "motionReductionPct = (1 − after.mean/before.mean)×100, measured on the same window+scale. 'worse' (negative) usually means mismatched files/ranges or added jitter from over-cranked smoothing.",
+            };
+          }
+        }
+
+        return { success: true, data: out };
       },
     },
 
