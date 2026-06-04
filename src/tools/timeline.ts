@@ -121,8 +121,9 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
 
     move_clip: {
       description:
-        "Move a clip to a new position on the timeline. " +
-        "Bug #125 fix: previously assigned `clip.start = ticksString` which silently no-ops in Premiere 25.4 (TrackItem.start is a read-only Time object — same class as the #38 `clip.inPoint` bug) yet the tool still returned `moved:true`. Now probes several start-set APIs, reads back `clip.start.ticks` to verify the clip actually moved, and reports `moved:false`+`failed:true`+`attempts[]` when none worked.",
+        "Move a clip to a new start position on the timeline (same track), preserving its duration and source. " +
+        "Bug #125 redux fix (v1.2.71): the v1.2.31 probe-chain tried `clip.start = Time` FIRST and verified only `clip.start.ticks == target` — but on Premiere 26.2.2 setting `clip.start` RESIZES the clip's left edge (stretches it, corrupts the source range) rather than moving it, so the tool reported `moved:true` on a CORRUPTED clip (verified live: moving a 5.99s clip's start +2s left it 3.99s long). Now uses ONLY `clip.move(Time)`, which TRANSLATES the clip (start+end shift together, in/out preserved), and verifies BOTH the new start AND that duration is unchanged (`durationPreserved`). If `clip.move` is unavailable it honest-fails rather than falling back to the resizing `clip.start=`. " +
+        "To move a clip to a DIFFERENT track, use `move_clip_to_track` (TrackItem.moveToTrack is gone on 26.2.2; that tool uses the verified place→verify→remove path) — passing `new_track_index` here honest-fails with that pointer.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -158,56 +159,45 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
 
           var clip = result.clip;
           var origStartTicks = parseFloat(clip.start.ticks);
+          var origEndTicks = parseFloat(clip.end.ticks);
+          var origDur = origEndTicks - origStartTicks;
           var targetTicks = __secondsToTicks(${args.new_start_seconds});
-          var targetTicksStr = String(targetTicks);
           var TOLERANCE = 100; // ticks — sub-frame rounding slack
 
           function curStart() {
             try { return parseFloat(clip.start.ticks); } catch (eCur) { return origStartTicks; }
           }
-          function atTarget() { return Math.abs(curStart() - targetTicks) <= TOLERANCE; }
+          function curDur() {
+            try { return parseFloat(clip.end.ticks) - parseFloat(clip.start.ticks); } catch (eD) { return origDur; }
+          }
+          // A real MOVE lands the start at target AND preserves duration. A RESIZE keeps
+          // one edge and changes duration — so checking duration too rejects the
+          // clip.start = Time path, which RESIZES (stretches/corrupts source) on 26.2.2
+          // instead of moving (Bug #125 redux, verified live 2026-06-04).
+          function movedOk() { return Math.abs(curStart() - targetTicks) <= TOLERANCE && Math.abs(curDur() - origDur) <= TOLERANCE; }
 
           var attempts = [];
           var signature = null;
 
-          if (atTarget()) {
+          if (movedOk()) {
             signature = "no-op (clip already at target start)";
           }
+          // ONLY safe path: clip.move(Time) TRANSLATES (start+end shift together, source
+          // in/out preserved). clip.start = Time / clip.start.ticks RESIZE the clip — never
+          // use them for a move; they corrupt the clip while a start-only read-back would
+          // falsely report success.
           if (!signature) {
-            try {
-              var tA = new Time();
-              tA.ticks = targetTicksStr;
-              clip.start = tA;
-              if (atTarget()) signature = "clip.start = Time(ticks)";
-              else attempts.push("clip.start = Time(ticks): no change (start=" + clip.start.ticks + ")");
-            } catch (eA) { attempts.push("clip.start = Time(ticks): " + eA.toString()); }
-          }
-          if (!signature) {
-            try {
-              clip.start.ticks = targetTicksStr;
-              if (atTarget()) signature = "clip.start.ticks = string";
-              else attempts.push("clip.start.ticks = string: no change (start=" + clip.start.ticks + ")");
-            } catch (eB) { attempts.push("clip.start.ticks = string: " + eB.toString()); }
-          }
-          if (!signature) {
-            try {
-              if (typeof clip.move === "function") {
+            if (typeof clip.move === "function") {
+              try {
                 var d = new Time();
                 d.seconds = (targetTicks - curStart()) / TICKS_PER_SECOND;
                 clip.move(d);
-                if (atTarget()) signature = "clip.move(deltaTime)";
-                else attempts.push("clip.move(deltaTime): no change (start=" + clip.start.ticks + ")");
-              } else {
-                attempts.push("clip.move: " + (typeof clip.move));
-              }
-            } catch (eC) { attempts.push("clip.move(deltaTime): " + eC.toString()); }
-          }
-          if (!signature) {
-            try {
-              clip.start = targetTicksStr;
-              if (atTarget()) signature = "clip.start = string (legacy)";
-              else attempts.push("clip.start = string: no change (start=" + clip.start.ticks + ")");
-            } catch (eD) { attempts.push("clip.start = string: " + eD.toString()); }
+                if (movedOk()) signature = "clip.move(deltaTime)";
+                else attempts.push("clip.move(deltaTime): start=" + clip.start.ticks + " durDelta=" + (curDur() - origDur));
+              } catch (eC) { attempts.push("clip.move(deltaTime): " + eC.toString()); }
+            } else {
+              attempts.push("clip.move unavailable (typeof=" + (typeof clip.move) + "); refusing clip.start= which RESIZES instead of moving on this host");
+            }
           }
 
           var finalStartTicks = curStart();
@@ -219,13 +209,16 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
             requestedStartSeconds: ${args.new_start_seconds},
             startBefore: __ticksToSeconds(origStartTicks),
             startAfter: __ticksToSeconds(finalStartTicks),
+            durationBefore: __ticksToSeconds(origDur),
+            durationAfter: __ticksToSeconds(curDur()),
+            durationPreserved: (Math.abs(curDur() - origDur) <= TOLERANCE),
             signature: signature,
             attempts: attempts
           };
           if (!moved) {
             resp.failed = true;
             resp.tool = "move_clip";
-            resp.error = "move_clip: clip did not move — every known TrackItem.start API was rejected or silently no-op'd on this Premiere build.";
+            resp.error = "move_clip: clip was not repositioned. clip.move(Time) is the only translate-safe API and it was unavailable or did not land the clip; clip.start= is deliberately NOT used because it RESIZES (stretches/corrupts) the clip on Premiere 26.x instead of moving it.";
             resp.workaround = "Drag the clip in the Premiere timeline manually, or verify node_id is current.";
           }
           ${args.new_track_index !== undefined ? `
@@ -240,7 +233,7 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
               tm.error = "track index out of range (numTracks=" + mvTracks.numTracks + ")";
             } else if (typeof clip.moveToTrack !== "function") {
               tm.moved = false;
-              tm.error = "clip.moveToTrack unavailable (typeof=" + (typeof clip.moveToTrack) + ")";
+              tm.error = "clip.moveToTrack is unavailable on this Premiere build (gone on 26.2.2). Use the move_clip_to_track tool instead — it changes a clip's track via the verified place→verify→remove path (#149).";
             } else {
               var destTrack = mvTracks[${args.new_track_index}];
               clip.moveToTrack(destTrack);
@@ -251,7 +244,7 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
                 }
               }
               tm.moved = foundOnDest;
-              if (!foundOnDest) tm.error = "moveToTrack returned but no clip found at target start on destination track — likely silent no-op.";
+              if (!foundOnDest) tm.error = "moveToTrack returned but no clip found at target start on destination track — likely silent no-op. Use move_clip_to_track instead.";
             }
           } catch (eTm) { tm.moved = false; tm.error = eTm.toString(); }
           resp.trackMove = tm;

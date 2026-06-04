@@ -6,6 +6,18 @@
 
 ---
 
+## v1.2.70–v1.2.71 (2026-06-04 — auto rough-cut build + clip.move data-corruption fixes, Premiere 26.2.2)
+
+> Found while building/verifying the auto rough-cut primitives + a 3-agent adversarial review. All verified live on SANDBOX (26.2.2). See [CHANGELOG](../../CHANGELOG.md).
+
+| Bug | Tool / area | Symptom | Fix version | Notes |
+|:---:|---|---|:---:|---|
+| #125 redux | `move_clip` | `clip.start = Time` RESIZES the clip (stretches, corrupts source) instead of moving; verified-only-on-start → reported `moved:true` on a corrupted clip | **v1.2.71** | Switched to `clip.move(Time)` only (translate-safe); verify start AND duration (`durationPreserved`); honest-fail (no `clip.start=` fallback) if unavailable. Track move points to `move_clip_to_track`. Live: 5.989s clip 0→2s stayed 5.989s (was 3.989s under old path). [src/tools/timeline.ts](../../src/tools/timeline.ts) · [[clip-move-vs-clip-start-translate]] |
+| (new) | `ripple_delete_range` | n/a (new tool) — uniform multi-track range ripple keeping V/A sync | **v1.2.70** | Two-phase abort-safe; integer frame grid (NTSC); `clip.move` translate; re-find by nodeId. 2 CRITICAL data-loss caught by review (NTSC off-grid, silent-razor/locked desync) fixed + re-verified live (59.94fps + locked-abort). [src/tools/advanced.ts](../../src/tools/advanced.ts) |
+| (new) | `analyze_transcript_gaps` | n/a (new tool) — transcript segments + silence gaps (SRT/VTT-first; captionTracks gone on 26.x) | **v1.2.70** | 6 parser bugs caught+fixed+verified (short-form VTT, nested-caption phantom gap, timecode-in-text, no-ms, whitespace separator, truncated flag). [src/tools/captions.ts](../../src/tools/captions.ts) |
+
+---
+
 ## v1.2.66 (2026-06-04 — P2 verify-live gate data-loss fix, Premiere 26.2.2)
 
 > Found by P2 verify-live gate on a SANDBOX sequence. **Verified live 2026-06-04 on mcpServerVersion 1.2.66** (SANDBOX, 26.2.2): happy-path move (no data loss, copy at exact length, bin item intact), occupied-target abort (source untouched), and `allow_overwrite=true` override all PASS. 315/315 tests + build clean. See [CHANGELOG 1.2.66](../../CHANGELOG.md).

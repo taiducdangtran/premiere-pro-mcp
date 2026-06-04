@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.71] - 2026-06-04 — `move_clip` data-corruption fix (Bug #125 redux — `clip.start=` resizes, not moves)
+
+The v1.2.70 `ripple_delete_range` work surfaced that `clip.start = Time` RESIZES a clip on Premiere 26.2.2 (stretches the left edge, corrupts the source range) instead of moving it. `move_clip` (the #125 v1.2.31 fix) tried exactly that API FIRST and verified only `clip.start.ticks == target`, so it reported `moved:true` on a corrupted clip. Tool count unchanged (**468**).
+
+> **Verified live (Premiere 26.2.2, 2026-06-04, SANDBOX):** the OLD path — moving a 5.989s clip's start from 0→2s via `clip.start = Time` — left the clip **3.989s** long (end stayed at 5.989, duration changed) while `clip.start.ticks` matched the target, i.e. the tool would have returned success on a corrupted clip. The FIX via `clip.move(Time)` produced `[2, 7.989]` — **duration 5.989 preserved, inPoint/outPoint unchanged** — and the reverse move restored `[0, 5.989]` exactly.
+
+### Fixed
+
+- **#125 redux `move_clip` — `clip.start=` resized instead of moving** ([src/tools/timeline.ts](src/tools/timeline.ts)). Replaced the start-set probe-chain (`clip.start = Time` → `clip.start.ticks` → `clip.move` → `clip.start = string`) with **`clip.move(Time)` only** — the lone translate-safe API on this host (start+end shift together, source preserved). Verification now checks BOTH the new start AND that **duration is unchanged** (`durationPreserved` is surfaced), so a resize can never be mistaken for a move. If `clip.move` is unavailable the tool honest-fails rather than falling back to the corrupting `clip.start=`. Response adds `durationBefore`/`durationAfter`/`durationPreserved`. See [[clip-move-vs-clip-start-translate]].
+- **`move_clip` track move (`new_track_index`)** — `TrackItem.moveToTrack` is `undefined` on 26.2.2 (verified), so this path already honest-failed; the error now points to the **`move_clip_to_track`** tool, which changes a clip's track via the verified place→verify→remove path (#149).
+
 ## [1.2.70] - 2026-06-04 — Auto rough-cut primitives: `ripple_delete_range` + `analyze_transcript_gaps`
 
 Implements the dev-ready spec in [docs/plans/auto-rough-cut-spec.md](docs/plans/auto-rough-cut-spec.md) — the two tools an orchestrator (Claude) needs to auto-cut dead air / filler / off-topic from a talking-head sequence while keeping audio↔video in sync. Tool count **466 → 468**.
