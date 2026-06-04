@@ -26,9 +26,11 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const SRC_TOOLS = path.join(REPO_ROOT, 'src/tools');
 const MAP_FILE = path.join(REPO_ROOT, 'docs/MAP.md');
 const SKILLS_DIR = path.join(os.homedir(), '.claude/skills');
-const AE_SERVER = path.join(os.homedir(), 'after-effects-mcp/src/stdio-server.ts');
+// AE tools moved out of stdio-server.ts into tools/*.ts (the thin entry file only
+// declares 5 names: server + resources/prompts). Count the real registry instead.
+const AE_TOOLS_DIR = path.join(os.homedir(), 'after-effects-mcp/src/tools');
 const CATALOG_SUMMARY =
-  '/Volumes/Hi/#EDITOR/Premiere Pro/Premiere MCP Video Editor/1- MOGRT and Library/catalog/summary.json';
+  '/Volumes/Hi/EDITOR/Premiere Pro/Premiere MCP Video Editor/1- MOGRT and Library/catalog/summary.json';
 
 // ─── Scanners ────────────────────────────────────────────────────────────────
 
@@ -40,9 +42,19 @@ function scanModules() {
     .map((file) => {
       const full = path.join(SRC_TOOLS, file);
       const content = fs.readFileSync(full, 'utf-8');
-      const lines = content.split('\n').length;
+      const srcLines = content.split('\n');
+      const lines = srcLines.length;
       const bytes = Buffer.byteLength(content);
-      const tools = [...content.matchAll(/^    ([a-z_0-9]+): \{$/gm)].map((m) => m[1]);
+      // A real tool is a 4-space `key: {` whose body has description/parameters/handler
+      // shortly after. The window guard rejects helper-internal objects at the same indent
+      // (e.g. a `return { ok, stats: { ... } }` inside a TS helper function).
+      const tools = [];
+      for (let i = 0; i < srcLines.length; i++) {
+        const m = srcLines[i].match(/^    ([a-z_0-9]+): \{$/);
+        if (!m) continue;
+        const window = srcLines.slice(i + 1, i + 6).join('\n');
+        if (/\b(description|parameters|handler):/.test(window)) tools.push(m[1]);
+      }
       return { file, name: file.replace('.ts', ''), lines, bytes, tools };
     })
     .sort((a, b) => a.file.localeCompare(b.file));
@@ -80,9 +92,15 @@ function readCatalog() {
 }
 
 function countAeTools() {
-  if (!fs.existsSync(AE_SERVER)) return null;
-  const content = fs.readFileSync(AE_SERVER, 'utf-8');
-  return (content.match(/^\s+name: '/gm) || []).length;
+  if (!fs.existsSync(AE_TOOLS_DIR)) return null;
+  let total = 0;
+  for (const f of fs.readdirSync(AE_TOOLS_DIR)) {
+    if (!f.endsWith('.ts') || f.endsWith('.d.ts')) continue;
+    const content = fs.readFileSync(path.join(AE_TOOLS_DIR, f), 'utf-8');
+    // Each AE tool definition declares a `name: '<tool_name>'` (lowercase/underscore).
+    total += (content.match(/^\s+name: ["'][a-z0-9_]+["']/gim) || []).length;
+  }
+  return total || null;
 }
 
 // ─── Formatters ──────────────────────────────────────────────────────────────
@@ -100,7 +118,7 @@ function fmtNumbers({ modules, skills, catalog, aeCount }) {
     '|---|---|---|',
     `| **premiere-pro-mcp** tools | **${totalTools}** | ${modules.length} module trong [\`src/tools/\`](../src/tools/) (${eff} effects-* + ${nonEff} khác) |`,
     `| premiere LOC | ${totalLOC.toLocaleString()} | TypeScript only |`,
-    `| **after-effects-mcp** tools | **${aeCount ?? '?'}** | [\`stdio-server.ts\`](file://${AE_SERVER}) |`,
+    `| **after-effects-mcp** tools | **${aeCount ?? '?'}** | [\`src/tools/\`](file://${AE_TOOLS_DIR}) (counted via name: declarations) |`,
     `| **Skills** | **${skills.length}** | ${higgs} higgsfield-* + ${tglt} tglt-* ở [\`~/.claude/skills/\`](file://${SKILLS_DIR}) |`,
     `| **Asset catalog** | **${(catalog?.totals?.assets ?? 0).toLocaleString()}** | Generated ${catalog?.generatedAt?.split('T')[0] ?? '(not mounted)'} |`,
     '',
