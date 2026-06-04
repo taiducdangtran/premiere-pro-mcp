@@ -7,8 +7,8 @@
 <!-- AUTOGEN-START:numbers -->
 | Hệ thống | Đếm | Chi tiết |
 |---|---|---|
-| **premiere-pro-mcp** tools | **470** | 38 module trong [`src/tools/`](../src/tools/) (9 effects-* + 29 khác) |
-| premiere LOC | 31,637 | TypeScript only |
+| **premiere-pro-mcp** tools | **471** | 38 module trong [`src/tools/`](../src/tools/) (9 effects-* + 29 khác) |
+| premiere LOC | 31,807 | TypeScript only |
 | **after-effects-mcp** tools | **140** | [`src/tools/`](file:///Users/tai.ddtran/after-effects-mcp/src/tools) (counted via name: declarations) |
 | **Skills** | **179** | 4 higgsfield-* + 28 tglt-* ở [`~/.claude/skills/`](file:///Users/tai.ddtran/.claude/skills) |
 | **Asset catalog** | **14,113** | Generated 2026-05-24 |
@@ -35,12 +35,12 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [effects-core.ts](../src/tools/effects-core.ts) | 466 | 7 | `apply_effect` → `color_correct` |
 | [effects.ts](../src/tools/effects.ts) | 23 | 0 | `—` → `—` |
 
-### Non-effects modules (29 modules, 329 tools)
+### Non-effects modules (29 modules, 330 tools)
 
 | Module | Lines | Tools | First → Last |
 |---|---|---|---|
 | [track-targeting.ts](../src/tools/track-targeting.ts) | 2116 | 34 | `set_target_track` → `set_clip_transform` |
-| [advanced.ts](../src/tools/advanced.ts) | 2143 | 31 | `ripple_delete` → `replace_clip_with_file` |
+| [advanced.ts](../src/tools/advanced.ts) | 2313 | 32 | `ripple_delete` → `batch_ripple_delete` |
 | [utility.ts](../src/tools/utility.ts) | 1774 | 29 | `delete_project_item` → `match_frame` |
 | [project.ts](../src/tools/project.ts) | 1228 | 27 | `save_project` → `import_sequences_from_project` |
 | [sequence.ts](../src/tools/sequence.ts) | 1182 | 20 | `create_sequence` → `list_vr_effects_and_transitions` |

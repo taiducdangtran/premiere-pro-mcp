@@ -2,7 +2,7 @@ import { buildToolScript, escapeForExtendScript } from "../bridge/script-builder
 import { sendCommand, BridgeOptions } from "../bridge/file-bridge.js";
 
 export function getAdvancedTools(bridgeOptions: BridgeOptions) {
-  return {
+  const tools = {
     ripple_delete: {
       description: "Ripple delete a clip (removes clip and closes the gap). Uses QE DOM.",
       parameters: {
@@ -2138,5 +2138,175 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
         return sendCommand(script, bridgeOptions);
       },
     },
+
+    batch_ripple_delete: {
+      description:
+        "Batch auto-rough-cut executor — take a list of [start,end] ranges (chosen by Claude from analyze_transcript_gaps: silence by gap, filler 'ờ/à/ừm', off-topic by meaning) and either PREVIEW them as markers (default) or APPLY them as ripple deletes. " +
+        "Encodes the two safety rules the rough-cut workflow needs so the caller can't get them wrong: (1) PREVIEW-FIRST — `mode:'preview'` (default) only drops a 'CUT' marker per range and cuts NOTHING, so the user approves before any destructive edit; (2) REVERSE-ORDER APPLY — `mode:'apply'` ripple-deletes the ranges in DESCENDING start time (latest first) so earlier timecodes don't drift under the cuts. Overlapping ranges are rejected up front. " +
+        "It calls ripple_delete_range per range (the verified, abort-safe, sync-preserving primitive). The SEMANTIC choice of which ranges to cut stays with Claude — this tool only executes a chosen list. Typical flow: analyze_transcript_gaps → Claude picks ranges → batch_ripple_delete(mode:'preview') → user okays → batch_ripple_delete(mode:'apply').",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          ranges: {
+            type: "array",
+            description: "Ranges to cut. Each { start_seconds, end_seconds, label? }. Order does not matter (the tool sorts). Ranges must NOT overlap.",
+            items: {
+              type: "object",
+              properties: {
+                start_seconds: { type: "number", description: "Range start (seconds, >= 0)." },
+                end_seconds: { type: "number", description: "Range end (seconds, > start)." },
+                label: { type: "string", description: "Optional reason shown on the preview marker (e.g. 'silence', 'filler ờ', 'off-topic')." },
+              },
+              required: ["start_seconds", "end_seconds"],
+            },
+          },
+          mode: {
+            type: "string",
+            enum: ["preview", "apply"],
+            description: "preview (DEFAULT): add a 'CUT' marker per range, cut nothing — for user approval. apply: ripple-delete each range, latest-first.",
+          },
+          track_type: {
+            type: "string",
+            enum: ["video", "audio", "both"],
+            description: "Passed to ripple_delete_range in apply mode (default 'both' — keeps linked V+A in sync).",
+          },
+          ripple_markers: {
+            type: "boolean",
+            description: "Passed to ripple_delete_range in apply mode: shift sequence markers after each cut. Default true.",
+          },
+          marker_color: {
+            type: "number",
+            description: "Preview 'CUT' marker color index (0-7, default 1 = red).",
+          },
+        },
+        required: ["ranges"],
+      },
+      handler: async (args: {
+        ranges: Array<{ start_seconds: number; end_seconds: number; label?: string }>;
+        mode?: "preview" | "apply";
+        track_type?: string;
+        ripple_markers?: boolean;
+        marker_color?: number;
+      }) => {
+        if (!Array.isArray(args.ranges) || args.ranges.length === 0) {
+          return { success: false, error: "batch_ripple_delete: `ranges` must be a non-empty array of { start_seconds, end_seconds }." };
+        }
+        // Validate + normalize each range.
+        const norm: Array<{ start: number; end: number; label: string }> = [];
+        for (let i = 0; i < args.ranges.length; i++) {
+          const r = args.ranges[i];
+          if (!r || typeof r.start_seconds !== "number" || typeof r.end_seconds !== "number") {
+            return { success: false, error: `batch_ripple_delete: range[${i}] needs numeric start_seconds + end_seconds.` };
+          }
+          if (r.end_seconds <= r.start_seconds) {
+            return { success: false, error: `batch_ripple_delete: range[${i}] end (${r.end_seconds}) must be > start (${r.start_seconds}).` };
+          }
+          if (r.start_seconds < 0) {
+            return { success: false, error: `batch_ripple_delete: range[${i}] start must be >= 0.` };
+          }
+          norm.push({ start: r.start_seconds, end: r.end_seconds, label: typeof r.label === "string" ? r.label : "" });
+        }
+        // Overlap check (ascending order). Overlapping ranges would double-shift / corrupt.
+        const asc = [...norm].sort((a, b) => a.start - b.start);
+        for (let i = 1; i < asc.length; i++) {
+          if (asc[i].start < asc[i - 1].end - 1e-6) {
+            return { success: false, error: `batch_ripple_delete: ranges overlap — [${asc[i - 1].start},${asc[i - 1].end}] and [${asc[i].start},${asc[i].end}]. Merge or fix before cutting.` };
+          }
+        }
+        const totalDuration = norm.reduce((s, r) => s + (r.end - r.start), 0);
+        const mode = args.mode === "apply" ? "apply" : "preview";
+
+        if (mode === "preview") {
+          const color = typeof args.marker_color === "number" ? args.marker_color : 1;
+          const markerSpecs = asc.map((r) => ({
+            s: r.start,
+            e: r.end,
+            n: "CUT" + (r.label ? " — " + r.label : ""),
+            cm: `batch_ripple_delete candidate [${r.start.toFixed(3)}s → ${r.end.toFixed(3)}s · ${(r.end - r.start).toFixed(3)}s]` + (r.label ? " · " + r.label : ""),
+            c: color,
+          }));
+          const script = buildToolScript(`
+            var seq = app.project.activeSequence;
+            if (!seq) return __error("No active sequence");
+            var markers = seq.markers;
+            if (!markers) return __error("Sequence has no markers collection");
+            var ranges = ${JSON.stringify(markerSpecs)};
+            var added = 0;
+            for (var i = 0; i < ranges.length; i++) {
+              var r = ranges[i]; var m = null;
+              try { m = markers.createMarker(r.s); }
+              catch (e1) { try { m = markers.createMarker(parseFloat(__secondsToTicks(r.s).toString())); } catch (e2) {} }
+              if (m) {
+                try { m.name = r.n; } catch (eN) {}
+                try { m.comments = r.cm; } catch (eC) {}
+                try { m.setColorByIndex(r.c); } catch (eCol) {}
+                try { m.end = r.e; } catch (eD) {}
+                added++;
+              }
+            }
+            return __result({ mode: "preview", markersAdded: added, rangeCount: ranges.length });
+          `);
+          const res = await sendCommand(script, bridgeOptions);
+          if (!res.success) return res;
+          return {
+            success: true,
+            data: {
+              mode: "preview",
+              rangeCount: norm.length,
+              markersAdded: (res as { data: { markersAdded: number } }).data.markersAdded,
+              totalDurationToRemove: Math.round(totalDuration * 1000) / 1000,
+              ranges: asc.map((r) => ({ start: r.start, end: r.end, duration: Math.round((r.end - r.start) * 1000) / 1000, label: r.label || undefined })),
+              note: "PREVIEW only — nothing was cut. Review the red 'CUT' markers in the timeline, then call again with mode:'apply' to ripple-delete these ranges (applied latest-first automatically so timecodes don't drift).",
+            },
+          };
+        }
+
+        // mode === "apply": ripple-delete latest-first (descending start) so earlier
+        // timecodes don't shift under not-yet-processed ranges.
+        const desc = [...norm].sort((a, b) => b.start - a.start);
+        const trackType = (args.track_type === "video" || args.track_type === "audio") ? args.track_type : "both";
+        const rippleMarkers = args.ripple_markers !== false;
+        const results: Array<Record<string, unknown>> = [];
+        for (const r of desc) {
+          const res = await tools.ripple_delete_range.handler({
+            start_seconds: r.start,
+            end_seconds: r.end,
+            track_type: trackType,
+            ripple_markers: rippleMarkers,
+          });
+          if (res.success) {
+            const d = (res as { data: Record<string, unknown> }).data;
+            results.push({
+              start: r.start, end: r.end, label: r.label || undefined, ok: true,
+              removed: d.removed, aborted: d.aborted ?? false, syncIntegrity: d.syncIntegrity,
+              clipsDeleted: d.clipsDeleted, clipsShifted: d.clipsShifted, newSequenceDuration: d.newSequenceDuration,
+            });
+          } else {
+            results.push({ start: r.start, end: r.end, label: r.label || undefined, ok: false, error: (res as { error?: string }).error });
+          }
+        }
+        const applied = results.filter((r) => r.ok && r.removed).length;
+        const abortedN = results.filter((r) => r.ok && r.aborted).length;
+        const failedN = results.filter((r) => !r.ok).length;
+        const syncBroken = results.filter((r) => r.ok && r.syncIntegrity === false).length;
+        return {
+          success: true,
+          data: {
+            mode: "apply",
+            rangeCount: norm.length,
+            applied, aborted: abortedN, failed: failedN, syncBroken,
+            appliedLatestFirst: true,
+            results,
+            note: (syncBroken > 0)
+              ? `${syncBroken} range(s) reported syncIntegrity:false — a downstream clip may not have shifted. Inspect those ranges and undo if needed.`
+              : (abortedN > 0 || failedN > 0)
+                ? `${applied} applied, ${abortedN} aborted (locked/straddle — safe, no data loss), ${failedN} failed. See results[].`
+                : `All ${applied} ranges ripple-deleted latest-first; tracks kept in sync. ~${Math.round(totalDuration * 1000) / 1000}s removed total.`,
+          },
+        };
+      },
+    },
   };
+
+  return tools;
 }

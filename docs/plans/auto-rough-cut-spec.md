@@ -4,7 +4,8 @@
 > **Nguồn gốc:** AE-MCP Phase 9.2 (xem `~/after-effects-mcp/docs/phases/phase-9-ai-premium.md`). Bản scope AE chốt: "auto-edit thuộc Premiere, không phải AE" → tách sang đây.
 > **Người viết:** Claude (AE-MCP session) · **Người làm:** Dev Premiere-MCP
 
-> ### 🔧 Kết quả implement (v1.2.70 — đọc trước)
+> ### 🔧 Kết quả implement (v1.2.70 + v1.2.76 — đọc trước)
+> - **`batch_ripple_delete`** ✅ (v1.2.76) — executor đóng gói bước d-e của orchestration (mục 6) thành 1 tool: `mode:preview` (default) drop marker "CUT" từng range để user duyệt, `mode:apply` ripple-delete **reverse-order tự động** (latest-first) + overlap-reject, gọi `ripple_delete_range` per range. Bước c (chọn range theo ngữ nghĩa) VẪN là Claude. Marker-gate + ordering giờ baked-in tool nên caller không quên được. Preview verified live SANDBOX. [src/tools/advanced.ts](../../src/tools/advanced.ts)
 > - **`ripple_delete_range`** ✅ build + **live-verify PASS** (single-clip + 3-clip case): V≡A sync, source in/out giữ nguyên, duration co đúng delta. [src/tools/advanced.ts](../../src/tools/advanced.ts)
 > - **`analyze_transcript_gaps`** ✅ build — **đổi hướng**: parse file **.srt/.vtt** là chính (xem dưới), captionTracks chỉ là fallback 25.4. [src/tools/captions.ts](../../src/tools/captions.ts)
 > - ⚠️ **SỬA giả định sai của spec (probe live 26.2.2):** `seq.captionTracks` = **undefined** (đã gone), nên `get_captions` KHÔNG đọc được transcript trên host hiện tại — mục 3 & 6 đã sửa bên dưới. `seq.transcribe` / `importCaptionFile` / `exportCaptionFile` cũng gone.

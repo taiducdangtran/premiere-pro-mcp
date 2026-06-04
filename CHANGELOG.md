@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.76] - 2026-06-04 — `batch_ripple_delete` — auto rough-cut executor (preview-gate + reverse-order)
+
+Tool count **471** (+1: `batch_ripple_delete`).
+
+### Added
+
+- **`batch_ripple_delete`** ([src/tools/advanced.ts](src/tools/advanced.ts)) — the executor layer for the transcript-driven auto rough-cut workflow. Takes a list of `[start,end]` ranges (which Claude picks from `analyze_transcript_gaps` — silence by gap, filler "ờ/à/ừm", off-topic by meaning) and either **previews** them or **applies** them. It encodes the two safety rules the workflow needs so a caller can't get them wrong:
+  - **Preview-first** — `mode:'preview'` (default) drops a red "CUT" marker per range (name + duration + reason comment) and cuts NOTHING, so the user approves before any destructive edit.
+  - **Reverse-order apply** — `mode:'apply'` ripple-deletes the ranges in DESCENDING start time (latest first) so earlier timecodes don't drift under the cuts. It calls the verified, abort-safe, sync-preserving `ripple_delete_range` per range and aggregates per-range results (`applied / aborted / failed / syncBroken`).
+  - Rejects overlapping ranges up front; validates each range (end>start, start≥0). The SEMANTIC choice of what to cut stays with Claude — this tool only executes a chosen list. Flow: `analyze_transcript_gaps` → Claude picks ranges → `batch_ripple_delete(mode:'preview')` → user okays → `batch_ripple_delete(mode:'apply')`. (Building blocks `ripple_delete_range` + `analyze_transcript_gaps` shipped v1.2.70; this closes the auto-rough-cut spec's execution gap with the marker-gate + ordering baked in.)
+
 ## [1.2.75] - 2026-06-04 — Deferred batch cleared: Lumetri value modes (B2-2) + sequence fingerprint/cache (B2-3) + local RAG tooling (B1-7)
 
 Tool count **470** (+1: `get_sequence_fingerprint`).

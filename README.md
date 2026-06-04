@@ -4,7 +4,7 @@
 
 **Give AI full control over Adobe Premiere Pro.**
 
-**470 tools** across 38 modules — the most comprehensive MCP server for video editing, including ~140 ergonomic wrappers for Premiere Pro effects. See [docs/MAP.md](docs/MAP.md) for the full module → tool breakdown.
+**471 tools** across 38 modules — the most comprehensive MCP server for video editing, including ~140 ergonomic wrappers for Premiere Pro effects. See [docs/MAP.md](docs/MAP.md) for the full module → tool breakdown.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-18%2B-green.svg)](https://nodejs.org)
@@ -25,7 +25,7 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server that l
 "Add the B-roll clips to V2, apply a cross dissolve between each, color correct them to match the A-roll, and export a 1080p ProRes."
 ```
 
-The AI handles the entire workflow through **470 tools** that cover nearly every ExtendScript and QE DOM API available in Premiere Pro 25.4 and 26.2 — including ~140 individual `apply_*` / `set_*` effect wrappers (Lumetri, Ultra Key, Lens Distortion, Cell Pattern, VR Plane to Sphere, Brush Strokes, ASC CDL, …) so the AI can configure effects with named parameters instead of opaque matchNames.
+The AI handles the entire workflow through **471 tools** that cover nearly every ExtendScript and QE DOM API available in Premiere Pro 25.4 and 26.2 — including ~140 individual `apply_*` / `set_*` effect wrappers (Lumetri, Ultra Key, Lens Distortion, Cell Pattern, VR Plane to Sphere, Brush Strokes, ASC CDL, …) so the AI can configure effects with named parameters instead of opaque matchNames.
 
 ---
 
@@ -176,7 +176,7 @@ Then in **ChatGPT → Settings → Connectors** (enable **Developer mode**; requ
 
 > If your ChatGPT build only offers *OAuth* or *No authentication* (no API-key option), run the server without a token via `NO_AUTH=1 npm run start:chatgpt` and pick **No authentication**. Only do this on an ephemeral tunnel — anyone with the URL could then run code on your machine.
 
-All 470 tools become available — identical to the Claude Desktop setup. Keep the terminal open and start **Window > Extensions > MCP Bridge** in Premiere.
+All 471 tools become available — identical to the Claude Desktop setup. Keep the terminal open and start **Window > Extensions > MCP Bridge** in Premiere.
 
 > Prefer not to use the ChatGPT UI? The same endpoint works with the OpenAI Agents SDK / Responses API (`mcp` tool type) pointed at the tunnel URL — or, if your client runs on this machine, at `http://localhost:3000/mcp` directly (or your chosen `PORT`).
 
@@ -231,7 +231,7 @@ The file-based IPC bridge is simple, reliable, and works across macOS and Window
 
 ---
 
-## Tools (470)
+## Tools (471)
 
 > **Full module → tool breakdown** lives in [docs/MAP.md](docs/MAP.md). Summary below.
 
@@ -337,10 +337,10 @@ Then connect with:
 
 ```
 premiere-pro-mcp/
-├── src/                         # MCP server — 38 modules, 470 tools (see docs/MAP.md)
+├── src/                         # MCP server — 38 modules, 471 tools (see docs/MAP.md)
 │   ├── index.ts                 # stdio transport entry
 │   ├── http-server.ts           # HTTP/SSE transport entry (Fly.io / remote)
-│   ├── server.ts                # registers all 470 tools + 2 resources
+│   ├── server.ts                # registers all 471 tools + 2 resources
 │   ├── bridge/                  # file-based IPC (.jsx ↔ .json)
 │   ├── tools/                   # 37 tool modules — full breakdown in docs/MAP.md
 │   └── resources/               # extendscript-reference.ts for LLM context
