@@ -1,8 +1,9 @@
-// Common types for stock-fetch providers (Pexels / Pixabay / Freesound / Unsplash / Icons8).
+// Common types for stock-fetch providers (Pexels / Pixabay / Freesound / Unsplash / Iconify).
 // V1 — premiere-pro-mcp v1.2.60. v1.2.62: Unsplash added. v1.2.63: Icons8 added.
+// v1.2.69: Icons8 (paid search) replaced by Iconify (free, keyless; PNG via wsrv.nl).
 
 export type StockType = "video" | "photo" | "music" | "sfx";
-export type StockSource = "pexels" | "pixabay" | "freesound" | "unsplash" | "icons8";
+export type StockSource = "pexels" | "pixabay" | "freesound" | "unsplash" | "iconify";
 
 export interface StockResult {
   /** Source-specific ID for `stock_download` to fetch the full asset. */

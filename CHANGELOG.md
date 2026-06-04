@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.69] - 2026-06-04 — stock: replace paid Icons8 with free Iconify (icons)
+
+The Icons8 adapter required a **paid** API key for search (only PNG download was free), so the integration sat dormant (honest-failing "Missing ICONS8_API_KEY"). Replaced it with **Iconify** — free, no key, 200k+ open-source icons. Tool count unchanged (**466**). Live-probed on Premiere **26.2.2**.
+
+### Changed
+
+- **`stock_search` / `stock_download` — `source='icons8'` → `source='iconify'`** ([src/lib/stock/iconify.ts](src/lib/stock/iconify.ts), [src/tools/stock.ts](src/tools/stock.ts), [src/lib/stock/types.ts](src/lib/stock/types.ts)). Iconify (`api.iconify.design`) is free and keyless: search returns `prefix:name` ids (e.g. `lucide:search`) across Material Symbols, Lucide, Tabler, Phosphor, Solar, mdi, and ~150 other open-source sets.
+  - **PNG, not SVG** — Iconify only serves SVG, and Premiere 26.2.2 pops a modal on SVG import (the 26.x bridge can't dismiss it → hang, verified). So `download_url` rasterizes the Iconify SVG to a **transparent PNG via wsrv.nl** (free, keyless Cloudflare image CDN, plain Node `fetch` — CEP-safe, unlike Pixabay's sandbox-blocked spawned curl). PNG imports into Premiere headlessly.
+  - **No API key** — removed the `ICONS8_API_KEY` requirement. Icons render at native color (currentColor→black); recolor in Premiere if needed.
+  - Removed `src/lib/stock/icons8.ts`.
+
+### Fixed
+
+- `stock_search` description corrected re: Pixabay — it's blocked inside Premiere's CEP sandbox (spawned-curl network reset, exit 56), not merely Cloudflare-gated. See the Pixabay-in-CEP note.
+
 ## [1.2.68] - 2026-06-04 — backlog polish: auto_create_proxies dedup + freeze-branch honesty
 
 Two backlog polish fixes, both live-probed on Premiere **26.2.2**. Tool count unchanged (**466**).

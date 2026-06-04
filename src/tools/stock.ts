@@ -14,7 +14,7 @@ import { pexels } from "../lib/stock/pexels.js";
 import { pixabay } from "../lib/stock/pixabay.js";
 import { freesound } from "../lib/stock/freesound.js";
 import { unsplash } from "../lib/stock/unsplash.js";
-import { icons8 } from "../lib/stock/icons8.js";
+import { iconify } from "../lib/stock/iconify.js";
 import { getOutputDir } from "../lib/stock/env.js";
 import {
   StockProvider,
@@ -29,7 +29,7 @@ const PROVIDERS: Record<StockSource, StockProvider> = {
   pixabay,
   freesound,
   unsplash,
-  icons8,
+  iconify,
 };
 
 /**
@@ -45,7 +45,7 @@ const PROVIDERS: Record<StockSource, StockProvider> = {
  * for product shots). Set source="pixabay" explicitly to query it for photos/video.
  *
  * Pexels covers video + photo. Freesound covers sfx + music (has a music tag).
- * Icons8 is explicitly-selected only (source="icons8" + type="photo").
+ * Iconify is explicitly-selected only (source="iconify" + type="photo").
  */
 const AUTO_ROUTE: Record<StockType, StockSource[]> = {
   video: ["pexels"],
@@ -133,18 +133,18 @@ export function getStockTools(bridgeOptions: BridgeOptions) {
   return {
     stock_search: {
       description:
-        "Search free stock libraries (Pexels, Unsplash, Icons8, Freesound) for video, photo, icon/illustration, music, or SFX. " +
+        "Search free stock libraries (Pexels, Unsplash, Iconify, Freesound) for video, photo, icon, music, or SFX. " +
         "Returns up to `limit` results. Use `source=auto` (default) — video → Pexels; photo → Pexels then Unsplash (set `aggregate=true` to query both for variety); sfx/music → Freesound. " +
-        "For icons and 3D illustrations use `source='icons8'` with `type='photo'` — prefix query with style: '3d home', 'ios search', 'fluent star', etc. Requires ICONS8_API_KEY. Attribution required: 'Icon by Icons8'. " +
+        "For icons use `source='iconify'` with `type='photo'` — 200k+ open-source icons (Material Symbols, Lucide, Tabler, Phosphor, Solar, mdi, …), FREE, no API key. Returned `id` is `prefix:name` (e.g. 'lucide:search'); download_url is a transparent PNG (rasterized from the Iconify SVG via wsrv.nl) that imports into Premiere with no dialog. " +
         "Returns array of `{ id, source, type, title, download_url, preview_url, license, width, height, duration_seconds, author, page_url }` — caller picks one and passes `id` + `source` + `type` to `stock_download`. " +
-        "Requires API tokens in <repo>/.env (PEXELS_API_KEY, UNSPLASH_ACCESS_KEY, FREESOUND_API_KEY, ICONS8_API_KEY). " +
+        "Requires API tokens in <repo>/.env (PEXELS_API_KEY, UNSPLASH_ACCESS_KEY, FREESOUND_API_KEY). Iconify needs no key. " +
         "Limitations: " +
-        "(1) Pixabay uses curl subprocess (not Node fetch) to bypass Cloudflare — install curl-impersonate for best results: `brew install curl-impersonate`. Falls back to system curl. " +
+        "(1) Pixabay uses a curl subprocess and is BLOCKED inside Premiere's CEP sandbox (spawned-process network reset, exit 56) — effectively unavailable here; Pexels/Unsplash/Freesound cover its use cases. " +
         "(2) Pixabay not in auto-route for photo/video (use source='pixabay' explicitly); in auto-route as sfx/music fallback. " +
         "(3) Freesound returns HQ MP3 preview URL (free, ~256kbps); original-format WAV/FLAC needs OAuth2 (planned V2). " +
         "(4) Envato not yet supported (requires subscription). " +
         "(5) Unsplash is photos-only (no video/audio). " +
-        "(6) Icons8 is icon/illustration source only (type='photo'); attribution required.",
+        "(6) Iconify is icon source only (type='photo'); icons render at their native color (currentColor→black) — recolor in Premiere (Lumetri/Tint) if needed.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -159,10 +159,10 @@ export function getStockTools(bridgeOptions: BridgeOptions) {
           },
           source: {
             type: "string",
-            enum: ["auto", "pexels", "pixabay", "freesound", "unsplash", "icons8"],
+            enum: ["auto", "pexels", "pixabay", "freesound", "unsplash", "iconify"],
             description:
               "Provider to query. 'auto' (default) tries best-match provider for the type, then fallback. " +
-              "Set explicit (e.g. 'icons8') to bypass router. Icons8 requires type='photo'.",
+              "Set explicit (e.g. 'iconify') to bypass router. Iconify requires type='photo'.",
           },
           limit: {
             type: "number",
@@ -259,7 +259,7 @@ export function getStockTools(bridgeOptions: BridgeOptions) {
           },
           source: {
             type: "string",
-            enum: ["pexels", "pixabay", "freesound", "unsplash", "icons8"],
+            enum: ["pexels", "pixabay", "freesound", "unsplash", "iconify"],
             description: "Provider that returned the asset (must match stock_search result.source).",
           },
           type: {
