@@ -97,9 +97,10 @@ dựng thật khi chưa hỏi** — cắt nhầm thoại tốn công khôi phụ
 **E2e (verify live Premiere 26.2.2, 2026-06-04):** fixture `auto-rough-cut-e2e.srt` (5
 câu, các quãng 0.3 / 1.5 / 2.0 / 2.5s) → `analyze_transcript_gaps(min_gap=0.8)` trả
 **đúng 3 gap** (1.5 / 2.0 / 2.5s), loại quãng 0.3s, `totalSilence=6.0s`, `source=file:srt`.
-✅ Stage đo khoảng lặng chạy đúng end-to-end. Stage cắt: `ripple_delete_range` +
-`batch_ripple_delete` đã live-verify ở v1.2.70 (+ adversarial review) — chạy acceptance
-cắt trên **sequence nháp**, KHÔNG phải project thật.
+✅ Stage đo khoảng lặng chạy đúng end-to-end. **Stage cắt: acceptance PASS** trên
+sequence nháp (2026-06-04): bars+tone 29.83s → preview 2 marker (không cắt) → apply 2
+range [3–6]+[18–22]=7s → **22.82s**, V1=A1 clip (sync giữ), `syncIntegrity:true`, marker
+trong range xoá đúng. Cố ý KHÔNG chạy trên project dựng thật.
 
 **Spec đầy đủ:** `~/premiere-pro-mcp/docs/plans/auto-rough-cut-spec.md`.
 
