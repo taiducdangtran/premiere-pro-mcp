@@ -2276,11 +2276,17 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           });
           if (res.success) {
             const d = (res as { data: Record<string, unknown> }).data;
-            results.push({
+            const entry: Record<string, unknown> = {
               start: r.start, end: r.end, label: r.label || undefined, ok: true,
               removed: d.removed, aborted: d.aborted ?? false, syncIntegrity: d.syncIntegrity,
               clipsDeleted: d.clipsDeleted, clipsShifted: d.clipsShifted, newSequenceDuration: d.newSequenceDuration,
-            });
+            };
+            // Surface WHY a range aborted / desynced so the caller can act on it
+            // (e.g. a range whose razor no-op'd straddles a boundary → nudge it to a
+            // clean frame, or unlock a track). Passed through from ripple_delete_range.
+            if (d.aborted && d.abortReasons) entry.abortReasons = d.abortReasons;
+            if (d.syncIntegrity === false && d.shiftFailures) entry.shiftFailures = d.shiftFailures;
+            results.push(entry);
           } else {
             results.push({ start: r.start, end: r.end, label: r.label || undefined, ok: false, error: (res as { error?: string }).error });
           }

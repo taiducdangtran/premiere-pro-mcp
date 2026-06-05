@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.77] - 2026-06-04 — `batch_ripple_delete`: surface per-range abortReasons / shiftFailures
+
+Tool count unchanged (**471**).
+
+### Changed
+
+- **`batch_ripple_delete`** ([src/tools/advanced.ts](src/tools/advanced.ts)) now passes through `abortReasons` (when a range aborts) and `shiftFailures` (when a range's sync breaks) from the underlying `ripple_delete_range` into each per-range result. Previously an aborted range reported only `aborted:true` with no reason, which is unactionable in a rough-cut review — now the caller sees e.g. "video track 0 has a clip straddling a boundary after razor" and can nudge that range to a clean frame or unlock the track. Found during the by-name verification: a sub-second range whose razor frame-snapped off-by-one aborted safely (no data loss — the abort-safety worked) but gave no reason. **By-name verified (26.2.2, SANDBOX):** preview (2 markers, auto-sorted), apply multi-cut (2 ranges, reverse-order, duration 0.517→0.317s, V-end==A-end sync), and safe-abort (straddle → aborted, sequence intact 0.517s, no data loss).
+
 ## [1.2.76] - 2026-06-04 — `batch_ripple_delete` — auto rough-cut executor (preview-gate + reverse-order)
 
 Tool count **471** (+1: `batch_ripple_delete`).
