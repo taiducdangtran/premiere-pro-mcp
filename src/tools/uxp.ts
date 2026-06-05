@@ -146,9 +146,9 @@ Transcript is SEQUENCE-level on 26.x: the default target is the ACTIVE sequence.
     },
 
     uxp_import_transcript: {
-      description: `⚠️ KNOWN-BROKEN on Premiere 26.2.2 — GATED. Imports Adobe Transcript JSON via the UXP \`ppro.Transcript\` API (importFromJSON + createImportTextSegmentsAction in a transaction, mirroring Adobe's own sample). Live test (v1.2.79, SANDBOX): the call returns \`imported:true\` but leaves the target SEQUENCE's transcript in a state where \`exportToJSON\` then throws "Illegal Parameter type" — i.e. it CORRUPTS the sequence transcript. Format is not the cause (export JSON matches Adobe's import schema exactly). The correct target is likely a MEDIA clip with audio, but that can't be tested without risking the real edit's shared media.
+      description: `⚠️ ZOMBIE on Premiere 26.2.2 — GATED, do not rely on it. Imports Adobe Transcript JSON via the UXP \`ppro.Transcript\` API (importFromJSON + createImportTextSegmentsAction in a transaction, mirroring Adobe's own sample). Fully investigated live (v1.2.81): \`importFromJSON\` returns a valid TextSegments handle and the transaction returns \`imported:true\`, but it produces NO re-exportable transcript on a MEDIA clip (export still throws "Illegal Parameter type") AND CORRUPTS an existing transcript on a SEQUENCE (export breaks afterward). Not a format issue (export JSON matches Adobe's import schema field-for-field) and not a target issue (tested both media and sequence). Same "API present but no-op/destructive" pattern as createCaptionTrack / exportFramePNG — see docs/bugs/BLOCKED.md.
 
-Because it can corrupt data, this tool REFUSES to run unless you pass \`confirm_experimental: true\`. The export read path (uxp_export_transcript) is verified and safe; prefer it. MUTATES — only ever run on a throwaway SANDBOX sequence. Requires the UXP Executor panel.`,
+Because it commits a no-op/destructive transaction, this tool REFUSES to run unless you pass \`confirm_experimental: true\`, and only ever on a throwaway SANDBOX. The export read path (uxp_export_transcript) is verified and safe; prefer it. Requires the UXP Executor panel.`,
       parameters: {
         type: "object" as const,
         properties: {
@@ -174,7 +174,7 @@ Because it can corrupt data, this tool REFUSES to run unless you pass \`confirm_
         if (args.confirm_experimental !== true) {
           return {
             success: false,
-            error: "uxp_import_transcript is gated: known to corrupt sequence transcripts on Premiere 26.2.2 (returns imported:true but breaks subsequent exportToJSON). Pass confirm_experimental:true to run anyway, and ONLY on a throwaway SANDBOX sequence. The export path (uxp_export_transcript) is verified safe.",
+            error: "uxp_import_transcript is gated: ZOMBIE on Premiere 26.2.2 — returns imported:true but writes no re-exportable transcript on media and corrupts an existing one on sequences (fully investigated v1.2.81; see docs/bugs/BLOCKED.md). Pass confirm_experimental:true to run anyway, and ONLY on a throwaway SANDBOX. The export path (uxp_export_transcript) is verified safe.",
           };
         }
         const code = `

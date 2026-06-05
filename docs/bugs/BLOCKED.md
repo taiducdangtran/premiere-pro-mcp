@@ -17,6 +17,19 @@
 
 ## Confirmed upstream-zombie / API gone
 
+### UXP `ppro.Transcript` IMPORT zombie — verified Premiere 26.2.2 spike 2026-06-05 (v1.2.81)
+- **Runtime:** UXP (`require("premierepro")`) via the UXP Executor panel — NOT ExtendScript. The modern UXP transcript **read** path WORKS (see below); only **import** is zombie.
+- **What works (✅ shipped):** `ppro.Transcript.exportToJSON(seqClipProjectItem)` — verified live: active sequence → 6877 bytes, **14 segments**, word-level timing/confidence/eos. Transcript is **SEQUENCE-level** (cast `ClipProjectItem` of contentType SEQUENCE; MEDIA items throw `"Illegal Parameter type"`). `hasTranscript` / `querySupportedLanguages` are **beta-only** (undefined on stable 26.2.2). Tools: [`uxp_export_transcript`](../../src/tools/uxp.ts) / `uxp_has_transcript`.
+- **What's zombie (❌ `uxp_import_transcript`, gated behind `confirm_experimental`):** `ppro.Transcript.importFromJSON(json)` returns a valid `[object TextSegments]` handle (no throw, for both a 2-seg subset and a full 14-seg export), and `createImportTextSegmentsAction(segments, item)` inside `project.executeTransaction` returns `imported:true` — **but no usable transcript results**:
+  - On a **MEDIA** clip (throwaway imported `.mp4` with audio): export still throws `"Illegal Parameter type"` after import (no transcript created).
+  - On a **SEQUENCE** (SANDBOX duplicate that had 14 segs): export throws `"Illegal Parameter type"` after import (existing transcript CORRUPTED/cleared).
+- **Ruled out:** format (export JSON matches Adobe's `transcript_format_spec.json` field-for-field — Segment/Word/Speaker, `additionalProperties:false`); target type (tested both media + sequence); code (mirrors Adobe's own `premiere-api` sample exactly).
+- **Pattern:** API present, returns success, no effect (media) / destructive (sequence) — same as `createCaptionTrack` (B0-5) and `exportFramePNG` (#100).
+- **Safety:** verified on throwaway items only (SANDBOX duplicate sequence + a throwaway imported clip), both deleted; the real edit's transcript stayed intact (14 segs) throughout. Tool refuses to run without `confirm_experimental:true`.
+- **Resolution path:** needs Adobe to fix UXP transcript import OR a different action sequence (none found). Workaround: generate transcripts in Premiere UI (Window > Text > Transcript); for translated/edited transcripts there is no MCP write path yet.
+- **Reference:** spike 2026-06-05 via `execute_uxp`; [docs/uxp-executor-bridge.md](../uxp-executor-bridge.md), [uxp-api-surface memory].
+
+
 ### B4-3 `apply_face_tracking_mask` — no scriptable face detection or mask tracking (Premiere 26.2.2 spike 2026-06-04)
 - **Premiere version probed:** `app.version` = `"26.2.2"`.
 - **Probe output:**

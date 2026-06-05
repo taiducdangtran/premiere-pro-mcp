@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.81] - 2026-06-05 — UXP transcript import: investigation closed — ZOMBIE on 26.2.2 (documented in BLOCKED.md)
+
+Tool count **475** (unchanged). Closes the import-path investigation from v1.2.80. No new capability — a finding + an accurate description + a BLOCKED.md record.
+
+### Investigated (live, throwaway items only — real edit untouched)
+
+- Tested the hypothesis that `createImportTextSegmentsAction` wants a MEDIA clip (not a sequence): imported a throwaway `.mp4` (audio+video) and ran import onto it → `imported:true` but `exportToJSON` still throws `"Illegal Parameter type"` (no transcript created). Combined with the v1.2.80 sequence result (corrupts an existing transcript), **import is zombie on BOTH targets**.
+- `importFromJSON` returns a valid `[object TextSegments]` handle (no throw) for both a 2-seg subset and a full 14-seg export — so the dead step is `createImportTextSegmentsAction`/the transaction, not the parse. Ruled out format (matches Adobe's `transcript_format_spec.json` exactly), target type, and code (mirrors Adobe's sample).
+- Conclusion: **`ppro.Transcript` IMPORT is a zombie on stable 26.2.2** — same "API present, returns success, no/destructive effect" pattern as `createCaptionTrack` and `exportFramePNG`. The EXPORT read path remains verified and safe.
+
+### Changed
+
+- **`uxp_import_transcript`** ([src/tools/uxp.ts](src/tools/uxp.ts)) — description + gate message corrected from "likely a media-clip target" (now disproven) to the confirmed zombie finding. Still gated behind `confirm_experimental`.
+- **[docs/bugs/BLOCKED.md](docs/bugs/BLOCKED.md)** — new entry documenting the UXP transcript import zombie (and recording that the export read path works).
+
 ## [1.2.80] - 2026-06-05 — UXP transcript: full live verification — export ✅, import ❌ gated (corrupts on 26.2.2)
 
 Tool count **475** (unchanged). Completes the by-name live verification of the v1.2.79 transcript tools through the actual MCP wrappers (after MCP reconnect to the new build).
