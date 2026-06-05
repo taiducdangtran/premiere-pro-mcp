@@ -5,9 +5,11 @@
 > then **confirmed live on stable 26.2.2** via the new UXP runtime ([uxp-executor-bridge.md](uxp-executor-bridge.md)).
 > Verdict: ✅ **transcript** — `exportToJSON` **VERIFIED LIVE** (14 segments, word-level timing); it is
 > **SEQUENCE-level** (MEDIA items throw) and `hasTranscript`/`querySupportedLanguages` are **beta-only**
-> (undefined on stable). ✅ **effects + keyframe** / **audio clip effects** present. 🟡 **caption**
-> track-level (`getCaptionTrackCount` works; no per-segment text edit). ❌ **mask creation / multicam
-> editing / time-remap keyframes / track-level fader** — NOT present (stay on AE round-trip / UI).
+> (undefined on stable). ✅ **audio clip effects** — `AudioFilterFactory` VERIFIED LIVE; shipped
+> `uxp_apply_audio_effect` (v1.2.82), the working replacement for CEP's zombie `apply_audio_effect`.
+> ✅ **effects + keyframe** present. 🟡 **caption** — read-only (`getCaptionTrackCount`/`getCaptionTrack`);
+> NO creation path in any runtime → not built. ❌ **mask creation / multicam editing / time-remap
+> keyframes / track-level fader** — NOT present (stay on AE round-trip / UI).
 > The probe below is now superseded by `execute_uxp` (live-probe the real surface directly).
 
 

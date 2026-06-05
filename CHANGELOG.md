@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.82] - 2026-06-05 — UXP audio effects: `uxp_apply_audio_effect` (CEP's is a zombie on 26.2.2) + `uxp_list_audio_effects`
+
+Tool count **477** (+2). Second UXP capability after transcript. Live-probed both remaining candidates (audio-fx, caption track-level) before building — only audio-fx turned out to be a real, buildable gap.
+
+### Why audio-fx is a real gap (CEP `apply_audio_effect` is a ZOMBIE on 26.2.2)
+
+Live test on a SANDBOX (duplicate sequence, deleted after): the CEP path `qe.project.getAudioEffectByName(name)` + `qeClip.addAudioEffect()` reports success but **adds nothing** — clip component count unchanged (added:0). `getAudioEffectByName` also returns a truthy stub for bogus names (name="") — the same QE stub-zombie pattern as `getVideoEffectByName` (B4-3). So the existing `apply_audio_effect` silently no-ops on this host. The UXP path **works**: `AudioFilterFactory.createComponentByDisplayName` + `AudioComponentChain.createAppendComponentAction` in a transaction appended a real component (count 2→3, verified live).
+
+### Added
+
+- **`uxp_apply_audio_effect`** ([src/tools/uxp.ts](src/tools/uxp.ts)) — apply an audio effect by display name (DeNoise, DeReverb, DeEsser, Vocal Enhancer, Parametric Equalizer, Hard Limiter, …) to an audio clip via UXP. Targets one clip by (track_index, clip_index), or all_clips_on_track:true for bulk (e.g. DeNoise across A1 — the voice-cleanup use case). Validates the name against the live list first. The WORKING replacement for the zombie CEP `apply_audio_effect`. MUTATES.
+- **`uxp_list_audio_effects`** — the 78 available audio filter display names (optional substring filter), read-only. These are the valid inputs for `uxp_apply_audio_effect`.
+
+### Not built: caption track-level (investigated, no viable path)
+
+- Live-probed: UXP Sequence exposes ONLY `getCaptionTrackCount` / `getCaptionTrack` (read); there is NO caption-track creation API in UXP, CEP `createCaptionTrack` is a zombie, and `import_captions` imports the .srt as a media item (not into a caption track). No sequence in the project has a caption track, and none can be created via any MCP path — so a caption reader would be permanently empty + unverifiable. Skipped; recorded in [docs/bugs/BLOCKED.md](docs/bugs/BLOCKED.md).
+
 ## [1.2.81] - 2026-06-05 — UXP transcript import: investigation closed — ZOMBIE on 26.2.2 (documented in BLOCKED.md)
 
 Tool count **475** (unchanged). Closes the import-path investigation from v1.2.80. No new capability — a finding + an accurate description + a BLOCKED.md record.
