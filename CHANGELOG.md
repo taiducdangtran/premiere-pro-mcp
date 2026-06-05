@@ -4,6 +4,58 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.80] - 2026-06-05 — UXP transcript: full live verification — export ✅, import ❌ gated (corrupts on 26.2.2)
+
+Tool count **475** (unchanged). Completes the by-name live verification of the v1.2.79 transcript tools through the actual MCP wrappers (after MCP reconnect to the new build).
+
+### Verified live (26.2.2, host project "Lò nướng - Dựng", via the real tools — not execute_uxp)
+
+- `uxp_has_transcript` → `{hasTranscript:true, segmentCount:14, language:"en-us"}` on the active sequence; targeting by `project_item_name` works.
+- `uxp_export_transcript output_path:/tmp/...` → 6877 bytes, 14 segments written; file read back from disk (full round trip).
+- SANDBOX isolation worked: duplicated the active sequence (`make_active:false`), tested against the copy, deleted it — **the real edit's transcript stayed intact (14 segments) throughout.**
+
+### Found + gated: `uxp_import_transcript` corrupts sequence transcripts on 26.2.2
+
+- Live test on the SANDBOX copy: `uxp_import_transcript` returned `imported:true`, but the sequence's `exportToJSON` then threw `"Illegal Parameter type"` — the import leaves the SEQUENCE transcript non-re-exportable (effectively corrupted). The real edit was never touched (SANDBOX), and the broken copy was deleted.
+- **Not a format issue:** the exported JSON matches Adobe's own import schema (`transcript_format_spec.json`) field-for-field (Segment/Word/Speaker, `additionalProperties:false`). The code mirrors Adobe's sample exactly. Likely cause: `createImportTextSegmentsAction` targets a MEDIA clip, not a sequence — but media transcript can't be tested without risking the real edit's shared media.
+- **Gate:** `uxp_import_transcript` now REFUSES to run unless `confirm_experimental:true` is passed, and the description leads with the known-broken finding. Honest-fail, no silent data corruption. The export read path remains verified safe.
+
+## [1.2.79] - 2026-06-05 — UXP transcript: ✅ LIVE-VERIFIED export + stable-surface fix (sequence-level, no `hasTranscript`)
+
+Tool count **475** (unchanged). Fixes the v1.2.78 transcript tools against the **live stable 26.2.2 surface** — which differs from the `@adobe/premierepro@beta` types they were built against. **`execute_uxp` + `uxp_export_transcript` are now by-name verified live.**
+
+### Live verification (26.2.2, host project "Lò nướng - Dựng")
+
+- `execute_uxp` round-trips end-to-end through the UXP Executor panel: `require("premierepro")` OK on **stable**, `ppro.VideoFilterFactory.getMatchNames()` → 105 effects.
+- **Transcript exported for real**: active sequence "Sequence dựng official Copy" → **6877 bytes, 14 segments, 13 speakers, en-us**, with word-level timing + confidence + end-of-sentence flags. The UXP plugin wrote it to `/tmp` and the Node side read it back — full cross-process round trip confirmed.
+
+### Fixed (stable vs beta drift)
+
+- **Transcript is SEQUENCE-level on 26.x.** `ppro.Transcript.exportToJSON` requires a **cast `ClipProjectItem` of content type SEQUENCE**; MEDIA clips throw `"Illegal Parameter type"`. The v1.2.78 tools defaulted to the first *media* clip (via `resolveClip`) — exactly the wrong type. They now default to the **active sequence's** project item (`seq.getProjectItem()` → `ClipProjectItem.cast`), with `project_item_name` to target a named item. New helpers `getActiveSequenceItem()` / `resolveTranscriptItem()` in [src/bridge/uxp-script-builder.ts](src/bridge/uxp-script-builder.ts).
+- **`ppro.Transcript.hasTranscript` and `querySupportedLanguages` are beta-only — `undefined` on stable 26.2.2.** Removed the dependency: `uxp_has_transcript` now derives presence from `exportToJSON` → parsed `segments.length` (empty shape is `{"language":"und-zz","segments":[],"speakers":[]}`), and `uxp_export_transcript` dropped its `hasTranscript` guard in favour of a try/catch with a clear, actionable error.
+- `uxp_import_transcript` retargeted to the sequence too (importFromJSON + createImportTextSegmentsAction both exist on stable). Mutating — **not yet** by-name verified (the export read path is).
+
+## [1.2.78] - 2026-06-05 — UXP bridge: `execute_uxp` + transcript tools (unblocks the ExtendScript-gone transcript API)
+
+Tool count **475** (+4: `execute_uxp`, `uxp_has_transcript`, `uxp_export_transcript`, `uxp_import_transcript`). First tools on a **second runtime** — Premiere's modern UXP `premierepro` API — alongside the existing CEP/ExtendScript bridge.
+
+> ⚠️ **Experimental, pending live verify.** These tools require the new **TGLT UXP Executor** panel ([uxp-executor/](uxp-executor/)) to be loaded via the UXP Developer Tool and Started. Without it they time out with a hint (same honest-fail pattern as the CEP bridge when off). The `@adobe/premierepro` types this was built against are **beta-channel** (`26.3.0-beta.85`); the stable surface on 26.2.2 may differ — verify on the live host before trusting. Not yet by-name verified.
+
+### Why
+
+Adobe is migrating Premiere scripting from ExtendScript → UXP, and has been **deleting** ExtendScript surfaces on 26.x (captions/transcript, time-remap, track mixer — see [docs/bugs/BLOCKED.md](docs/bugs/BLOCKED.md)). The transcript collection was confirmed gone on 26.2.2 (the v1.2.52 caption orchestrators were reverted in v1.2.53). AE round-trip can't help with transcript. The official `@adobe/premierepro` types + UXP samples confirm the **transcript API exists in UXP** (`ppro.Transcript.exportToJSON / importFromJSON / hasTranscript / querySupportedLanguages`), so the unblock path is a UXP runtime — not more ExtendScript probing. See [docs/uxp-capability-spike.md](docs/uxp-capability-spike.md) for the full BLOCKED→UXP map (✅ transcript / effects+keyframe / audio-clip-fx, 🟡 caption track-level, ❌ mask / multicam / time-remap / track-fader).
+
+### Added
+
+- **UXP Executor panel** ([uxp-executor/](uxp-executor/)) — a UXP plugin (manifest v5, host `premierepro`, `allowCodeGenerationFromStrings`) that polls a shared temp dir for `cmd_*.jsx`, `eval`s each as **modern JS** against `require("premierepro")`, and writes `res_*.json`. It deliberately mirrors [cep-plugin/main.js](cep-plugin/main.js)'s file-bridge so the Node transport is reused unchanged — only the in-app runtime differs (UXP async/transactional vs ES3 sync).
+- **UXP bridge** ([src/bridge/uxp-bridge.ts](src/bridge/uxp-bridge.ts) + [src/bridge/uxp-script-builder.ts](src/bridge/uxp-script-builder.ts)) — `sendUxpCommand` reuses `sendRawCommand` with a **separate temp dir** (`/tmp/premiere-mcp-uxp-bridge`) so the CEP plugin and UXP panel never grab each other's commands. `buildUxpScript` wraps code in an async IIFE preloading `ppro`, `getProject`/`getSequence`/`resolveClip` helpers, `runTransaction` (lockedAccess + executeTransaction), and `__result`/`__error`.
+- **`execute_uxp`** ([src/tools/uxp.ts](src/tools/uxp.ts)) — the UXP counterpart of `execute_extendscript`: run arbitrary **modern JS** against the UXP API. The strategic foundation — lets us live-probe the real stable surface and build UXP tools without reloading the plugin.
+- **`uxp_has_transcript` / `uxp_export_transcript` / `uxp_import_transcript`** — first real UXP wrappers. Export returns Adobe Transcript JSON inline or to `output_path`; import applies transcript JSON via a transaction (mutating). Re-opens the transcript workflow that ExtendScript lost.
+
+### Notes
+
+- The other 471 tools are **unchanged** — no migration. UXP is additive, scoped to the blocked-but-now-possible surfaces only.
+
 ## [1.2.77] - 2026-06-04 — `batch_ripple_delete`: surface per-range abortReasons / shiftFailures
 
 Tool count unchanged (**471**).

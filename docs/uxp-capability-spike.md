@@ -1,5 +1,16 @@
 # UXP Capability Spike — can the modern Premiere API unblock what ExtendScript lost?
 
+> **UPDATE (v1.2.79, 2026-06-05):** Answered from the official `@adobe/premierepro` types + UXP
+> samples ([github.com/AdobeDocs/uxp-premiere-pro-samples](https://github.com/AdobeDocs/uxp-premiere-pro-samples)),
+> then **confirmed live on stable 26.2.2** via the new UXP runtime ([uxp-executor-bridge.md](uxp-executor-bridge.md)).
+> Verdict: ✅ **transcript** — `exportToJSON` **VERIFIED LIVE** (14 segments, word-level timing); it is
+> **SEQUENCE-level** (MEDIA items throw) and `hasTranscript`/`querySupportedLanguages` are **beta-only**
+> (undefined on stable). ✅ **effects + keyframe** / **audio clip effects** present. 🟡 **caption**
+> track-level (`getCaptionTrackCount` works; no per-segment text edit). ❌ **mask creation / multicam
+> editing / time-remap keyframes / track-level fader** — NOT present (stay on AE round-trip / UI).
+> The probe below is now superseded by `execute_uxp` (live-probe the real surface directly).
+
+
 > **Premise:** Adobe didn't just delete the ExtendScript APIs for captions / masks / multicam /
 > time-remap / audio mixer on Premiere 26.x by accident — they're rebuilding Premiere scripting on
 > **UXP** (the `premierepro` module), the same migration Photoshop/InDesign already did. The lost
