@@ -93,7 +93,7 @@ premiere-pro-mcp/
 ├── docs/                         # Working docs (file này)
 │   ├── ARCHITECTURE.md           # (file này)
 │   ├── MAP.md                    # 🆕 module→tool / cross-repo / skill / catalog
-│   ├── plans/                    # BACKLOG.md + DONE.md + archive/
+│   ├── plans/                    # ROADMAP.md + DONE.md + archive/ (STATUS.md ở docs/)
 │   ├── bugs/                     # OPEN.md + BLOCKED.md + RESOLVED.md + archive/
 │   └── research/                 # RESEARCH.md
 ├── Dockerfile · fly.toml         # Fly.io deployment

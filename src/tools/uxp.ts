@@ -10,7 +10,7 @@ import { buildUxpScript } from "../bridge/uxp-script-builder.js";
  *
  * Requires the UXP Executor panel to be loaded + Started (UXP Developer Tool →
  * Add Plugin → uxp-executor/manifest.json → Load). Without it, these tools time
- * out with a hint. See docs/uxp-capability-spike.md and
+ * out with a hint. See docs/CAPABILITIES.md and
  * docs/uxp-executor-bridge.md. Experimental — verify live on your host (the
  * official @adobe/premierepro types are beta-channel; stable may differ).
  */

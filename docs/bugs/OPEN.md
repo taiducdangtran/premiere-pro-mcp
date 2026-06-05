@@ -35,4 +35,4 @@ Khi fix → move entry sang [RESOLVED.md](RESOLVED.md) + ghi version fix + commi
 
 ## Verify gate items (đã code, chờ live test — KHÔNG phải bug)
 
-Các item này code đã ship + smoke-test pass, nhưng happy-path verify-live cần sandbox sạch. Liệt kê ở [../plans/BACKLOG.md](../plans/BACKLOG.md) §P2, KHÔNG ở đây. Khi verify-live PASS → đánh dấu trong CHANGELOG; FAIL → tạo bug entry ở file này.
+Các item này code đã ship + smoke-test pass, nhưng happy-path verify-live cần sandbox sạch. Trạng thái verify-gate hiện ở [../STATUS.md](../STATUS.md), KHÔNG ở đây. Khi verify-live PASS → đánh dấu trong CHANGELOG; FAIL → tạo bug entry ở file này.

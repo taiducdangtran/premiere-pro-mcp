@@ -26,7 +26,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "install-cep": "bash scripts/install-cep.sh",
-    "build:map": "node scripts/build-map.mjs"
+    "build:map": "node scripts/build-map.mjs",
+    "check:map": "node scripts/build-map.mjs && git diff --exit-code docs/MAP.md"
   },
   "repository": {
     "type": "git",

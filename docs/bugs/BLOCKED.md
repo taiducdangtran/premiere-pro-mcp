@@ -2,15 +2,15 @@
 
 > Items đã probe + xác nhận Adobe API gone hoặc signature undiscoverable. KHÔNG fix bằng code-only effort. Cần (a) Adobe SDK reference, (b) Adobe bug-fix release, hoặc (c) rewrite tool với alternative pattern (như Sweep #41 đã làm cho #98).
 >
-> Khi Adobe release SDK doc mới hoặc fix upstream → item chuyển sang [../plans/BACKLOG.md](../plans/BACKLOG.md).
+> Khi Adobe release SDK doc mới hoặc fix upstream → item chuyển sang [../plans/ROADMAP.md](../plans/ROADMAP.md).
 
 > ## Cách xử lý (handling strategy) — đọc trước
 > Không phải item nào cũng đáng gỡ. Triage 3 nhóm + 2 đòn bẩy chủ động:
 > - 🟢 **Use-case đã phủ** (ducking→`finalize_audio_chain`, rect mask→`apply_crop_mask`, color balance→Lumetri, slow-mo→Optical Flow, frame→ffmpeg, caption-cut→`analyze_transcript_gaps`+`batch_ripple_delete`, retouch→`apply_skin_soften`) → **không cần làm gì**.
 > - 🟡 **Stuck + có giá trị** (multicam, bezier mask + mask-track, caption editing, speed ramp, face track, eye/teeth) → 2 lever:
 >   1. **AE round-trip** (VFX: mask/track/face/FS/eye-teeth) — AE còn đủ API, làm được NGAY. Playbook: [../ae-roundtrip-blocked-vfx.md](../ae-roundtrip-blocked-vfx.md).
->   2. **UXP migration audit** (multicam/caption/time-remap — AE không giúp) — Adobe gỡ ExtendScript vì chuyển sang UXP. SHIPPED: UXP runtime + transcript/audio tools ([../uxp-executor-bridge.md](../uxp-executor-bridge.md)); outcome map: [../uxp-capability-spike.md](../uxp-capability-spike.md).
-> - **🔴 UXP VERDICT (rà toàn bộ list 2026-06-05, v1.2.82):** UXP CHỈ gỡ được **transcript-read** + **audio-clip-fx** (đã ship). Probe live (`execute_uxp`) xác nhận **KHÔNG có UXP surface** cho: multicam, mask/bezier, caption-create, time-remap, audio mixer track-level, eye/teeth (mask-dep), face/scene detect, frequency separation (no Calculations/Set Matte/Arithmetic/Channel Mixer/Color Balance trong 105 effect UXP), transcript-import (zombie). → các item đó blocked ở **CẢ CEP lẫn UXP**, bất khả thi tới khi Adobe khôi phục. Đừng respike — re-probe bằng `execute_uxp` khi host update.
+>   2. **UXP migration audit** (multicam/caption/time-remap — AE không giúp) — Adobe gỡ ExtendScript vì chuyển sang UXP. SHIPPED: UXP runtime + transcript/audio tools ([../uxp-executor-bridge.md](../uxp-executor-bridge.md)); ma trận: [../CAPABILITIES.md](../CAPABILITIES.md).
+> - **🔴 UXP VERDICT:** UXP chỉ gỡ được **transcript-read** + **audio-clip-fx** (đã ship); mọi dead-end còn lại (multicam, mask/bezier, caption-create, time-remap, track-fader, face/scene, freq-sep, transcript-import) blocked ở **CẢ CEP lẫn UXP**. **Ma trận canonical: [../CAPABILITIES.md](../CAPABILITIES.md).** Đừng respike — re-probe `execute_uxp` khi host update.
 > - ⚪ **Low value kể cả gỡ** (frequency separation, counting leader, roll/slip/slide #39) → bỏ.
 > - **Policy mặc định:** honest-fail wrapper + workaround + document. Không bao giờ fake success.
 
@@ -136,7 +136,7 @@
   - Channel Mixer → `apply_proc_amp` (Hue control) hoặc Lumetri Color Wheels
   - Color Balance (HLS) → Lumetri Hue vs Hue curve qua `color_correct`
   - Color Balance (RGB) → Lumetri Color Wheels / `color_correct`
-- **Reference:** Probe session 2026-05-24, xem B6 trong [BACKLOG.md](../plans/BACKLOG.md).
+- **Reference:** Probe session 2026-05-24, xem B6 trong [archive/backlog-bench-pre-roadmap.md](../plans/archive/backlog-bench-pre-roadmap.md).
 
 ### Multicam editing API gone — verified Premiere 26.2.2 spike 2026-05-23
 - **Premiere version probed:** `app.version` returned `"26.2.2"` (host hiện tại của user, không phải 25.4). Regression này theo log codebase có từ 25.4 (xem [archive/notebug.md](archive/notebug.md)) — spike 2026-05-23 confirm 26.2.2 KHÔNG restore.

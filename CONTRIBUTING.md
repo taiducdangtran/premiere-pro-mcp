@@ -26,13 +26,17 @@ After making changes, restart your MCP client to pick up the new tools.
 
 ```
 src/
-├── index.ts              # Entry point
-├── server.ts             # Registers all tools with the MCP SDK
+├── index.ts                  # Entry point
+├── server.ts                 # Registers all tools with the MCP SDK
 ├── bridge/
-│   ├── file-bridge.ts    # File-based IPC (.jsx → .json)
-│   └── script-builder.ts # Generates ES3 ExtendScript with helpers
-└── tools/                # 28 tool modules
+│   ├── file-bridge.ts        # CEP transport (cmd_*.jsx → res_*.json)
+│   ├── script-builder.ts     # ES3 ExtendScript helpers (buildToolScript)
+│   ├── uxp-bridge.ts         # UXP transport (sendUxpCommand)
+│   └── uxp-script-builder.ts # Modern-JS wrapper (buildUxpScript)
+└── tools/                    # tool modules — live count in docs/MAP.md (incl. uxp.ts)
 ```
+
+> New here? Read **[docs/ONBOARDING.md](docs/ONBOARDING.md)** first (5-min orientation + the 4-layer hybrid architecture). Capability matrix: [docs/CAPABILITIES.md](docs/CAPABILITIES.md).
 
 ### How tools work
 
@@ -99,6 +103,29 @@ All generated scripts must be **ES3-compatible**:
    ```
 4. **Build and test**: `npm run build`
 5. **Test in Premiere Pro** by calling the tool from your MCP client
+
+### UXP tools (modern API — for surfaces ExtendScript lost on 26.x)
+
+For surfaces gone from ExtendScript (transcript, working audio-fx — see [docs/CAPABILITIES.md](docs/CAPABILITIES.md)), add to `getUxpTools()` in [`src/tools/uxp.ts`](src/tools/uxp.ts) instead: write **modern JS** (async/await), wrap with `buildUxpScript()`, send with `sendUxpCommand()`. Mutations must go through `runTransaction(project, label, ca => …)`. Prefix the tool name `uxp_`. Requires the UXP Executor panel running.
+
+## After You Ship a Tool — Definition of Done
+
+A tool isn't "done" on code-existence — Adobe APIs are full of zombies that return success and do nothing. Follow this in order (it's designed so the autogen count and the hand-written docs never disagree):
+
+```
+1. CODE          — merged into its src/tools/*.ts module (new module → add the spread in src/server.ts). `npm run build` clean.
+2. VERIFY-GATE   — live-probe on a SANDBOX (throwaway seq/clip). Honest-fail + read-back (zombie-guard). NEVER trust "success" without a read-back.
+3. MAP (autogen) — `npm run build:map`  → regenerates docs/MAP.md counts + module rows. DO NOT hand-edit. This is the ONLY place tool counts are authored.
+4. CHANGELOG     — add a version entry (headline + count delta + what/why).
+5. STATUS.md     — update "Recently shipped" (1 line) + advance the "Next" cursor if a sprint item completed.
+6. CAPABILITIES  — ONLY if the tool changed a verdict (e.g. unblocked ❌→✅ via UXP). Most ships skip this.
+7. BLOCKED/RESOLVED — closed a bug → move OPEN→RESOLVED; proved a dead-end → add forensics to docs/bugs/BLOCKED.md.
+8. ROADMAP       — tick the WS-item in docs/plans/ROADMAP.md.
+9. MEMORY        — the ~/.claude snapshot only POINTS to docs/STATUS.md; never duplicate content there.
+10. README       — usually untouched (counts are autogen in MAP).
+```
+
+> **Count never drifts** because it's authored in exactly one place — `build:map` (MAP autogen). A CI guard fails the build if `docs/MAP.md` ≠ the live `build-map` count.
 
 ## Submitting Changes
 

@@ -8,7 +8,7 @@
 >
 > This is the **handling strategy for the 🟡 "stuck + valuable" BLOCKED group** — the VFX subset.
 > (Multicam / true caption-track editing / speed-ramp are NOT VFX and AE doesn't help — those wait
-> on the [UXP spike](uxp-capability-spike.md).)
+> on the [UXP capability matrix](CAPABILITIES.md).)
 
 ## The round-trip loop
 
@@ -73,5 +73,5 @@ Premiere removed Calculations/Arithmetic (no per-pixel subtract). AE keeps them.
 
 ## Related
 - [docs/bugs/BLOCKED.md](bugs/BLOCKED.md) — the full blocked inventory + probe evidence.
-- [docs/uxp-capability-spike.md](uxp-capability-spike.md) — the other unblock lever (modern Premiere API).
+- [docs/CAPABILITIES.md](CAPABILITIES.md) — the other unblock lever (modern Premiere API); provenance in [docs/archive/uxp-capability-spike.md](archive/uxp-capability-spike.md).
 - Memory: `vfx-person-disintegration-pipeline` — a worked AE↔Premiere VFX example.

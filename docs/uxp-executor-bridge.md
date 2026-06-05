@@ -6,7 +6,7 @@ scripting to **UXP** and has been deleting ExtendScript surfaces on 26.x
 This bridge adds a **second runtime** so the blocked-but-now-possible surfaces
 work again. First target: **transcript** (the v1.2.52 caption orchestrators were
 reverted in v1.2.53 because `seq.captionTracks` is gone — but `ppro.Transcript`
-exists in UXP). See [uxp-capability-spike.md](uxp-capability-spike.md) for the
+exists in UXP). See [CAPABILITIES.md](CAPABILITIES.md) for the
 full BLOCKED→UXP map.
 
 Shipped in **v1.2.78**: `execute_uxp`, `uxp_has_transcript`,
