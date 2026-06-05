@@ -1,77 +1,46 @@
-# UXP Capability Spike — can the modern Premiere API unblock what ExtendScript lost?
+# UXP Capability Map — what the modern Premiere API unblocked (spike outcome)
 
-> **UPDATE (v1.2.79, 2026-06-05):** Answered from the official `@adobe/premierepro` types + UXP
-> samples ([github.com/AdobeDocs/uxp-premiere-pro-samples](https://github.com/AdobeDocs/uxp-premiere-pro-samples)),
-> then **confirmed live on stable 26.2.2** via the new UXP runtime ([uxp-executor-bridge.md](uxp-executor-bridge.md)).
-> Verdict: ✅ **transcript** — `exportToJSON` **VERIFIED LIVE** (14 segments, word-level timing); it is
-> **SEQUENCE-level** (MEDIA items throw) and `hasTranscript`/`querySupportedLanguages` are **beta-only**
-> (undefined on stable). ✅ **audio clip effects** — `AudioFilterFactory` VERIFIED LIVE; shipped
-> `uxp_apply_audio_effect` (v1.2.82), the working replacement for CEP's zombie `apply_audio_effect`.
-> ✅ **effects + keyframe** present. 🟡 **caption** — read-only (`getCaptionTrackCount`/`getCaptionTrack`);
-> NO creation path in any runtime → not built. ❌ **mask creation / multicam editing / time-remap
-> keyframes / track-level fader** — NOT present (stay on AE round-trip / UI).
-> The probe below is now superseded by `execute_uxp` (live-probe the real surface directly).
+> **Status: spike COMPLETE (2026-06-05).** Premise was: Adobe deleted ExtendScript
+> surfaces (captions/transcript, masks, multicam, time-remap, audio mixer) on Premiere 26.x
+> because it is migrating scripting to **UXP** (the `premierepro` module) — so the lost
+> surfaces *may* live in the UXP object model. They partly do. This was answered from the
+> official `@adobe/premierepro` TypeScript types + the [UXP samples](https://github.com/AdobeDocs/uxp-premiere-pro-samples),
+> then **confirmed live on stable 26.2.2** via the shipped UXP runtime — see
+> [uxp-executor-bridge.md](uxp-executor-bridge.md). The original read-only discovery probe
+> (`uxp-probe/`) has been **removed**: `execute_uxp` live-probes the real surface directly,
+> which is how every verdict below was reached.
 
+## Verdict (BLOCKED → UXP)
 
-> **Premise:** Adobe didn't just delete the ExtendScript APIs for captions / masks / multicam /
-> time-remap / audio mixer on Premiere 26.x by accident — they're rebuilding Premiere scripting on
-> **UXP** (the `premierepro` module), the same migration Photoshop/InDesign already did. The lost
-> surfaces *may* exist in the UXP object model. This spike finds out, **without guessing method
-> names** — it discovers the live API surface and buckets it by the features we lost.
->
-> The MCP bridge today is **CEP/ExtendScript** (a separate runtime) — you cannot probe UXP from it.
-> So the spike is a tiny standalone UXP panel ([uxp-probe/](../uxp-probe/)) you load once.
-
-## What's in the box
-- [uxp-probe/manifest.json](../uxp-probe/manifest.json) — UXP manifest v5, host `premierepro`.
-- [uxp-probe/index.html](../uxp-probe/index.html) — one-button panel.
-- [uxp-probe/main.js](../uxp-probe/main.js) — defensive API walker: requires `premierepro`, walks the
-  module + live project/sequence (depth-bounded), buckets every member name by feature regex
-  (caption_transcript, mask_bezier, multicam, time_remap, audio_mixer, tracking_face), writes a JSON
-  report + shows a summary.
-
-## How to run (≈10 min, one-time)
-1. Install **Adobe UXP Developer Tool (UDT)** (Creative Cloud Desktop → Apps → UXP Developer Tool).
-2. In Premiere 26.2.2, enable developer/plugin loading if prompted.
-3. UDT → **Add Plugin** → pick [uxp-probe/manifest.json](../uxp-probe/manifest.json).
-4. UDT → **Load** next to the plugin → the **UXP Probe** panel opens in Premiere
-   (Window > Extensions / UXP if not auto-shown). Open a project with a sequence first.
-5. Click **Run probe → write report**. Read the panel summary; the full dump is
-   `uxp-probe-report.json` in the plugin data folder (path shown at the bottom of the panel).
-6. Send me `uxp-probe-report.json` (or paste it) and I'll turn it into a migration decision.
-
-> If the panel says `premierepro module: FAIL …` → this Premiere build has no UXP scripting API yet
-> (or needs a different `minVersion`/host id). That itself is the answer: UXP path not available →
-> fall back to [AE round-trip](ae-roundtrip-blocked-vfx.md) + wait. Try lowering `minVersion` in the
-> manifest, or check Adobe's "Premiere Pro UXP scripting" availability for your build.
-
-## What we're looking for (decision criteria)
-For each 🟡 BLOCKED group, a `✓` bucket with real getter/setter/collection names = **candidate unblock**:
-
-| Bucket | Unblocks (if present) | Map back to MCP tool to (re)build |
+| Lost surface | UXP status on stable 26.2.2 | Outcome |
 |---|---|---|
-| `caption_transcript` | caption-track read/edit, transcript | `get_captions`/`add_caption`/`find_in_captions`/`delete_filler_words` (un-revert from v1.2.53) |
-| `mask_bezier` | custom bezier mask + path | `add_mask_to_effect` / `set_mask_path` / `set_mask_feather` |
-| `multicam` | multicam source / camera / sync | `create_multicam_source` / `set_multicam_camera` / `flatten_multicam` / `sync_clips_by_audio` |
-| `time_remap` | speed-ramp keyframes | `enable_time_remapping` / `add_speed_keyframe` / `set_speed_curve` |
-| `audio_mixer` | track-level fader / pan / submix / ducking | `set_track_volume` / `set_track_pan` / `apply_auto_ducking` / `route_audio_to_submix` |
-| `tracking_face` | face detect / object track | `apply_face_tracking_mask` (else stays AE round-trip) |
+| **transcript** | ✅ `ppro.Transcript.exportToJSON` VERIFIED LIVE (14 segments, word-level timing). SEQUENCE-level (MEDIA items throw `Illegal Parameter type`). `hasTranscript` / `querySupportedLanguages` are **beta-only** (undefined on stable). | Shipped `uxp_export_transcript` / `uxp_has_transcript` (read). Import is **zombie** → `uxp_import_transcript` gated. See [bugs/BLOCKED.md](bugs/BLOCKED.md). |
+| **audio clip effects** | ✅ `AudioFilterFactory.createComponentByDisplayName` + component-chain insert VERIFIED LIVE (component count +1). CEP's `apply_audio_effect` (QE) is a **zombie** (no-op). | Shipped `uxp_apply_audio_effect` / `uxp_list_audio_effects` (v1.2.82). |
+| **effects + keyframe** | ✅ present (`VideoFilterFactory`, `ComponentParam` keyframes). | Not built — CEP effect/keyframe tools mostly still work; build only if a specific one zombies. |
+| **caption track-level** | 🟡 read-only (`getCaptionTrackCount` / `getCaptionTrack`); **no creation API** in any runtime (CEP `createCaptionTrack` zombie, `import_captions` imports-as-media). | **Not built** — a reader would be permanently empty/unverifiable. See [bugs/BLOCKED.md](bugs/BLOCKED.md). |
+| **mask creation / bezier** | ❌ only `ObjectMaskUtils.hasObjectMask` (boolean). | Stays AE round-trip ([ae-roundtrip-blocked-vfx.md](ae-roundtrip-blocked-vfx.md)). |
+| **multicam editing** | ❌ only `isMulticamClip()` (read). | UI-only. |
+| **time-remap keyframes** | ❌ only `getSpeed()` (read). | Flat speed via CEP `speed_change`; ramps UI-only. |
+| **track-level fader (vol/pan)** | ❌ `AudioTrack` only `setMute`. | UI-only. |
+| **face tracking** | ❌ no surface. | AE round-trip. |
 
-## Decision tree after the report
-- **Surfaces present in UXP** → plan a **hybrid bridge**: keep the CEP/ExtendScript MCP for everything
-  that still works, add a UXP plugin that handles the unblocked surfaces, route those tools to it.
-  (Bigger architecture change — scope + estimate once we know the surface.)
-- **Partially present** → migrate only the high-value winners (likely caption editing + time-remap),
-  leave VFX on the [AE round-trip](ae-roundtrip-blocked-vfx.md).
-- **Absent / module not requireable** → UXP not ready for Premiere on this build → strategy stays:
-  AE round-trip for VFX, external tools (ffmpeg/Whisper) for media, honest-fail + wait for the rest.
+## Architecture outcome
 
-## Cost / risk
-- Spike itself: ~10 min to run + read.
-- If UXP is viable, a hybrid CEP+UXP bridge is a **real architecture project** (UXP is async,
-  class-based, different IPC than the file-bridge). Don't migrate working tools — only the blocked ones.
-- The probe is **read-only** (enumerates names, opens no dialogs, edits nothing).
+A **hybrid bridge** shipped — the CEP/ExtendScript MCP for everything that still works, **plus** a
+UXP runtime ([uxp-executor-bridge.md](uxp-executor-bridge.md)) that handles the UXP-only surfaces.
+It reuses the CEP file-bridge transport (separate temp dir), so the Node side was nearly unchanged;
+the new piece is one UXP panel + an async/transactional script wrapper. Working CEP tools were **not**
+migrated — only the blocked-but-now-possible surfaces (transcript read, audio FX) were added.
+
+## Lesson
+
+Code/type existence ≠ working API. Several surfaces are present but **zombie** on 26.2.2 (transcript
+import, CEP audio `addAudioEffect`, caption `createCaptionTrack`) — they return success and do nothing
+(or corrupt). Every UXP tool here was **live-probed via `execute_uxp` and SANDBOX-verified** before
+shipping. Use `execute_uxp` to re-probe the stable surface whenever the host updates (the bundled
+`@adobe/premierepro` types are beta-channel and drift from stable).
 
 ## Related
-- [docs/bugs/BLOCKED.md](bugs/BLOCKED.md) — the inventory this spike targets.
-- [docs/ae-roundtrip-blocked-vfx.md](ae-roundtrip-blocked-vfx.md) — the other (already-actionable) lever.
+- [uxp-executor-bridge.md](uxp-executor-bridge.md) — the UXP runtime: how to load it + verify steps.
+- [bugs/BLOCKED.md](bugs/BLOCKED.md) — the inventory this targeted + the confirmed zombies.
+- [ae-roundtrip-blocked-vfx.md](ae-roundtrip-blocked-vfx.md) — the other unblock lever (VFX via After Effects).
