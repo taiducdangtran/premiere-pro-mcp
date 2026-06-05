@@ -1,0 +1,24 @@
+{
+  "manifestVersion": 5,
+  "id": "com.tglt.uxp.capabilityprobe",
+  "name": "TGLT UXP Capability Probe",
+  "version": "1.0.0",
+  "main": "index.html",
+  "host": [
+    { "app": "premierepro", "minVersion": "25.0.0" }
+  ],
+  "entrypoints": [
+    {
+      "type": "panel",
+      "id": "tgltUxpProbe",
+      "label": { "default": "UXP Probe" },
+      "minimumSize": { "width": 240, "height": 200 },
+      "preferredDockedSize": { "width": 320, "height": 420 },
+      "preferredFloatingSize": { "width": 420, "height": 560 }
+    }
+  ],
+  "requiredPermissions": {
+    "localFileSystem": "fullAccess",
+    "allowCodeGenerationFromStrings": false
+  }
+}

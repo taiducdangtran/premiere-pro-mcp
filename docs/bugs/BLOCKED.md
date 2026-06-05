@@ -4,6 +4,15 @@
 >
 > Khi Adobe release SDK doc mới hoặc fix upstream → item chuyển sang [../plans/BACKLOG.md](../plans/BACKLOG.md).
 
+> ## Cách xử lý (handling strategy) — đọc trước
+> Không phải item nào cũng đáng gỡ. Triage 3 nhóm + 2 đòn bẩy chủ động:
+> - 🟢 **Use-case đã phủ** (ducking→`finalize_audio_chain`, rect mask→`apply_crop_mask`, color balance→Lumetri, slow-mo→Optical Flow, frame→ffmpeg, caption-cut→`analyze_transcript_gaps`+`batch_ripple_delete`, retouch→`apply_skin_soften`) → **không cần làm gì**.
+> - 🟡 **Stuck + có giá trị** (multicam, bezier mask + mask-track, caption editing, speed ramp, face track, eye/teeth) → 2 lever:
+>   1. **AE round-trip** (VFX: mask/track/face/FS/eye-teeth) — AE còn đủ API, làm được NGAY. Playbook: [../ae-roundtrip-blocked-vfx.md](../ae-roundtrip-blocked-vfx.md).
+>   2. **UXP migration audit** (multicam/caption/time-remap — AE không giúp) — Adobe gỡ ExtendScript vì chuyển sang UXP; spike probe-plugin: [../uxp-capability-spike.md](../uxp-capability-spike.md) + [../../uxp-probe/](../../uxp-probe/).
+> - ⚪ **Low value kể cả gỡ** (frequency separation, counting leader, roll/slip/slide #39) → bỏ.
+> - **Policy mặc định:** honest-fail wrapper + workaround + document. Không bao giờ fake success.
+
 ---
 
 ## Confirmed upstream-zombie / API gone
