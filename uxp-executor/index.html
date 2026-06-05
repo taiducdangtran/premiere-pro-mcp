@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { font-family: -apple-system, "Segoe UI", sans-serif; font-size: 12px; margin: 0; padding: 10px; color: #e8e8e8; }
+      h1 { font-size: 13px; margin: 0 0 8px 0; }
+      .row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+      .dot { width: 9px; height: 9px; border-radius: 50%; background: #888; display: inline-block; }
+      .dot.ok { background: #3fb950; }
+      .dot.err { background: #f85149; }
+      .dot.wait { background: #d29922; }
+      input { flex: 1; background: #1e1e1e; color: #e8e8e8; border: 1px solid #444; border-radius: 4px; padding: 4px 6px; font-size: 11px; }
+      button { background: #2d6cdf; color: #fff; border: none; border-radius: 4px; padding: 5px 10px; font-size: 11px; cursor: pointer; }
+      button:disabled { background: #444; cursor: default; }
+      button.sec { background: #3a3a3a; }
+      #log { background: #141414; border: 1px solid #333; border-radius: 4px; padding: 6px; height: 220px; overflow-y: auto; font-family: ui-monospace, Menlo, monospace; font-size: 10px; white-space: pre-wrap; }
+      .le { padding: 1px 0; }
+      .le.ok { color: #7ee787; }
+      .le.err { color: #ff7b72; }
+      .le.cmd { color: #79c0ff; }
+      .muted { color: #999; font-size: 10px; }
+    </style>
+  </head>
+  <body>
+    <h1>TGLT UXP Executor — MCP bridge</h1>
+    <div class="row"><span id="bridgeDot" class="dot wait"></span><span id="bridgeText">Idle</span></div>
+    <div class="row"><span id="hostDot" class="dot wait"></span><span id="hostText">Checking host…</span></div>
+    <div class="row">
+      <input id="dir" type="text" value="/tmp/premiere-mcp-uxp-bridge" />
+    </div>
+    <div class="row">
+      <button id="btnStart">Start</button>
+      <button id="btnStop" class="sec" disabled>Stop</button>
+      <button id="btnClear" class="sec">Clear</button>
+      <span class="muted">ran: <span id="count">0</span></span>
+    </div>
+    <div id="log"></div>
+    <p class="muted">Reads <code>cmd_*.jsx</code> from the dir, runs as modern JS against <code>require("premierepro")</code>, writes <code>res_*.json</code>. Paired with the premiere-pro-mcp UXP bridge.</p>
+    <script src="main.js"></script>
+  </body>
+</html>
