@@ -69,6 +69,84 @@ REQUIRES the UXP Executor panel running (else times out). Experimental.`,
       },
     },
 
+    uxp_list_audio_effects: {
+      description: `List the audio filter/effect display names available in Premiere (Audition's audio effect set: DeNoise, DeReverb, DeEsser, Vocal Enhancer, Parametric Equalizer, Hard Limiter, Dynamics, etc.). Uses the UXP \`ppro.AudioFilterFactory.getDisplayNames\` API. These display names are the values \`uxp_apply_audio_effect\` accepts. Read-only. Requires the UXP Executor panel.`,
+      parameters: {
+        type: "object" as const,
+        properties: {
+          filter: {
+            type: "string",
+            description: "Optional case-insensitive substring to filter the names (e.g. 'de' → DeNoise/DeReverb/DeEsser/DeHummer).",
+          },
+        },
+      },
+      handler: async (args: { filter?: string }) => {
+        const code = `
+    const __filter = ${JSON.stringify(args.filter ?? null)};
+    const names = await ppro.AudioFilterFactory.getDisplayNames();
+    const out = __filter ? names.filter(n => n.toLowerCase().indexOf(String(__filter).toLowerCase()) >= 0) : names;
+    return __result({ count: out.length, total: names.length, effects: out });`;
+        return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
+      },
+    },
+
+    uxp_apply_audio_effect: {
+      description: `Apply an audio effect (by display name) to an audio clip via the UXP \`ppro.AudioFilterFactory\` + component-chain API. This is the WORKING replacement for the CEP \`apply_audio_effect\`, which is a ZOMBIE on Premiere 26.2.2 (its QE \`addAudioEffect\` reports success but adds nothing — verified live; see docs/bugs/BLOCKED.md). Verified live: appends the effect as a real component (chain count +1).
+
+Targets one clip by (track_index, clip_index) by default; set all_clips_on_track:true to apply to every clip on the track (e.g. DeNoise across all of A1). Use uxp_list_audio_effects for valid names. MUTATES — test on a SANDBOX first. Requires the UXP Executor panel.`,
+      parameters: {
+        type: "object" as const,
+        properties: {
+          effect_name: {
+            type: "string",
+            description: "Audio effect display name, e.g. 'DeNoise', 'Parametric Equalizer', 'Hard Limiter'. Must match uxp_list_audio_effects.",
+          },
+          track_index: {
+            type: "number",
+            description: "Audio track index (0-based; A1 = 0). Default 0.",
+          },
+          clip_index: {
+            type: "number",
+            description: "Clip index on the track (0-based). Default 0. Ignored when all_clips_on_track is true.",
+          },
+          all_clips_on_track: {
+            type: "boolean",
+            description: "If true, apply to every clip on the track (ignores clip_index). Default false.",
+          },
+        },
+        required: ["effect_name"],
+      },
+      handler: async (args: { effect_name: string; track_index?: number; clip_index?: number; all_clips_on_track?: boolean }) => {
+        const code = `
+    const __effect = ${JSON.stringify(args.effect_name)};
+    const __trackIndex = ${args.track_index ?? 0};
+    const __clipIndex = ${args.clip_index ?? 0};
+    const __all = ${args.all_clips_on_track === true ? "true" : "false"};
+    const allNames = await ppro.AudioFilterFactory.getDisplayNames();
+    if (allNames.indexOf(__effect) < 0) return __error("Audio effect not found: '" + __effect + "'. Use uxp_list_audio_effects to see the " + allNames.length + " available names.");
+    const seq = await getSequence();
+    const track = await seq.getAudioTrack(__trackIndex);
+    if (!track) return __error("No audio track at index " + __trackIndex);
+    const items = await track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
+    if (!items.length) return __error("Audio track " + __trackIndex + " has no clips");
+    let targets;
+    if (__all) targets = items;
+    else { if (__clipIndex < 0 || __clipIndex >= items.length) return __error("clip_index out of range (0.." + (items.length - 1) + ")"); targets = [items[__clipIndex]]; }
+    const project = await getProject();
+    const results = [];
+    for (const clip of targets) {
+      const chain = await clip.getComponentChain();
+      const before = chain.getComponentCount();
+      const comp = await ppro.AudioFilterFactory.createComponentByDisplayName(__effect, clip);
+      const ok = runTransaction(project, "Apply Audio Effect: " + __effect, (ca) => ca.addAction(chain.createAppendComponentAction(comp)));
+      const after = (await clip.getComponentChain()).getComponentCount();
+      results.push({ clip: await clip.getName(), applied: ok, before, after, added: after - before });
+    }
+    return __result({ effect: __effect, trackIndex: __trackIndex, clipsAffected: results.length, results });`;
+        return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
+      },
+    },
+
     uxp_has_transcript: {
       description: `Check whether a sequence has a transcript (speech-to-text), and how many segments. Uses the UXP \`ppro.Transcript\` API — the ExtendScript transcript surface is gone on Premiere 26.x (see docs/bugs/BLOCKED.md), so this only works via the UXP Executor panel. Read-only.
 
