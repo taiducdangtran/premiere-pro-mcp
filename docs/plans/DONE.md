@@ -1,4 +1,19 @@
-# DONE — Plans đã hoàn tất (cập nhật 2026-05-24 sau v1.2.58)
+# DONE — Plans đã hoàn tất (cập nhật 2026-06-05 sau v1.2.82)
+
+## UXP runtime — 2026-06-05 (v1.2.80–82, 477 tools)
+
+Second scripting runtime alongside CEP/ExtendScript, to (re)open surfaces ExtendScript/QE lost or zombied on 26.x. Hybrid bridge: `uxp-executor/` panel polls the CEP file-bridge (separate temp dir) and evals modern JS against `require("premierepro")`.
+
+| Tool | Result |
+|---|---|
+| `execute_uxp` | ✅ runtime + live-probe escape hatch (require("premierepro") OK on stable; VideoFilterFactory=105) |
+| `uxp_export_transcript` / `uxp_has_transcript` | ✅ live-verified (active sequence → 14 segments, word-level). Transcript is SEQUENCE-level; `hasTranscript`/`querySupportedLanguages` beta-only |
+| `uxp_apply_audio_effect` / `uxp_list_audio_effects` | ✅ live-verified (DeNoise 2→3 components). **CEP `apply_audio_effect` is a QE zombie** (no-op) on 26.2.2 — this is the working replacement |
+| `uxp_import_transcript` | ⚠️ Adobe zombie (returns true, corrupts/no-ops) → gated behind `confirm_experimental` |
+
+**UXP capability map (BLOCKED → UXP, re-examined live):** unblocked = transcript-read + audio-clip-fx ONLY. NOT in UXP either: multicam, mask/bezier, caption-create, time-remap, track-level fader, face/scene detect, frequency-separation primitives (Calculations/Set Matte/Arithmetic/Channel Mixer/Color Balance absent). Those stay blocked across BOTH runtimes. Docs: [../uxp-executor-bridge.md](../uxp-executor-bridge.md), [uxp-capability-spike.md](../uxp-capability-spike.md). All verified on throwaway SANDBOX (duplicate seq + temp import → test → delete); real edit untouched.
+
+---
 
 ## P2 verify-live sweep — 2026-05-24 (post v1.2.57)
 

@@ -10,6 +10,7 @@
 > - 🟡 **Stuck + có giá trị** (multicam, bezier mask + mask-track, caption editing, speed ramp, face track, eye/teeth) → 2 lever:
 >   1. **AE round-trip** (VFX: mask/track/face/FS/eye-teeth) — AE còn đủ API, làm được NGAY. Playbook: [../ae-roundtrip-blocked-vfx.md](../ae-roundtrip-blocked-vfx.md).
 >   2. **UXP migration audit** (multicam/caption/time-remap — AE không giúp) — Adobe gỡ ExtendScript vì chuyển sang UXP. SHIPPED: UXP runtime + transcript/audio tools ([../uxp-executor-bridge.md](../uxp-executor-bridge.md)); outcome map: [../uxp-capability-spike.md](../uxp-capability-spike.md).
+> - **🔴 UXP VERDICT (rà toàn bộ list 2026-06-05, v1.2.82):** UXP CHỈ gỡ được **transcript-read** + **audio-clip-fx** (đã ship). Probe live (`execute_uxp`) xác nhận **KHÔNG có UXP surface** cho: multicam, mask/bezier, caption-create, time-remap, audio mixer track-level, eye/teeth (mask-dep), face/scene detect, frequency separation (no Calculations/Set Matte/Arithmetic/Channel Mixer/Color Balance trong 105 effect UXP), transcript-import (zombie). → các item đó blocked ở **CẢ CEP lẫn UXP**, bất khả thi tới khi Adobe khôi phục. Đừng respike — re-probe bằng `execute_uxp` khi host update.
 > - ⚪ **Low value kể cả gỡ** (frequency separation, counting leader, roll/slip/slide #39) → bỏ.
 > - **Policy mặc định:** honest-fail wrapper + workaround + document. Không bao giờ fake success.
 
