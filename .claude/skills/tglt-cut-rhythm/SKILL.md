@@ -1,5 +1,5 @@
 ---
-version: 1.0.0
+version: 1.1.0
 name: tglt-cut-rhythm
 description: |
   Khâu 2–3 — Dựng thô & cắt tinh theo nhịp: rough cut, fine cut, cắt theo nhịp
@@ -45,6 +45,63 @@ Công cụ: `split_clip`, `ripple_delete`, `set_sequence_in_out_points` + `extra
   cụt phụ âm cuối tiếng Việt):
   `MOGRT and Library/style-bible/QUY-TRINH-Cat-Tinh-Theo-Loi-Thoai.md`. Helper
   scripts ở `MOGRT and Library/scripts/cut-anchored/`.
+
+## Auto rough-cut từ transcript — bỏ khoảng chết tự động (Style B · Phase 9.2)
+
+Tự cắt **khoảng lặng / ậm ừ / lạc đề** khỏi clip thoại dài, **giữ đồng bộ tiếng–hình**,
+ra rough-cut gọn để editor tinh chỉnh. Chia 3 lớp: **ngữ nghĩa (Claude)** + **đo dữ
+liệu (tool)** + **thực thi cắt (tool)**.
+
+> ⚠️ **Nguồn transcript:** Premiere 26.x đã gỡ `seq.captionTracks` (đọc caption qua DOM
+> = no-op). Lấy transcript bằng UI 1 lần: **Window > Text > Transcript > Transcribe
+> Sequence** → **Export to .srt**, rồi truyền đường dẫn file đó. (Premiere 25.4 có thể
+> bỏ `srt_path`, dùng `track_index` đọc DOM.)
+
+**Quy trình:**
+
+1. **Đo khoảng lặng (read-only):**
+   ```
+   analyze_transcript_gaps(srt_path="/path/to.srt", min_gap_seconds=0.8)
+   # → { segments[], gaps[{afterSegment,start,end,duration}], totalSilence }
+   ```
+   Gap (im lặng) tính được bằng số → để tool. Filler/lạc đề cần đọc hiểu → để Claude.
+
+2. **Claude chọn ranges cần xoá** (đọc `segments`):
+   - im lặng: lấy thẳng `gaps[]`
+   - filler: segment chỉ chứa "ờ / à / ừm / uh / um / kiểu như / thì là…", hoặc lặp câu
+   - lạc đề: đánh giá ngữ nghĩa — **HỎI user trước khi cắt mạnh**
+
+3. **Preview cho user duyệt (KHÔNG cắt gì):**
+   ```
+   batch_ripple_delete(
+     ranges = [{start_seconds, end_seconds, label}, ...],
+     mode   = "preview"      # mặc định — chỉ rải marker "CUT" mỗi range
+   )
+   ```
+   → user nhìn marker trên timeline, OK rồi mới cắt.
+
+4. **Cắt thật (sau khi user OK):**
+   ```
+   batch_ripple_delete(ranges = [...], mode = "apply", track_type = "both")
+   ```
+   `batch_ripple_delete` tự khoá 2 quy tắc an toàn: **cắt cuối→đầu** (descending time —
+   khỏi lệch timecode) + gọi `ripple_delete_range` (primitive abort-safe, giữ V/A sync).
+   Range chồng nhau bị từ chối up-front.
+
+> Cắt 1 range lẻ: `ripple_delete_range(start_seconds, end_seconds, track_type="both", ripple_markers=true)`.
+
+**Nguyên tắc an toàn (BẮT BUỘC):** mặc định **preview → user duyệt → apply**. Chỉ
+auto-apply thẳng khi user nói rõ "cứ cắt im lặng". **Đừng chạy `apply` lên project đang
+dựng thật khi chưa hỏi** — cắt nhầm thoại tốn công khôi phục.
+
+**E2e (verify live Premiere 26.2.2, 2026-06-04):** fixture `auto-rough-cut-e2e.srt` (5
+câu, các quãng 0.3 / 1.5 / 2.0 / 2.5s) → `analyze_transcript_gaps(min_gap=0.8)` trả
+**đúng 3 gap** (1.5 / 2.0 / 2.5s), loại quãng 0.3s, `totalSilence=6.0s`, `source=file:srt`.
+✅ Stage đo khoảng lặng chạy đúng end-to-end. Stage cắt: `ripple_delete_range` +
+`batch_ripple_delete` đã live-verify ở v1.2.70 (+ adversarial review) — chạy acceptance
+cắt trên **sequence nháp**, KHÔNG phải project thật.
+
+**Spec đầy đủ:** `~/premiere-pro-mcp/docs/plans/auto-rough-cut-spec.md`.
 
 ## Punch-in giả (mọi style — rất hay dùng)
 Cùng một take: `duplicate_clip` → `apply_transform` scale 110–130% tạo "góc máy

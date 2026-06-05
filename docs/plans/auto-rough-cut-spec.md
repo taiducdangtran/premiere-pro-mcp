@@ -1,6 +1,7 @@
 # Spec — Auto Rough-Cut từ Transcript (Premiere-MCP)
 
 > **Trạng thái:** ✅ ĐÃ IMPLEMENT trong **v1.2.70** (2026-06-04) — cả 2 tool đã build + live-verify trên Premiere 26.2.2.
+> **Recipe + e2e (2026-06-04):** orchestration đã wire vào skill `tglt-cut-rhythm` **v1.1.0** (mục "Auto rough-cut từ transcript"). E2e read-only PASS: `analyze_transcript_gaps` trên fixture `.claude/skills/tglt-cut-rhythm/auto-rough-cut-e2e.srt` → đúng **3 gap** (1.5/2.0/2.5s), loại quãng 0.3s, `totalSilence=6.0s`. CÒN: acceptance test **cắt** trên sequence nháp (cố ý KHÔNG chạy trên project dựng thật).
 > **Nguồn gốc:** AE-MCP Phase 9.2 (xem `~/after-effects-mcp/docs/phases/phase-9-ai-premium.md`). Bản scope AE chốt: "auto-edit thuộc Premiere, không phải AE" → tách sang đây.
 > **Người viết:** Claude (AE-MCP session) · **Người làm:** Dev Premiere-MCP
 
