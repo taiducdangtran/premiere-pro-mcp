@@ -37,9 +37,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from engines import audio_cut
+from engines import audio_cut, transcribe
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 # Fixed state dir, mirroring the CEP/UXP bridge convention (NOT os.tmpdir-derived —
 # Claude Code overrides $TMPDIR, which would desync the Node side and the sidecar).
@@ -50,7 +50,8 @@ DB_PATH = os.path.join(STATE_DIR, "jobs.db")
 PORT_RANGE = range(5679, 5690)  # 5679..5689 inclusive
 
 ENGINES = {
-    "audio_cut": "audio_cut",  # name -> module key (single engine in Sprint 1)
+    "audio_cut": "audio_cut",    # Sprint 1 — ffmpeg silencedetect
+    "transcribe": "transcribe",  # Sprint 2 — faster-whisper word-level STT
 }
 
 _job_queue: "queue.Queue[str]" = queue.Queue()
@@ -150,6 +151,31 @@ def _run_engine(engine: str, params: dict) -> dict:
             "rawSilences": res.raw_silences,
             "paramsEffective": res.params_effective,
             "ffmpegCmd": res.ffmpeg_cmd,
+        }
+    if engine == "transcribe":
+        tp = transcribe.TranscribeParams(
+            path=params["path"],
+            model=str(params.get("model", "base")),
+            language=params.get("language") or None,
+            word_timestamps=bool(params.get("word_timestamps", True)),
+            vad_filter=bool(params.get("vad_filter", True)),
+            beam_size=int(params.get("beam_size", 5)),
+            range_start=_opt_float(params.get("range_start")),
+            range_end=_opt_float(params.get("range_end")),
+        )
+        tr = transcribe.run(tp)
+        if not tr.ok:
+            raise RuntimeError(tr.error or "transcribe failed")
+        return {
+            "engine": "transcribe",
+            "path": tr.path,
+            "language": tr.language,
+            "languageProbability": tr.language_probability,
+            "duration": tr.duration,
+            "model": tr.model,
+            "segments": tr.segments,
+            "words": tr.words,
+            "srt": tr.srt,
         }
     raise RuntimeError(f"unknown engine: {engine}")
 

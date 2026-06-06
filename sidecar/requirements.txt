@@ -1,4 +1,10 @@
-# Premiere MCP Engine Sidecar — Sprint 1 (WS-2)
-# Whisper / pydub / demucs are added in Sprint 2 (transcribe_local).
+# Premiere MCP Engine Sidecar
+# Sprint 1 (WS-2): audio_cut (ffmpeg silencedetect) — ffmpeg is system-installed.
 fastapi>=0.110
 uvicorn[standard]>=0.29
+
+# Sprint 2 (WS-2): transcribe (faster-whisper, word-level STT, local/no-cloud).
+# Pulls ctranslate2 + onnxruntime + av + numpy. Verified installing & running on
+# Python 3.14 (also fine on 3.11–3.13). First transcribe downloads the model from
+# Hugging Face (tiny ~75MB, base ~140MB) into ~/.cache/huggingface.
+faster-whisper>=1.0

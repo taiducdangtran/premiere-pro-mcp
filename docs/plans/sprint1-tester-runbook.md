@@ -87,3 +87,40 @@ After the `dist/` rebuild, the host's MCP process is still running the OLD build
 
 Report back — I'll tick the ROADMAP §6 Sprint-1 items "done", flip STATUS, and we
 move to Sprint 2 (WS-1 UXP audio-fx completion + `transcribe_local`).
+
+---
+
+# Sprint 2 — sidecar slice (v1.2.86): `transcribe_local` + `cut_filler_words_local`
+
+> Built + **sidecar-verified standalone** (real STT of a speech clip → words+SRT;
+> filler matcher works). The Premiere write-back is what these gates verify.
+> Uncommitted — pull/build the working tree, reconnect MCP, verify, then commit.
+
+## Setup delta
+The venv already has `faster-whisper` on this host. The **first** `transcribe_local`
+downloads the Whisper model from Hugging Face (default `base` ~140MB) into
+`~/.cache/huggingface` — give it ~30–60s. (On a fresh host: `cd sidecar &&
+.venv/bin/pip install -r requirements.txt`.)
+
+Reconnect MCP → `ping` → expect **`mcpServerVersion: "1.2.86"`** before testing.
+
+## Gates (SANDBOX)
+1. **transcribe (file mode):** `transcribe_local { media_path:"<any .mp4/.wav with speech>" }`
+   → returns `language`, `segments`, `words` (with timestamps), `srt`. No Premiere call.
+2. **transcribe (clip mode):** `transcribe_local { clip_id:"<SANDBOX clip>", output_srt_path:"/tmp/clip.srt" }`
+   → transcript of the clip's used in→out range; `/tmp/clip.srt` is a valid SRT
+   (`cat` it). Optionally `import_captions` that SRT.
+3. **filler cut (dry run):** `cut_filler_words_local { clip_id:"<clip>", dry_run:true }`
+   → `matchedWords[]` + `cutRanges[]`. Sanity-check the matched um/uh/er line up with
+   real fillers (use `model:"small"` for tighter word boundaries if base is loose).
+4. **filler cut (apply):** same with `dry_run:false` → fillers ripple-deleted,
+   `syncIntegrity:true`, V/A in sync. Ctrl+Z reverts.
+5. **regression:** `remove_silence_local` still PASS (its internals were refactored to
+   shared helpers this version — same output shape, but confirm one real cut).
+
+## If it fails
+- `bridge_status` → check `sidecar.alive` + `sidecar.error`.
+- Model download stuck / offline: run the sidecar standalone (`cd sidecar &&
+  .venv/bin/python app.py`) and POST a transcribe job to see the real error.
+- `transcribe_local` returns "faster-whisper not installed": `cd sidecar &&
+  .venv/bin/pip install -r requirements.txt`.

@@ -4,6 +4,32 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.86] - 2026-06-06 — Sprint 2 (WS-2): local transcription + filler-word cutting (faster-whisper)
+
+Tool count **481** (+2). Second sidecar engine — word-level speech-to-text — and two tools that build on it. Reuses the Sprint-1 sidecar + the verified `ripple_delete_range` write-back. **Sidecar layer live-verified standalone** (real transcription of a generated speech clip → 22 words + SRT; filler matcher caught `ah/hmm/er` from real Whisper output); the Premiere-touching write-back carries a **VERIFY-GATE PENDING** until the tester runs it on a SANDBOX (host 26.2.2).
+
+### Why local transcription (the host transcript API is a dead-end on 26.2.2)
+
+Premiere's own transcript surface is read-only/zombie on this host ([docs/CAPABILITIES.md](docs/CAPABILITIES.md)): `uxp_export_transcript` reads an *existing* transcript but nothing can *generate* or *import* one programmatically. So we generate it OURSELVES outside Premiere (faster-whisper, local, no cloud) with word-level timestamps, and hand the result back as an SRT / frame-mapped cut ranges via already-verified tools.
+
+### Added
+
+- **`transcribe_local`** ([src/tools/sidecar.ts](src/tools/sidecar.ts)) — transcribe a `clip_id` (resolves its source file; by default only the clip's used in→out range) **or** a `media_path` directly (no Premiere call). Returns an SRT + segments + word-level timestamps (source-media seconds), optionally written to `output_srt_path`. Read-only. Whisper `model` selectable (default `base`).
+- **`cut_filler_words_local`** — transcribe → match filler tokens → map onto the timeline (speed-aware + frame-snapped) → ripple-delete each LATEST-FIRST via `ripple_delete_range`. **`dry_run` defaults TRUE**. Default filler set is conservative (`um/uh/er/ah/mm/hmm` + variants — no real-word risk); discourse markers are opt-in via `filler_words` (single-token only for now).
+- **`sidecar/engines/transcribe.py`** — faster-whisper engine (CPU/int8, VAD filter, word timestamps, SRT builder, model caching). Registered in [sidecar/app.py](sidecar/app.py) (engine `transcribe`, sidecar v0.2.0). `faster-whisper` added to `requirements.txt` — **verified installing + running on Python 3.14**.
+
+### Refactor
+
+- `sidecar.ts` resolve / frame-snap / source→timeline map / ripple-apply logic extracted into shared helpers used by all three sidecar tools. `remove_silence_local` behaviour is unchanged (same output shape) — please smoke-re-verify it once alongside the new tools.
+
+### Verify-gate (Sprint 2, sidecar slice)
+
+1. `transcribe_local media_path:<file>` → SRT + words returned (file mode, no Premiere).
+2. `transcribe_local clip_id:<SANDBOX clip>` → transcript of the clip's used range; `output_srt_path` writes a valid .srt.
+3. `cut_filler_words_local dry_run:true` → matched fillers + cut ranges look right; `dry_run:false` → fillers cut, V/A stay in sync.
+4. `remove_silence_local` still PASS after the refactor (regression check).
+5. Reconnect MCP + `ping` → `mcpServerVersion: 1.2.86`.
+
 ## [1.2.85] - 2026-06-06 — Gate 4 deeper fix: ripple_delete_range re-anchors to the actual razor cut
 
 Live re-verify of 1.2.84 showed `remove_silence_local` still aborted: the frame-snap (1.2.84) was necessary but not sufficient. Root cause is in the **`ripple_delete_range`** primitive.

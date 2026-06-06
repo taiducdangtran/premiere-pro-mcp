@@ -51,7 +51,7 @@ curl -s http://127.0.0.1:5679/health | python3 -m json.tool
 | GET  | `/jobs/{id}` | `{status: queued\|running\|done\|error, result, error}` |
 | GET  | `/stream/{id}` | SSE status stream (optional; Node uses polling) |
 
-### Engine: `audio_cut`
+### Engine: `audio_cut`  (Sprint 1)
 `params`: `path` (required, absolute), `noise_db` (-30), `min_silence` (0.5),
 `padding` (0.05), `merge_gap` (0.10), `min_cut` (0.20), `range_start`/`range_end`
 (optional source-window clamp). `result.silences` = processed CUT segments in
@@ -60,6 +60,17 @@ curl -s http://127.0.0.1:5679/health | python3 -m json.tool
 > **Honesty notes:** `noise_db` is a dBFS threshold on decoded PCM — **not**
 > Premiere's meter dB; treat it as an empirical knob. Timestamps are
 > source-absolute (0 = file start), not timeline time — the MCP tool maps them.
+
+### Engine: `transcribe`  (Sprint 2)
+faster-whisper word-level STT. `params`: `path` (required), `model` (`base`;
+tiny|base|small|medium|large-v3 ±`.en`), `language` (null = autodetect),
+`word_timestamps` (true), `vad_filter` (true), `beam_size` (5),
+`range_start`/`range_end` (optional). `result`: `segments[]`, `words[]`
+(`{start,end,word,probability}`, **source-absolute seconds**), `srt`, `language`,
+`duration`. Powers `transcribe_local` (→ SRT) and `cut_filler_words_local`.
+
+> First run downloads the model from Hugging Face (cached under
+> `~/.cache/huggingface`). CPU + int8 by default. Verified on Python 3.14.
 
 ## Runtime state
 

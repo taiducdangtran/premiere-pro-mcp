@@ -1,7 +1,7 @@
 {
   "name": "premiere-pro-mcp",
-  "version": "1.2.85",
-  "description": "MCP server for controlling Adobe Premiere Pro via CEP/ExtendScript + UXP + Python engine sidecar (Hybrid Plugin) — 479 tools for AI-driven video editing (stock fetch: Pexels + Unsplash + Iconify + Freesound + Mixkit + Pixabay, downloads into active project _STOCK/)",
+  "version": "1.2.86",
+  "description": "MCP server for controlling Adobe Premiere Pro via CEP/ExtendScript + UXP + Python engine sidecar (Hybrid Plugin) — 481 tools for AI-driven video editing (stock fetch: Pexels + Unsplash + Iconify + Freesound + Mixkit + Pixabay, downloads into active project _STOCK/)",
   "main": "dist/index.js",
   "type": "module",
   "bin": {

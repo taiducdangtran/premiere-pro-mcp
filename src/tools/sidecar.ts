@@ -1,4 +1,4 @@
-import { BridgeOptions } from "../bridge/file-bridge.js";
+import { BridgeOptions, CommandResult } from "../bridge/file-bridge.js";
 import { sendCommand } from "../bridge/file-bridge.js";
 import { buildToolScript, escapeForExtendScript } from "../bridge/script-builder.js";
 import { ensureSidecar, runJob } from "../bridge/sidecar-bridge.js";
@@ -8,232 +8,375 @@ import { getAdvancedTools } from "./advanced.js";
  * Sidecar tools — Layer 2 of the Hybrid Plugin (WS-2). These resolve a clip's
  * SOURCE media on the CEP bridge, send the heavy compute to the local Python
  * sidecar (sidecar/), then write the RESULT back onto the timeline using
- * already-verified tools (ripple_delete_range). The sidecar never touches the
- * timeline itself. See docs/plans/ROADMAP.md §WS-2 and sidecar/README.md.
+ * already-verified tools (ripple_delete_range / import_captions). The sidecar
+ * never touches the timeline itself. See docs/plans/ROADMAP.md §WS-2.
  */
+
+const round3 = (n: number): number => Math.round(n * 1000) / 1000;
+
+interface ClipResolve {
+  mediaPath: string;
+  clipName: string;
+  trackType: string;
+  sequenceName: string;
+  startSeconds: number;
+  endSeconds: number;
+  inPoint: number;
+  outPoint: number;
+  ticksPerFrame?: string;
+}
+
+type ResolveOutcome =
+  | { ok: true; rd: ClipResolve; ratio: number; speedChanged: boolean }
+  | { ok: false; result: CommandResult | { success: false; error: string } };
+
+/**
+ * Resolve a timeline clip (on the ACTIVE sequence) → its source media path, the
+ * timeline mapping (start / source in-out), and the sequence frame grid. Shared
+ * by all sidecar tools. Refuses cross-sequence clips (__findClipForMutation).
+ */
+async function resolveClipForSidecar(bridgeOptions: BridgeOptions, clipId: string): Promise<ResolveOutcome> {
+  const resolveScript = buildToolScript(`
+    var __fc = __findClipForMutation("${escapeForExtendScript(clipId)}");
+    if (!__fc.ok) return __fc.error;
+    var r = __fc.result;
+    var clip = r.clip;
+    var item = clip.projectItem;
+    if (!item) return __error("Clip has no projectItem (synthetic/title clip — no source media).");
+    var mediaPath = "";
+    try { if (typeof item.getMediaPath === "function") mediaPath = item.getMediaPath(); } catch (eM) {}
+    if (!mediaPath) return __error("No media path on clip '" + (clip.name || "?") + "' (offline / proxy-only / synthetic).");
+    // ticks-per-frame of the SEQUENCE (timeline grid the razor snaps to). Used to pre-snap
+    // cut boundaries so ripple_delete_range's straddle check doesn't spuriously abort.
+    var __tpf = "";
+    try { __tpf = String(app.project.activeSequence.timebase); } catch (eTb) {}
+    return __result({
+      mediaPath: mediaPath,
+      clipName: clip.name,
+      trackType: r.trackType,
+      sequenceName: r.sequenceName,
+      startSeconds: clip.start.seconds,
+      endSeconds: clip.end.seconds,
+      inPoint: clip.inPoint.seconds,
+      outPoint: clip.outPoint.seconds,
+      ticksPerFrame: __tpf
+    });
+  `);
+  const resolved = await sendCommand(resolveScript, bridgeOptions);
+  if (!resolved.success) return { ok: false, result: resolved };
+  const rd = (resolved.data ?? {}) as ClipResolve;
+  const tlDur = rd.endSeconds - rd.startSeconds;
+  const srcDur = rd.outPoint - rd.inPoint;
+  if (tlDur <= 0 || srcDur <= 0) {
+    return { ok: false, result: { success: false, error: `Clip '${rd.clipName}' has a non-positive duration (timeline ${tlDur}s, source ${srcDur}s) — cannot map.` } };
+  }
+  // ratio = source-seconds consumed per timeline-second. =1 at 100% speed, 2 at 200%.
+  const ratio = srcDur / tlDur;
+  return { ok: true, rd, ratio, speedChanged: Math.abs(ratio - 1) > 0.02 };
+}
+
+// Snap a timeline second to the SEQUENCE frame grid (the grid ripple_delete_range's
+// razor lands on). Without this the straddle check spuriously aborts (Sprint-1 G4).
+function makeSnap(ticksPerFrame?: string): (sec: number) => number {
+  const TPS = 254016000000;
+  const tpf = parseFloat(ticksPerFrame ?? "0");
+  return (sec: number) =>
+    tpf > 0 && Number.isFinite(sec) ? (Math.round((sec * TPS) / tpf) * tpf) / TPS : sec;
+}
+
+interface SourceRange { start: number; end: number; label?: string }
+interface CutRange { start: number; end: number; duration: number; sourceStart: number; sourceEnd: number; label?: string }
+
+// Merge source-time ranges whose gap is <= mergeGap (avoids confetti cuts).
+function mergeSourceRanges(ranges: SourceRange[], mergeGap: number): SourceRange[] {
+  if (ranges.length === 0) return [];
+  const sorted = [...ranges].sort((a, b) => a.start - b.start);
+  const out: SourceRange[] = [{ ...sorted[0] }];
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = out[out.length - 1];
+    const cur = sorted[i];
+    if (cur.start - prev.end <= mergeGap) {
+      prev.end = Math.max(prev.end, cur.end);
+      if (cur.label) prev.label = prev.label ? `${prev.label}+${cur.label}` : cur.label;
+    } else {
+      out.push({ ...cur });
+    }
+  }
+  return out;
+}
+
+// Map source-absolute ranges → timeline CUT ranges: clamp to the clip's used range,
+// speed-map by ratio, snap to the seq frame grid, drop sub-frame, reverse-sort.
+function mapSourceRangesToTimeline(
+  rd: ClipResolve,
+  ratio: number,
+  snap: (s: number) => number,
+  sourceRanges: SourceRange[],
+): { cutRanges: CutRange[]; skippedTiny: number } {
+  const cutRanges: CutRange[] = [];
+  let skippedTiny = 0;
+  for (const s of sourceRanges) {
+    const s0 = Math.max(s.start, rd.inPoint);
+    const s1 = Math.min(s.end, rd.outPoint);
+    if (s1 <= s0) continue;
+    const tStart = snap(rd.startSeconds + (s0 - rd.inPoint) / ratio);
+    const tEnd = snap(rd.startSeconds + (s1 - rd.inPoint) / ratio);
+    if (tEnd - tStart < 0.04) { skippedTiny++; continue; } // < ~1 frame; ripple would reject
+    cutRanges.push({ start: round3(tStart), end: round3(tEnd), duration: round3(tEnd - tStart), sourceStart: round3(s0), sourceEnd: round3(s1), label: s.label });
+  }
+  cutRanges.sort((a, b) => b.start - a.start); // LATEST-FIRST
+  return { cutRanges, skippedTiny };
+}
+
+interface ApplyResult {
+  results: Array<Record<string, unknown>>;
+  actuallyRemovedSeconds: number;
+  appliedCount: number;
+  syncIntegrity: boolean;
+  anyAborted: boolean;
+}
+
+// Apply each cut LATEST-FIRST via the verified ripple_delete_range primitive.
+async function applyTimelineCuts(bridgeOptions: BridgeOptions, cutRanges: CutRange[], trackType: string): Promise<ApplyResult> {
+  const ripple = getAdvancedTools(bridgeOptions).ripple_delete_range;
+  const results: Array<Record<string, unknown>> = [];
+  let syncIntegrity = true;
+  let anyAborted = false;
+  let actuallyRemovedSeconds = 0;
+  let appliedCount = 0;
+  for (const range of cutRanges) {
+    const res = await ripple.handler({ start_seconds: range.start, end_seconds: range.end, track_type: trackType });
+    const data = (res.data ?? {}) as Record<string, unknown>;
+    if (data.syncIntegrity === false) syncIntegrity = false;
+    const aborted = data.aborted === true; // the REAL abort signal (locked track / straddle)
+    if (aborted) anyAborted = true;
+    if (res.success && data.removed === true && !aborted) { actuallyRemovedSeconds += range.duration; appliedCount++; }
+    results.push({ range: { start: range.start, end: range.end, label: range.label }, success: res.success, removed: data.removed, aborted: data.aborted, syncIntegrity: data.syncIntegrity, error: res.error });
+  }
+  return { results, actuallyRemovedSeconds: round3(actuallyRemovedSeconds), appliedCount, syncIntegrity, anyAborted };
+}
+
+// Default filler set = SAFE disfluencies only (no real-word risk). Discourse markers
+// like/you-know/basically must be opted in via filler_words (and are single-token only).
+const DEFAULT_FILLERS = ["um", "uh", "uhh", "umm", "uhm", "er", "erm", "ah", "mm", "hmm", "mhm", "mmhmm"];
+const normWord = (w: string): string => w.toLowerCase().replace(/[^a-z]/g, "");
+
 export function getSidecarTools(bridgeOptions: BridgeOptions) {
   return {
     remove_silence_local: {
       description:
         "Auto rough-cut: detect silences in a clip's audio with the local engine sidecar (ffmpeg silencedetect, computed OUTSIDE Premiere — Premiere's API can't read the waveform) and ripple-delete them from the timeline. " +
-        "Flow: resolves the clip's SOURCE media file + its timeline mapping (start / source in-out) on the CEP bridge → POSTs the file to the sidecar → gets silence segments in source-file seconds → maps them onto the timeline (speed-aware via the clip's source/timeline duration ratio) → ripple-deletes each range LATEST-FIRST via the verified `ripple_delete_range` primitive (keeps tracks in sync). " +
-        "SAFE BY DEFAULT: `dry_run` is TRUE unless you pass `dry_run:false`, so the first call only REPORTS the cut ranges it would make — inspect them, then re-run with dry_run:false to apply. " +
-        "SCOPE/GOTCHAS (Sprint 1): operates per single clip (resolve one clip_id) on the ACTIVE sequence; `track_type:'both'` (default) razors ALL targeted tracks at each cut boundary, which is what you want for linked A/V talking-head footage but WILL cut other clips that span those timeline ranges — verify on a SANDBOX. `noise_db` is an ffmpeg dBFS threshold on decoded PCM, NOT Premiere's meter dB (empirical knob). Requires the sidecar set up once (cd sidecar && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt) and ffmpeg (brew install ffmpeg). The MCP server spawns and kills the sidecar automatically.",
+        "Flow: resolves the clip's SOURCE media file + its timeline mapping (start / source in-out) on the CEP bridge → POSTs the file to the sidecar → gets silence segments in source-file seconds → maps them onto the timeline (speed-aware via the clip's source/timeline duration ratio, pre-snapped to the sequence frame grid) → ripple-deletes each range LATEST-FIRST via the verified `ripple_delete_range` primitive (keeps tracks in sync). " +
+        "SAFE BY DEFAULT: `dry_run` is TRUE unless you pass `dry_run:false`. " +
+        "SCOPE/GOTCHAS: operates per single clip (one clip_id) on the ACTIVE sequence; `track_type:'both'` (default) razors ALL targeted tracks at each cut boundary — good for linked A/V, but cuts other clips spanning those ranges. `noise_db` is an ffmpeg dBFS threshold, NOT Premiere meter dB. Requires the sidecar (cd sidecar && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt) + ffmpeg.",
       parameters: {
         type: "object" as const,
         properties: {
-          clip_id: {
-            type: "string",
-            description: "Node ID of the timeline clip whose audio to scan for silence. Must be on the ACTIVE sequence.",
-          },
-          dry_run: {
-            type: "boolean",
-            description: "If true (DEFAULT), only compute + return the cut ranges WITHOUT modifying the timeline. Pass false to actually ripple-delete.",
-          },
-          track_type: {
-            type: "string",
-            enum: ["both", "video", "audio"],
-            description: "Which track types ripple_delete_range should cut (default 'both' to keep linked V+A in sync).",
-          },
-          noise_db: {
-            type: "number",
-            description: "silencedetect threshold in dBFS (default -30). Lower (e.g. -40) = only quieter passages count as silence; higher (-20) = more aggressive.",
-          },
-          min_silence: {
-            type: "number",
-            description: "Minimum silence length to consider a cut, in SOURCE-MEDIA seconds (default 0.5). On a speed-changed clip the on-timeline effect scales by the speed ratio.",
-          },
-          padding: {
-            type: "number",
-            description: "Seconds of audio to KEEP on each side of a detected silence so speech onsets aren't clipped (default 0.05, source-media seconds).",
-          },
-          merge_gap: {
-            type: "number",
-            description: "Merge two silences separated by less than this many seconds (default 0.10, source-media seconds).",
-          },
-          min_cut: {
-            type: "number",
-            description: "Drop final cut segments shorter than this, in SOURCE-MEDIA seconds (default 0.20). A timeline floor of ~1 frame is also always applied after mapping.",
-          },
+          clip_id: { type: "string", description: "Node ID of the timeline clip whose audio to scan for silence. Must be on the ACTIVE sequence." },
+          dry_run: { type: "boolean", description: "If true (DEFAULT), only compute + return the cut ranges WITHOUT modifying the timeline. Pass false to apply." },
+          track_type: { type: "string", enum: ["both", "video", "audio"], description: "Which track types ripple_delete_range should cut (default 'both' to keep linked V+A in sync)." },
+          noise_db: { type: "number", description: "silencedetect threshold in dBFS (default -30). Lower = stricter; higher = more aggressive." },
+          min_silence: { type: "number", description: "Min silence length to cut, in SOURCE-MEDIA seconds (default 0.5)." },
+          padding: { type: "number", description: "Audio to KEEP each side of a silence so onsets aren't clipped (default 0.05, source seconds)." },
+          merge_gap: { type: "number", description: "Merge silences closer than this (default 0.10, source seconds)." },
+          min_cut: { type: "number", description: "Drop final cut segments shorter than this (default 0.20, source seconds). A ~1-frame timeline floor also applies." },
         },
         required: ["clip_id"],
       },
-      handler: async (args: {
-        clip_id: string;
-        dry_run?: boolean;
-        track_type?: string;
-        noise_db?: number;
-        min_silence?: number;
-        padding?: number;
-        merge_gap?: number;
-        min_cut?: number;
-      }) => {
-        if (!args.clip_id) {
-          return { success: false, error: "clip_id is required — the node_id of a timeline clip on the ACTIVE sequence (get it from get_full_sequence_info)." };
-        }
-        const dryRun = args.dry_run !== false; // default TRUE (safe)
+      handler: async (args: { clip_id: string; dry_run?: boolean; track_type?: string; noise_db?: number; min_silence?: number; padding?: number; merge_gap?: number; min_cut?: number }) => {
+        if (!args.clip_id) return { success: false, error: "clip_id is required — the node_id of a clip on the ACTIVE sequence (get it from get_full_sequence_info)." };
+        const dryRun = args.dry_run !== false;
         const trackType = args.track_type === "video" || args.track_type === "audio" ? args.track_type : "both";
 
-        // 1) Resolve the clip's source media + timeline mapping on the CEP bridge.
-        const resolveScript = buildToolScript(`
-          var __fc = __findClipForMutation("${escapeForExtendScript(args.clip_id)}");
-          if (!__fc.ok) return __fc.error;
-          var r = __fc.result;
-          var clip = r.clip;
-          var item = clip.projectItem;
-          if (!item) return __error("Clip has no projectItem (synthetic/title clip — no source media to scan).");
-          var mediaPath = "";
-          try { if (typeof item.getMediaPath === "function") mediaPath = item.getMediaPath(); } catch (eM) {}
-          if (!mediaPath) return __error("No media path on clip '" + (clip.name || "?") + "' (offline / proxy-only / synthetic).");
-          // ticks-per-frame of the SEQUENCE (timeline grid the razor snaps to). Used to pre-snap
-          // cut boundaries so ripple_delete_range's straddle check doesn't spuriously abort.
-          var __tpf = "";
-          try { __tpf = String(app.project.activeSequence.timebase); } catch (eTb) {}
-          return __result({
-            mediaPath: mediaPath,
-            clipName: clip.name,
-            trackType: r.trackType,
-            sequenceName: r.sequenceName,
-            startSeconds: clip.start.seconds,
-            endSeconds: clip.end.seconds,
-            inPoint: clip.inPoint.seconds,
-            outPoint: clip.outPoint.seconds,
-            ticksPerFrame: __tpf
-          });
-        `);
-        const resolved = await sendCommand(resolveScript, bridgeOptions);
-        if (!resolved.success) return resolved;
-        const rd = (resolved.data ?? {}) as {
-          mediaPath: string; clipName: string; trackType: string; sequenceName: string;
-          startSeconds: number; endSeconds: number; inPoint: number; outPoint: number;
-          ticksPerFrame?: string;
-        };
+        const resolved = await resolveClipForSidecar(bridgeOptions, args.clip_id);
+        if (!resolved.ok) return resolved.result;
+        const { rd, ratio, speedChanged } = resolved;
 
-        const tlDur = rd.endSeconds - rd.startSeconds;
-        const srcDur = rd.outPoint - rd.inPoint;
-        if (tlDur <= 0 || srcDur <= 0) {
-          return { success: false, error: `Clip '${rd.clipName}' has a non-positive duration (timeline ${tlDur}s, source ${srcDur}s) — cannot map silences.` };
-        }
-        // ratio = source-seconds consumed per timeline-second. =1 at 100% speed,
-        // 2 at 200% (2s of source per 1s of timeline), etc. Speed-correct mapping.
-        const ratio = srcDur / tlDur;
-        const speedChanged = Math.abs(ratio - 1) > 0.02;
-
-        // 2) Ensure the sidecar is up, run the audio_cut job over the clip's used range.
         const ens = await ensureSidecar();
-        if (!ens.ok || ens.port === undefined) {
-          return { success: false, error: `Engine sidecar unavailable: ${ens.error ?? "unknown"}` };
-        }
+        if (!ens.ok || ens.port === undefined) return { success: false, error: `Engine sidecar unavailable: ${ens.error ?? "unknown"}` };
         let job: Record<string, unknown>;
         try {
           job = await runJob(ens.port, "audio_cut", {
-            path: rd.mediaPath,
-            noise_db: args.noise_db ?? -30,
-            min_silence: args.min_silence ?? 0.5,
-            padding: args.padding ?? 0.05,
-            merge_gap: args.merge_gap ?? 0.1,
-            min_cut: args.min_cut ?? 0.2,
-            range_start: rd.inPoint,
-            range_end: rd.outPoint,
+            path: rd.mediaPath, noise_db: args.noise_db ?? -30, min_silence: args.min_silence ?? 0.5,
+            padding: args.padding ?? 0.05, merge_gap: args.merge_gap ?? 0.1, min_cut: args.min_cut ?? 0.2,
+            range_start: rd.inPoint, range_end: rd.outPoint,
           });
-        } catch (e) {
-          return { success: false, error: e instanceof Error ? e.message : String(e) };
-        }
+        } catch (e) { return { success: false, error: e instanceof Error ? e.message : String(e) }; }
 
         const silences = (job.silences as Array<{ start: number; end: number; duration: number }>) ?? [];
-
-        // 3) Map source-absolute silences → timeline cut ranges.
-        const round = (n: number) => Math.round(n * 1000) / 1000;
-        // Snap timeline cut boundaries to the SEQUENCE frame grid. Sprint-1 verify bug: without
-        // this, ripple_delete_range snaps its razor to the grid (e.g. 224.057s→224.074s) but its
-        // PHASE-A straddle check compares the snapped cut against the un-snapped request with only
-        // half-frame tolerance → spurious "straddle" abort → 0s removed. Pre-snapping to the same
-        // grid the razor uses makes the cut land exactly on the requested boundary.
-        const TICKS_PER_SECOND = 254016000000;
-        const tpf = parseFloat(rd.ticksPerFrame ?? "0");
-        const snapToFrame = (sec: number): number =>
-          tpf > 0 && Number.isFinite(sec)
-            ? (Math.round((sec * TICKS_PER_SECOND) / tpf) * tpf) / TICKS_PER_SECOND
-            : sec;
-        const cutRanges: Array<{ start: number; end: number; duration: number; sourceStart: number; sourceEnd: number }> = [];
-        let skippedTiny = 0;
-        for (const s of silences) {
-          const s0 = Math.max(s.start, rd.inPoint);
-          const s1 = Math.min(s.end, rd.outPoint);
-          if (s1 <= s0) continue;
-          const tStart = snapToFrame(rd.startSeconds + (s0 - rd.inPoint) / ratio);
-          const tEnd = snapToFrame(rd.startSeconds + (s1 - rd.inPoint) / ratio);
-          if (tEnd - tStart < 0.04) { skippedTiny++; continue; } // < ~1 frame; ripple would reject
-          cutRanges.push({ start: round(tStart), end: round(tEnd), duration: round(tEnd - tStart), sourceStart: round(s0), sourceEnd: round(s1) });
-        }
-        // ripple_delete_range requires LATEST-FIRST ordering so earlier timecodes
-        // don't shift under us. Sort descending by start.
-        cutRanges.sort((a, b) => b.start - a.start);
-        const totalCutSeconds = round(cutRanges.reduce((acc, c) => acc + c.duration, 0));
+        const snap = makeSnap(rd.ticksPerFrame);
+        const { cutRanges, skippedTiny } = mapSourceRangesToTimeline(rd, ratio, snap, silences);
+        const totalCutSeconds = round3(cutRanges.reduce((acc, c) => acc + c.duration, 0));
 
         const base = {
-          clip: rd.clipName,
-          sequence: rd.sequenceName,
-          mediaPath: rd.mediaPath,
-          trackType,
-          clipTimeline: { start: round(rd.startSeconds), end: round(rd.endSeconds) },
-          clipSource: { in: round(rd.inPoint), out: round(rd.outPoint) },
-          speedRatio: round(ratio),
-          speedChanged,
+          clip: rd.clipName, sequence: rd.sequenceName, mediaPath: rd.mediaPath, trackType,
+          clipTimeline: { start: round3(rd.startSeconds), end: round3(rd.endSeconds) },
+          clipSource: { in: round3(rd.inPoint), out: round3(rd.outPoint) },
+          speedRatio: round3(ratio), speedChanged,
           sidecar: { port: ens.port, version: ens.version, spawned: ens.spawned, ffmpegCmd: job.ffmpegCmd },
-          detectedSilences: silences.length,
-          skippedTinyRanges: skippedTiny,
-          cutRanges,
-          totalCutSeconds,
+          detectedSilences: silences.length, skippedTinyRanges: skippedTiny, cutRanges, totalCutSeconds,
         };
 
         if (dryRun) {
-          return {
-            success: true,
-            data: {
-              dryRun: true,
-              ...base,
-              note: `DRY RUN — nothing was modified. ${cutRanges.length} cut range(s) totalling ${totalCutSeconds}s would be ripple-deleted (track_type='${trackType}'). Re-run with dry_run:false to apply.${speedChanged ? " ⚠️ Clip speed ≠ 100% — mapping used the source/timeline duration ratio; verify the cuts on a SANDBOX." : ""}`,
-            },
-          };
+          return { success: true, data: { dryRun: true, ...base, note: `DRY RUN — nothing modified. ${cutRanges.length} cut range(s) totalling ${totalCutSeconds}s would be ripple-deleted (track_type='${trackType}'). Re-run dry_run:false to apply.${speedChanged ? " ⚠️ Clip speed ≠ 100% — verify on a SANDBOX." : ""}` } };
+        }
+        if (cutRanges.length === 0) return { success: true, data: { dryRun: false, ...base, applied: 0, note: "No silence ranges to cut." } };
+
+        const ap = await applyTimelineCuts(bridgeOptions, cutRanges, trackType);
+        return {
+          success: true,
+          data: {
+            dryRun: false, ...base, applied: ap.appliedCount, rangesAttempted: ap.results.length,
+            actuallyRemovedSeconds: ap.actuallyRemovedSeconds, plannedCutSeconds: totalCutSeconds,
+            syncIntegrity: ap.syncIntegrity, anyAborted: ap.anyAborted, results: ap.results,
+            note: `Removed ${ap.actuallyRemovedSeconds}s across ${ap.appliedCount}/${ap.results.length} range(s) (planned ${totalCutSeconds}s).${ap.anyAborted ? " ⚠️ A range aborted (locked track / straddle) — inspect results[] and Ctrl+Z if needed." : ""}${!ap.syncIntegrity ? " ⚠️ syncIntegrity:false — tracks may be desynced; undo and retry." : ""}`,
+          },
+        };
+      },
+    },
+
+    transcribe_local: {
+      description:
+        "Transcribe a clip's (or a file's) audio to text with WORD-LEVEL timestamps via the local engine sidecar (faster-whisper, no cloud). Unblocks the transcript dead-end on Premiere 26.2.2 (the host transcript API is read-only/zombie) by generating the transcript OURSELVES. Returns an SRT + segments + words (source-media seconds). " +
+        "Two modes: pass `clip_id` (resolves the clip's source file; by default transcribes only the clip's used in→out range) OR `media_path` (transcribe any file directly — no Premiere call). Read-only / non-destructive. Write the SRT to `output_srt_path` to then `import_captions` it, or burn it in. " +
+        "First run downloads the Whisper model from Hugging Face (tiny ~75MB, base ~140MB). Requires the sidecar venv with faster-whisper (in requirements.txt).",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          clip_id: { type: "string", description: "Node ID of a timeline clip on the ACTIVE sequence. Either this or media_path is required." },
+          media_path: { type: "string", description: "Absolute path to a media file to transcribe directly (no Premiere call). Used if clip_id is omitted." },
+          model: { type: "string", description: "Whisper model: tiny|base|small|medium|large-v3 (append .en for English-only, e.g. base.en). Default 'base'." },
+          language: { type: "string", description: "Force a language code (e.g. 'en', 'vi'). Omit to autodetect." },
+          output_srt_path: { type: "string", description: "Absolute path to write the SRT to (e.g. /tmp/clip.srt). If omitted, the SRT is returned inline only." },
+          whole_clip_source: { type: "boolean", description: "clip_id mode only: if true, transcribe the WHOLE source file instead of just the clip's used in→out range. Default false." },
+          word_timestamps: { type: "boolean", description: "Include per-word timestamps (default true). Needed for cut_filler_words_local." },
+        },
+      },
+      handler: async (args: { clip_id?: string; media_path?: string; model?: string; language?: string; output_srt_path?: string; whole_clip_source?: boolean; word_timestamps?: boolean }) => {
+        if (!args.clip_id && !args.media_path) return { success: false, error: "Provide clip_id (a timeline clip) or media_path (a file)." };
+
+        let path = args.media_path ?? "";
+        let rangeStart: number | null = null;
+        let rangeEnd: number | null = null;
+        let clipInfo: Record<string, unknown> | null = null;
+        if (args.clip_id) {
+          const resolved = await resolveClipForSidecar(bridgeOptions, args.clip_id);
+          if (!resolved.ok) return resolved.result;
+          path = resolved.rd.mediaPath;
+          clipInfo = { clip: resolved.rd.clipName, sequence: resolved.rd.sequenceName };
+          if (!args.whole_clip_source) { rangeStart = resolved.rd.inPoint; rangeEnd = resolved.rd.outPoint; }
         }
 
-        if (cutRanges.length === 0) {
-          return { success: true, data: { dryRun: false, ...base, applied: 0, note: "No silence ranges to cut." } };
-        }
+        const ens = await ensureSidecar();
+        if (!ens.ok || ens.port === undefined) return { success: false, error: `Engine sidecar unavailable: ${ens.error ?? "unknown"}` };
+        let job: Record<string, unknown>;
+        try {
+          job = await runJob(ens.port, "transcribe", {
+            path, model: args.model ?? "base", language: args.language ?? null,
+            word_timestamps: args.word_timestamps !== false,
+            range_start: rangeStart, range_end: rangeEnd,
+          }, { timeoutMs: 600000 }); // transcription can take minutes
+        } catch (e) { return { success: false, error: e instanceof Error ? e.message : String(e) }; }
 
-        // 4) Apply each cut LATEST-FIRST via the verified ripple_delete_range.
-        const ripple = getAdvancedTools(bridgeOptions).ripple_delete_range;
-        const results: Array<Record<string, unknown>> = [];
-        let syncIntegrity = true;
-        let anyAborted = false;
-        let actuallyRemovedSeconds = 0;
-        let appliedCount = 0;
-        for (const range of cutRanges) {
-          const res = await ripple.handler({ start_seconds: range.start, end_seconds: range.end, track_type: trackType });
-          const data = (res.data ?? {}) as Record<string, unknown>;
-          if (data.syncIntegrity === false) syncIntegrity = false;
-          const aborted = data.aborted === true; // the REAL abort signal (locked track / straddle)
-          if (aborted) anyAborted = true;
-          const reallyRemoved = res.success && data.removed === true && !aborted;
-          if (reallyRemoved) { actuallyRemovedSeconds += range.duration; appliedCount++; }
-          results.push({ range: { start: range.start, end: range.end }, success: res.success, removed: data.removed, aborted: data.aborted, syncIntegrity: data.syncIntegrity, error: res.error });
+        const segments = (job.segments as Array<unknown>) ?? [];
+        const words = (job.words as Array<unknown>) ?? [];
+        const srt = (job.srt as string) ?? "";
+
+        let srtPath: string | undefined;
+        if (args.output_srt_path) {
+          try {
+            const { writeFileSync } = await import("node:fs");
+            writeFileSync(args.output_srt_path, srt, "utf-8");
+            srtPath = args.output_srt_path;
+          } catch (e) { return { success: false, error: `Transcribed OK but failed to write SRT to ${args.output_srt_path}: ${e instanceof Error ? e.message : String(e)}` }; }
         }
-        actuallyRemovedSeconds = round(actuallyRemovedSeconds);
 
         return {
           success: true,
           data: {
-            dryRun: false,
-            ...base,
-            applied: appliedCount,
-            rangesAttempted: results.length,
-            actuallyRemovedSeconds,
-            plannedCutSeconds: totalCutSeconds,
-            syncIntegrity,
-            anyAborted,
-            results,
-            note: `Removed ${actuallyRemovedSeconds}s across ${appliedCount}/${results.length} range(s) (planned ${totalCutSeconds}s).${anyAborted ? " ⚠️ At least one range aborted (locked track / clip straddle) — inspect results[] and Ctrl+Z if needed." : ""}${!syncIntegrity ? " ⚠️ A downstream move failed read-back (syncIntegrity:false) — tracks may be desynced; undo and retry." : ""}`,
+            ...(clipInfo ?? {}), mediaPath: path,
+            language: job.language, languageProbability: job.languageProbability, duration: job.duration, model: job.model,
+            segmentCount: segments.length, wordCount: words.length,
+            range: rangeStart !== null ? { start: round3(rangeStart), end: round3(rangeEnd ?? 0) } : null,
+            srtPath, srt, segments, words,
+            note: `Transcribed ${segments.length} segment(s) / ${words.length} word(s) [${job.language}] with model '${job.model}'. Timestamps are SOURCE-MEDIA seconds.${srtPath ? ` SRT written to ${srtPath} — import_captions it or burn it in.` : " Pass output_srt_path to write an .srt file."}`,
+          },
+        };
+      },
+    },
+
+    cut_filler_words_local: {
+      description:
+        "Cut filler words ('um', 'uh', 'er', …) from a clip: transcribes its audio with WORD-LEVEL timestamps via the sidecar (faster-whisper), matches filler tokens, maps them onto the timeline (speed-aware + frame-snapped) and ripple-deletes each LATEST-FIRST via the verified `ripple_delete_range` (keeps V/A in sync). " +
+        "SAFE BY DEFAULT: `dry_run` is TRUE — first call reports the matched words + cut ranges; re-run dry_run:false to apply. The DEFAULT filler set is conservative (um/uh/er/ah/mm/hmm and variants only — NO real-word risk). Add discourse markers (like, basically, you-know) via `filler_words` at your own risk; only SINGLE-TOKEN words are matched (multi-word phrases not yet supported). Operates per single clip on the ACTIVE sequence. Requires the sidecar venv with faster-whisper.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          clip_id: { type: "string", description: "Node ID of the timeline clip on the ACTIVE sequence." },
+          dry_run: { type: "boolean", description: "If true (DEFAULT), only report matched words + cut ranges. Pass false to ripple-delete." },
+          filler_words: { type: "array", description: "Override the filler set (single tokens, case/punct-insensitive). Default: um/uh/uhh/umm/uhm/er/erm/ah/mm/hmm/mhm/mmhmm." },
+          track_type: { type: "string", enum: ["both", "video", "audio"], description: "Track types to cut (default 'both' to keep linked V+A in sync)." },
+          model: { type: "string", description: "Whisper model (default 'base'; use 'small'/'medium' for better word boundaries)." },
+          language: { type: "string", description: "Force a language code (e.g. 'en'). Omit to autodetect." },
+          padding: { type: "number", description: "Seconds to extend each side of a filler word before cutting (default 0.02, source seconds)." },
+          merge_gap: { type: "number", description: "Merge filler cuts closer than this (default 0.12, source seconds)." },
+        },
+        required: ["clip_id"],
+      },
+      handler: async (args: { clip_id: string; dry_run?: boolean; filler_words?: string[]; track_type?: string; model?: string; language?: string; padding?: number; merge_gap?: number }) => {
+        if (!args.clip_id) return { success: false, error: "clip_id is required — a clip on the ACTIVE sequence." };
+        const dryRun = args.dry_run !== false;
+        const trackType = args.track_type === "video" || args.track_type === "audio" ? args.track_type : "both";
+        const padding = args.padding ?? 0.02;
+        const mergeGap = args.merge_gap ?? 0.12;
+        const fillerSet = new Set((args.filler_words && args.filler_words.length ? args.filler_words : DEFAULT_FILLERS).map(normWord).filter(Boolean));
+
+        const resolved = await resolveClipForSidecar(bridgeOptions, args.clip_id);
+        if (!resolved.ok) return resolved.result;
+        const { rd, ratio, speedChanged } = resolved;
+
+        const ens = await ensureSidecar();
+        if (!ens.ok || ens.port === undefined) return { success: false, error: `Engine sidecar unavailable: ${ens.error ?? "unknown"}` };
+        let job: Record<string, unknown>;
+        try {
+          job = await runJob(ens.port, "transcribe", {
+            path: rd.mediaPath, model: args.model ?? "base", language: args.language ?? null,
+            word_timestamps: true, range_start: rd.inPoint, range_end: rd.outPoint,
+          }, { timeoutMs: 600000 });
+        } catch (e) { return { success: false, error: e instanceof Error ? e.message : String(e) }; }
+
+        const words = (job.words as Array<{ start: number; end: number; word: string }>) ?? [];
+        const matched = words.filter((w) => fillerSet.has(normWord(w.word)));
+        const rawRanges: SourceRange[] = matched.map((w) => ({ start: w.start - padding, end: w.end + padding, label: w.word.trim() }));
+        const mergedRanges = mergeSourceRanges(rawRanges, mergeGap);
+        const snap = makeSnap(rd.ticksPerFrame);
+        const { cutRanges, skippedTiny } = mapSourceRangesToTimeline(rd, ratio, snap, mergedRanges);
+        const totalCutSeconds = round3(cutRanges.reduce((acc, c) => acc + c.duration, 0));
+
+        const base = {
+          clip: rd.clipName, sequence: rd.sequenceName, mediaPath: rd.mediaPath, trackType,
+          language: job.language, model: job.model,
+          speedRatio: round3(ratio), speedChanged,
+          sidecar: { port: ens.port, version: ens.version, spawned: ens.spawned },
+          fillerSet: Array.from(fillerSet),
+          matchedWords: matched.map((w) => ({ word: w.word.trim(), sourceStart: round3(w.start), sourceEnd: round3(w.end) })),
+          wordsTranscribed: words.length, fillersMatched: matched.length, skippedTinyRanges: skippedTiny,
+          cutRanges, totalCutSeconds,
+        };
+
+        if (dryRun) {
+          return { success: true, data: { dryRun: true, ...base, note: `DRY RUN — nothing modified. Matched ${matched.length} filler(s) of ${words.length} words → ${cutRanges.length} cut range(s) totalling ${totalCutSeconds}s (track_type='${trackType}'). Re-run dry_run:false to apply.${speedChanged ? " ⚠️ Clip speed ≠ 100%." : ""}` } };
+        }
+        if (cutRanges.length === 0) return { success: true, data: { dryRun: false, ...base, applied: 0, note: `No filler words matched (of ${words.length} transcribed).` } };
+
+        const ap = await applyTimelineCuts(bridgeOptions, cutRanges, trackType);
+        return {
+          success: true,
+          data: {
+            dryRun: false, ...base, applied: ap.appliedCount, rangesAttempted: ap.results.length,
+            actuallyRemovedSeconds: ap.actuallyRemovedSeconds, plannedCutSeconds: totalCutSeconds,
+            syncIntegrity: ap.syncIntegrity, anyAborted: ap.anyAborted, results: ap.results,
+            note: `Removed ${ap.actuallyRemovedSeconds}s of fillers across ${ap.appliedCount}/${ap.results.length} range(s).${ap.anyAborted ? " ⚠️ A range aborted — inspect results[] and Ctrl+Z if needed." : ""}${!ap.syncIntegrity ? " ⚠️ syncIntegrity:false — undo and retry." : ""}`,
           },
         };
       },
