@@ -185,6 +185,7 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           // if any targeted track can't be rippled cleanly. The only mutation in this phase
           // is razoring (adds cut points — no data loss, undoable).
           var plan = [], abortReasons = [], lockedSkipped = 0, trackResults = [];
+          var effDelta = null; // actual lifted span (the QE razor may land ~1 frame off the request)
 
           for (var p = 0; p < pairs.length; p++) {
             var pr = pairs[p];
@@ -203,18 +204,37 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
             var rS = razorAt(pr.qe, pr.dom, startTicks);
             var rE = razorAt(pr.qe, pr.dom, endTicks);
 
-            // Classify by half-open membership using a half-frame slack. A clip that is
-            // neither fully-inside nor purely upstream/downstream STRADDLES a boundary =>
-            // razor failed there => unsafe to proceed (would lift a clip that extends past
-            // the range, i.e. delete wanted content).
+            // Re-anchor to where the razor ACTUALLY cut. The QE razor snaps the cut to the
+            // CLIP's frame grid, which can differ from the requested tick by ~1+ frame (most
+            // visibly when the clip's fps ≠ the sequence fps — e.g. a 30fps insert on a 59.94
+            // timeline). Classifying against the REQUESTED startTicks/endTicks with only a
+            // half-frame slack then mis-reads the real (clean) cut as a "straddle" and aborts
+            // the whole ripple (Sprint-1 verify bug). Snap to the clip edges nearest the
+            // requested boundaries (within a few-frame window) and classify against THOSE.
+            var wtol = (ticksPerFrame > 0) ? ticksPerFrame * 3 : 15000000; // ~3-frame search window
+            var aStart = startTicks, aEnd = endTicks, dS = wtol + 1, dE = wtol + 1;
+            for (var bi = 0; bi < pr.dom.clips.numItems; bi++) {
+              var be = [parseFloat(pr.dom.clips[bi].start.ticks), parseFloat(pr.dom.clips[bi].end.ticks)];
+              for (var ek = 0; ek < 2; ek++) {
+                var d1 = Math.abs(be[ek] - startTicks);
+                if (d1 <= wtol && d1 < dS) { dS = d1; aStart = be[ek]; }
+                var d2 = Math.abs(be[ek] - endTicks);
+                if (d2 <= wtol && d2 < dE) { dE = d2; aEnd = be[ek]; }
+              }
+            }
+
+            // Classify by half-open membership against the ACTUAL cut edges (half-frame slack).
+            // A clip neither fully-inside nor purely upstream/downstream STRADDLES => the razor
+            // genuinely no-opped (the clip spans well past the range) => unsafe (would delete
+            // wanted content) => abort.
             var middles = [], downs = [], straddle = null;
             for (var ci = 0; ci < pr.dom.clips.numItems; ci++) {
               var cl = pr.dom.clips[ci];
               var cs = parseFloat(cl.start.ticks);
               var ce = parseFloat(cl.end.ticks);
-              var fullyInside = (cs >= startTicks - htol && ce <= endTicks + htol);
-              var isUpstream = (ce <= startTicks + htol);
-              var isDownstream = (cs >= endTicks - htol);
+              var fullyInside = (cs >= aStart - htol && ce <= aEnd + htol);
+              var isUpstream = (ce <= aStart + htol);
+              var isDownstream = (cs >= aEnd - htol);
               if (fullyInside) middles.push({ nodeId: String(cl.nodeId) });
               else if (isUpstream) { /* untouched */ }
               else if (isDownstream) downs.push({ nodeId: String(cl.nodeId), os: cs });
@@ -224,6 +244,11 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
               abortReasons.push((pr.type) + " track " + pr.index + " has a clip straddling a boundary after razor (razor no-op?) — '" + straddle.name + "' [" + straddle.startSeconds + "," + straddle.endSeconds + "]. Aborted to avoid deleting wanted content.");
               continue;
             }
+            // Record the actual lifted span (the QE razor may land ~1 frame off the request, so
+            // the real gap can differ from endTicks-startTicks by a frame). For linked A/V from
+            // the same source every track's span is identical → all tracks ripple by the same
+            // amount → stays in sync. Use the first content track's span as the global delta.
+            if (middles.length > 0 && (aEnd - aStart) > 0 && effDelta === null) effDelta = aEnd - aStart;
             downs.sort(function (a, b) { return a.os - b.os; }); // left-to-right
             plan.push({ pr: pr, middles: middles, downs: downs, rS: rS, rE: rE });
           }
@@ -239,6 +264,12 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
               note: "Aborted before any lift/move to keep tracks in sync — no clips were deleted or shifted. Razor cut-points may have been added (harmless; Ctrl+Z to revert)."
             });
           }
+
+          // Ripple by the ACTUAL lifted span, not the requested width — the QE razor can land
+          // ~1 frame off the request (clip-fps grid), making the real gap differ by a frame.
+          // effDelta is uniform across tracks (same-source linked A/V razor identically) so all
+          // tracks still shift by the same amount → no desync.
+          if (effDelta !== null && effDelta > 0) delta = Math.round(effDelta);
 
           // ===== PHASE B: mutate (all targeted tracks validated clean) =====
           var clipsDeleted = 0, clipsShifted = 0, shiftFailures = [];
@@ -1331,7 +1362,8 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
 
     overwrite_clip: {
       description: "Overwrite a project item onto the timeline (replaces existing clips at the insertion point). " +
-        "v1.2.56: optional `cleanup_auto_linked_audio` (CVP-port) — when `audio_track_index=-1` (video-only intent), Premiere may still auto-create a linked audio clip; pass `true` to scan ±0.15s window and remove auto-linked audio matching the source's projectItem.nodeId.",
+        "v1.2.56: optional `cleanup_auto_linked_audio` (CVP-port) — when `audio_track_index=-1` (video-only intent), Premiere may still auto-create a linked audio clip; pass `true` to scan ±0.15s window and remove auto-linked audio matching the source's projectItem.nodeId. " +
+        "v1.2.83 (WS-0 A2): the inverse guard `cleanup_auto_linked_video` — when `track_index=-1` (AUDIO-ONLY intent, e.g. dropping a music/VO bed without its video) Premiere may auto-create a linked VIDEO clip on V1; pass `true` to scan ±0.15s and remove the spurious video clip matching the source nodeId (field-note #3, bug SOF-2026-00678).",
       parameters: {
         type: "object" as const,
         properties: {
@@ -1345,7 +1377,7 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           },
           track_index: {
             type: "number",
-            description: "Video track index (0-based, default: 0)",
+            description: "Video track index (0-based, default: 0). Pass -1 for audio-only.",
           },
           audio_track_index: {
             type: "number",
@@ -1355,14 +1387,19 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
             type: "boolean",
             description: "If true AND audio_track_index=-1, scan ±0.15s window and remove auto-linked audio matching source nodeId (CVP pattern). Default false.",
           },
+          cleanup_auto_linked_video: {
+            type: "boolean",
+            description: "If true AND track_index=-1 (audio-only overwrite), scan ±0.15s window across all video tracks and remove any auto-linked video clip matching the source nodeId (WS-0 A2). Default false.",
+          },
         },
         required: ["item_id"],
       },
-      handler: async (args: { item_id: string; start_seconds?: number; track_index?: number; audio_track_index?: number; cleanup_auto_linked_audio?: boolean }) => {
+      handler: async (args: { item_id: string; start_seconds?: number; track_index?: number; audio_track_index?: number; cleanup_auto_linked_audio?: boolean; cleanup_auto_linked_video?: boolean }) => {
         const startSeconds = args.start_seconds ?? 0;
         const trackIndex = args.track_index ?? 0;
         const audioTrackIndex = args.audio_track_index ?? 0;
         const cleanup = args.cleanup_auto_linked_audio === true && audioTrackIndex === -1;
+        const cleanupVideo = args.cleanup_auto_linked_video === true && trackIndex === -1;
 
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
@@ -1376,13 +1413,16 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           seq.overwriteClip(item, startTicks, ${trackIndex}, ${audioTrackIndex});
 
           var cleanupResult = ${cleanup ? "__removeAutoLinkedAudio(seq, sourceNodeId, startTicks, 0.15)" : "null"};
+          var cleanupVideoResult = ${cleanupVideo ? "__removeAutoLinkedVideo(seq, sourceNodeId, startTicks, 0.15)" : "null"};
 
           return __result({
             overwritten: true,
             item: item.name,
             trackIndex: ${trackIndex},
+            audioTrackIndex: ${audioTrackIndex},
             startSeconds: ${startSeconds},
-            autoLinkedAudioCleanup: cleanupResult
+            autoLinkedAudioCleanup: cleanupResult,
+            autoLinkedVideoCleanup: cleanupVideoResult
           });
         `);
         return sendCommand(script, bridgeOptions);

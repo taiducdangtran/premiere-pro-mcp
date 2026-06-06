@@ -1,0 +1,4 @@
+# Premiere MCP Engine Sidecar — Sprint 1 (WS-2)
+# Whisper / pydub / demucs are added in Sprint 2 (transcribe_local).
+fastapi>=0.110
+uvicorn[standard]>=0.29

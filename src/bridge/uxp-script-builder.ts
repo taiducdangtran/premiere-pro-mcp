@@ -105,6 +105,16 @@ export function buildUxpScript(code: string): string {
     });
     return ok;
   };
+  // WS-0 A4 (v1.2.83): UXP twin of the ES3 __verifyMutation zombie-guard (D6).
+  // UXP transactions report ok:true even when the action no-ops (the transcript-
+  // import zombie is the canonical case). Snapshot a signal before, read it after,
+  // and assert the predicate so a no-op surfaces as verified:false. Never throws.
+  const __verifyMutation = (before, after, predicate) => {
+    let ok = false;
+    try { ok = !!predicate(before, after); } catch (e) { ok = false; }
+    const delta = (typeof before === "number" && typeof after === "number") ? after - before : null;
+    return { verified: ok, before, after, delta };
+  };
   try {
 ${code}
   } catch (e) {

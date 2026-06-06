@@ -32,6 +32,12 @@ npm-debug.log*
 # Temp bridge files (runtime)
 *.jsx.response.json
 
+# Engine sidecar (WS-2) — Python virtualenv + bytecode + downloaded ASR models
+sidecar/.venv/
+sidecar/**/__pycache__/
+*.pyc
+sidecar/models/
+
 # Claude Code per-machine settings (skills/ in .claude/ is committed; settings.local.json is user-specific)
 .claude/settings.local.json
 

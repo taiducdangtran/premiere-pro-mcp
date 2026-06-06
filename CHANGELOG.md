@@ -4,6 +4,51 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.85] - 2026-06-06 — Gate 4 deeper fix: ripple_delete_range re-anchors to the actual razor cut
+
+Live re-verify of 1.2.84 showed `remove_silence_local` still aborted: the frame-snap (1.2.84) was necessary but not sufficient. Root cause is in the **`ripple_delete_range`** primitive.
+
+### Fixed
+
+- **`ripple_delete_range` mis-read clean cuts as "straddle" → aborted** ([src/tools/advanced.ts](src/tools/advanced.ts)) — the QE razor snaps each cut to the **clip's own frame grid**, which can differ from the requested tick by ~1+ frame (most visibly when a clip's fps ≠ the sequence fps, e.g. a 30fps insert on a 59.94 timeline — verified: razor landed 2 sequence-frames off). PHASE-A then classified clips against the *requested* `startTicks`/`endTicks` with only half-frame tolerance, so the real (clean) cut looked like a straddle and the whole op aborted (`removed:false, aborted:true`). Now PHASE A **re-anchors to where the razor actually cut** (the clip edges nearest the requested boundaries, within a ~3-frame window) and classifies against those; the ripple distance uses the **actual lifted span** (`effDelta`), which is identical across same-source linked A/V tracks → stays in sync. The straddle guard still fires for a genuine razor no-op (clip spanning well past the range).
+
+## [1.2.84] - 2026-06-06 — Sprint 1 verify-gate fixes (trim extend-guard + remove_silence frame-snap)
+
+Two fixes from the live verify-gate run on host **26.2.2** (SANDBOX). Gate 3 (`overwrite_clip` `cleanup_auto_linked_video`) passed as shipped; Gates 2 and 4 failed and are fixed here.
+
+### Fixed
+
+- **`trim_clip` extend-guard verified the wrong signal** ([src/tools/timeline.ts](src/tools/timeline.ts)) — on 26.2.2 `TrackItem.setOutPoint` is **removed** (`typeof === "undefined"`), so the trim falls back to `clip.outPoint = ticks` (direct assignment), which moves the source-out **property** to any value (even past source) **without resizing the timeline clip**. The v1.2.83 guard verified `clip.outPoint.ticks` moved — a phantom check that always passes → fake `trimmed:true` on an extend (the exact `[SOF-2026-00678]` bug it was meant to catch). The guard now gates on **timeline geometry** (`clip.end` / `clip.duration` growth) instead: an extend that doesn't lengthen the clip returns `extendApplied:false` + honest error. A new `appliedToTimeline` flag + `timelineUnchangedWarning` also disclose the phantom case on the SHORTEN path (the property moves but the clip doesn't), so no trim silently fakes success.
+- **`remove_silence_local` aborted every cut on a frame-grid mismatch** ([src/tools/sidecar.ts](src/tools/sidecar.ts)) — it passed the sidecar's raw silence seconds (e.g. `224.057`) to `ripple_delete_range`, which snaps its razor to the sequence frame grid (`224.074`) but then runs a PHASE-A straddle check comparing the snapped cut against the un-snapped request with only half-frame tolerance → spurious "straddle" abort, `0s` removed (honestly reported via `anyAborted`/`syncIntegrity:false`, but nothing cut). The mapping now **pre-snaps cut boundaries to the sequence frame grid** (`Sequence.timebase` ticks-per-frame), so the razor lands exactly on the requested boundary. The `ripple_delete_range` primitive itself was verified sync-perfect (V/A identical) when handed frame-aligned bounds.
+
+## [1.2.83] - 2026-06-05 — Hybrid Plugin **Sprint 1**: WS-0 Adobe hygiene + WS-2 Engine Sidecar skeleton (audio-cut)
+
+Tool count **479** (+2). First build toward the **Hybrid Plugin** architecture ([docs/plans/ROADMAP.md](docs/plans/ROADMAP.md)) — two parallel tracks (decision D8). Track B's Python sidecar is **live-verified standalone** (health + audio_cut on a generated clip); the Premiere-touching parts carry an explicit **VERIFY-GATE PENDING** until the tester runs them on a SANDBOX against host 26.2.2.
+
+### Added — Track A (WS-0 hygiene, CEP/ExtendScript)
+
+- **`bridge_status`** ([src/tools/health.ts](src/tools/health.ts)) — probes BOTH runtime bridges (CEP file-bridge + UXP Executor panel) in PARALLEL with a short per-probe timeout (default 4000ms), so a not-Started panel is reported in ~seconds instead of hanging the full 30s. Use it first when a `uxp_*` tool times out. Read-only.
+- **`__verifyMutation(before, after, predicate)`** — shared zombie-guard primitive (D6) added to BOTH script builders ([script-builder.ts](src/bridge/script-builder.ts) ES3 + [uxp-script-builder.ts](src/bridge/uxp-script-builder.ts) modern-JS). Never throws; returns `{verified, before, after, delta}` so a no-op surfaces as `verified:false` instead of a fake success.
+- **`__removeAutoLinkedVideo`** (ES3 helper) — inverse of the existing `__removeAutoLinkedAudio`; wired into **`overwrite_clip`** as opt-in `cleanup_auto_linked_video` (fires only on an AUDIO-ONLY overwrite, `track_index=-1`) to remove the spurious linked V1 clip Premiere can auto-create (field-note #3, bug `[SOF-2026-00678]`).
+
+### Changed — Track A
+
+- **`trim_clip` extend-guard** ([src/tools/timeline.ts](src/tools/timeline.ts)) — EXTENDING a clip's out-point past its current trimmed length silently no-ops on 26.2.2 (`setOutPoint` returns no error, the clip never grows), and the old tool reported `trimmed:true` anyway. Now read-back detects the silent no-op (source out-point didn't move on an extend request) and returns an **honest error** with a route to `three_point_edit`/`overwrite_clip`. Shorten behaviour unchanged.
+
+### Added — Track B (WS-2 Engine Sidecar — compute outside Premiere, write back via verified tools)
+
+- **`remove_silence_local`** ([src/tools/sidecar.ts](src/tools/sidecar.ts)) — auto rough-cut: resolves a clip's source media + timeline mapping (CEP), sends the file to the local sidecar for ffmpeg `silencedetect`, maps the silences onto the timeline (speed-aware via the source/timeline duration ratio), and ripple-deletes them LATEST-FIRST through the verified `ripple_delete_range`. **`dry_run` defaults TRUE** — first call only reports the cut ranges; pass `dry_run:false` to apply.
+- **`sidecar/`** — Python FastAPI service ([app.py](sidecar/app.py) + [engines/audio_cut.py](sidecar/engines/audio_cut.py)): port autodiscovery 5679–5689, SQLite job queue + background worker, `/health` · `POST /jobs` · `GET /jobs/{id}` · SSE `/stream/{id}`, lifecycle file `/tmp/premiere-mcp-sidecar/sidecar.json`. The sidecar **never touches the timeline** — it only computes and returns segments.
+- **`src/bridge/sidecar-bridge.ts`** — find-or-spawn the sidecar (prefers `sidecar/.venv/bin/python3`), poll `/health` for readiness, kill-on-exit; `runJob` submits + polls a job. Registered in [src/server.ts](src/server.ts).
+
+### Verify-gate (Sprint 1 "done" = these pass live on the tester's host)
+
+1. `bridge_status` reports correct LIVE/DOWN for each panel (stop one, re-probe).
+2. `trim_clip` extend on a SANDBOX audio clip → honest error (no fake success); shorten still works.
+3. `overwrite_clip` audio-only (`track_index:-1`, `cleanup_auto_linked_video:true`) → no stray V1 clip.
+4. `remove_silence_local dry_run:true` → sane cut ranges on a SANDBOX clip; `dry_run:false` → cuts land, V/A stay in sync.
+5. After building `dist/`, **Reconnect MCP** + `ping` to confirm `mcpServerVersion: 1.2.83` before any tool-level PASS.
+
 ## [1.2.82] - 2026-06-05 — UXP audio effects: `uxp_apply_audio_effect` (CEP's is a zombie on 26.2.2) + `uxp_list_audio_effects`
 
 Tool count **477** (+2). Second UXP capability after transcript. Live-probed both remaining candidates (audio-fx, caption track-level) before building — only audio-fx turned out to be a real, buildable gap.

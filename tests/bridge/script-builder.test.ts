@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { buildScript, escapeForExtendScript, buildToolScript } from "../../src/bridge/script-builder.js";
+import { buildUxpScript } from "../../src/bridge/uxp-script-builder.js";
 
 describe("buildScript", () => {
   it("wraps code in an IIFE with try/catch", () => {
@@ -27,6 +28,9 @@ describe("buildScript", () => {
     expect(result).toContain("function __jsonStringify(obj)");
     expect(result).toContain("function __result(data)");
     expect(result).toContain("function __error(arg)");
+    // WS-0 v1.2.83 helpers.
+    expect(result).toContain("function __verifyMutation(before, after, predicate)");
+    expect(result).toContain("function __removeAutoLinkedVideo(seq, sourceProjItemNodeId, atTicks, toleranceSec)");
   });
 
   it("preserves multi-line code blocks", () => {
@@ -136,5 +140,22 @@ describe("generated script structure", () => {
     expect(result).toContain('if (typeof safe === "number"');
     expect(result).toContain("if (safe instanceof Array)");
     expect(result).toContain('if (typeof safe === "object")');
+  });
+});
+
+describe("buildUxpScript", () => {
+  it("wraps code in an async IIFE with try/catch", () => {
+    const result = buildUxpScript("return __result({ ok: true });");
+    expect(result).toContain("(async () => {");
+    expect(result).toContain('require("premierepro")');
+    expect(result).toContain("return __result({ ok: true });");
+    expect(result).toContain("} catch (e) {");
+  });
+
+  it("preloads the shared helpers incl. the v1.2.83 zombie-guard", () => {
+    const result = buildUxpScript("return __result({});");
+    expect(result).toContain("const getProject = async ()");
+    expect(result).toContain("const runTransaction = (project, label, build)");
+    expect(result).toContain("const __verifyMutation = (before, after, predicate)");
   });
 });

@@ -9,6 +9,14 @@ vi.mock("../../src/bridge/file-bridge.js", () => ({
   cleanupTempDir: vi.fn(),
 }));
 
+// Make the no-spawn guarantee EXPLICIT: never launch a real Python sidecar or hit
+// the network during unit tests, regardless of which args a handler is called with.
+vi.mock("../../src/bridge/sidecar-bridge.js", () => ({
+  ensureSidecar: vi.fn().mockResolvedValue({ ok: false, error: "mocked: sidecar not spawned in tests" }),
+  runJob: vi.fn().mockResolvedValue({ silences: [] }),
+  probeSidecar: vi.fn().mockResolvedValue({ alive: false, stateFile: "/tmp/premiere-mcp-sidecar/sidecar.json", note: "mocked" }),
+}));
+
 import { sendCommand, sendRawCommand } from "../../src/bridge/file-bridge.js";
 
 const mockedSendCommand = vi.mocked(sendCommand);
@@ -48,6 +56,7 @@ import { getProjectManagerTools } from "../../src/tools/project-manager.js";
 import { getGeneratorTools } from "../../src/tools/generators.js";
 import { getStockTools } from "../../src/tools/stock.js";
 import { getUxpTools } from "../../src/tools/uxp.js";
+import { getSidecarTools } from "../../src/tools/sidecar.js";
 
 interface ToolDef {
   description: string;
@@ -94,6 +103,7 @@ const ALL_MODULES: Array<{
   { name: "generators", getter: getGeneratorTools, minTools: 3 },
   { name: "stock", getter: getStockTools, minTools: 2 },
   { name: "uxp", getter: getUxpTools, minTools: 6 },
+  { name: "sidecar", getter: getSidecarTools, minTools: 1 },
 ];
 
 describe("Tool Module Structure", () => {
@@ -175,16 +185,16 @@ describe("Tool Module Structure", () => {
 });
 
 describe("Total Tool Count", () => {
-  it("all modules together have 477 tools", () => {
+  it("all modules together have 479 tools", () => {
     let total = 0;
     for (const mod of ALL_MODULES) {
       total += Object.keys(mod.getter(bridgeOptions)).length;
     }
-    expect(total).toBe(477);
+    expect(total).toBe(479);
   });
 
-  it("there are 31 modules", () => {
-    expect(ALL_MODULES.length).toBe(31);
+  it("there are 32 modules", () => {
+    expect(ALL_MODULES.length).toBe(32);
   });
 });
 

@@ -455,6 +455,49 @@ function __removeAutoLinkedAudio(seq, sourceProjItemNodeId, atTicks, toleranceSe
   return { removed: removed, scanned: scanned };
 }
 
+// WS-0 A2 (v1.2.83): mirror of __removeAutoLinkedAudio for the inverse hazard.
+// When a clip is overwritten with videoTrackIndex=-1 (AUDIO-ONLY intent), Premiere
+// can still auto-create a linked VIDEO clip on the nearest available video track
+// (field-note #3, bug [SOF-2026-00678] family). This scans a ±toleranceSec window
+// around the insert tick across ALL video tracks and removes any video TrackItem
+// whose projectItem.nodeId matches \`sourceProjItemNodeId\`. Same conservative
+// contract as the audio sibling: nodeId match only (no name fallback), descending
+// iteration so remove() doesn't shift indices we still need, idempotent (0 match =
+// 0 remove). Returns { removed, scanned }.
+function __removeAutoLinkedVideo(seq, sourceProjItemNodeId, atTicks, toleranceSec) {
+  if (!seq || !sourceProjItemNodeId) return { removed: 0, scanned: 0 };
+  var tolTicks = (typeof toleranceSec === "number" && toleranceSec > 0)
+    ? Math.round(toleranceSec * TICKS_PER_SECOND)
+    : Math.round(0.15 * TICKS_PER_SECOND);
+  var target = parseFloat(atTicks);
+  if (isNaN(target)) return { removed: 0, scanned: 0 };
+  var removed = 0, scanned = 0;
+  var vCount = 0;
+  try { vCount = seq.videoTracks.numTracks; } catch (eV) { return { removed: 0, scanned: 0 }; }
+  for (var t = 0; t < vCount; t++) {
+    var vTrack = null;
+    try { vTrack = seq.videoTracks[t]; } catch (eT) { continue; }
+    if (!vTrack || !vTrack.clips) continue;
+    var ccCount = 0;
+    try { ccCount = vTrack.clips.numItems; } catch (eC) { continue; }
+    for (var c = ccCount - 1; c >= 0; c--) {
+      var clip = null;
+      try { clip = vTrack.clips[c]; } catch (eCC) { continue; }
+      if (!clip) continue;
+      scanned++;
+      var startTicks = null;
+      try { startTicks = parseFloat(clip.start.ticks); } catch (eS) { continue; }
+      if (startTicks === null || Math.abs(startTicks - target) > tolTicks) continue;
+      var srcNodeId = null;
+      try { srcNodeId = clip.projectItem ? clip.projectItem.nodeId : null; } catch (eP) {}
+      if (srcNodeId === sourceProjItemNodeId) {
+        try { clip.remove(false, false); removed++; } catch (eR) {}
+      }
+    }
+  }
+  return { removed: removed, scanned: scanned };
+}
+
 // Map a Premiere ProjectItemType numeric value to a string label.
 // CLIP=1, BIN=2, ROOT=3, FILE=4. A type-1 item that isSequence() returns "sequence".
 function __projectItemType(item) {
@@ -832,6 +875,29 @@ function __error(arg) {
     };
   }
   return __jsonStringify(payload);
+}
+
+// WS-0 A4 (v1.2.83): shared zombie-guard primitive (D6). Adobe APIs routinely
+// return success while doing nothing (apply_audio_effect, createCaptionTrack,
+// exportFramePNG, transcript-import…). Every mutating tool should snapshot a
+// cheap signal BEFORE the mutation, the same signal AFTER, and pass both here
+// with a predicate that asserts the change actually landed. The helper never
+// throws (a predicate that errors counts as "not verified") and returns a small
+// record the tool can fold straight into its __result/__error payload — so a
+// no-op surfaces as verified:false instead of a fake success.
+//
+//   predicate(before, after) -> truthy when the mutation is real.
+// Canonical predicates (pass inline):
+//   component-count : function(b, a){ return a > b; }                  // chain grew
+//   property-delta  : function(b, a){ return Math.abs(a - b) > 0.001; } // value moved
+//   file-exists     : function(b, a){ return a === true; }             // wrote a file
+// Returns { verified: Boolean, before: <b>, after: <a>, delta: <a-b|null> }.
+function __verifyMutation(before, after, predicate) {
+  var ok = false;
+  try { ok = !!predicate(before, after); } catch (eVM) { ok = false; }
+  var delta = null;
+  if (typeof before === "number" && typeof after === "number") delta = after - before;
+  return { verified: ok, before: before, after: after, delta: delta };
 }
 
 // === End MCP Bridge Helpers ===

@@ -293,6 +293,15 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           var origInTicks = parseFloat(clip.inPoint.ticks);
           var origOutTicks = parseFloat(clip.outPoint.ticks);
           var origNodeId = clip.nodeId;
+          // Sprint-1 verify fix: capture TIMELINE geometry to detect phantom trims. On 26.2.2
+          // 'clip.setOutPoint' is REMOVED, so trim falls back to 'clip.outPoint = ticks' (direct
+          // assignment) which moves the source-out PROPERTY to any value WITHOUT resizing the
+          // timeline clip — clip.end/clip.duration never move. The property readback lies; the
+          // honest signal is clip.end / clip.duration.
+          var origEndTicks = 0, origDurTicks = 0, origStartTicks = 0;
+          try { origEndTicks = parseFloat(clip.end.ticks); } catch (eOE) {}
+          try { origDurTicks = parseFloat(clip.duration.ticks); } catch (eOD) {}
+          try { origStartTicks = parseFloat(clip.start.ticks); } catch (eOS) {}
 
           var setResults = {};
           var errors = [];
@@ -342,9 +351,82 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           setResults.outPointChanged = (Math.abs(parseFloat(clip.outPoint.ticks) - origOutTicks) > 1);
           ` : ""}
 
+          ${setOut ? `
+          // WS-0 A1 (v1.2.83; Sprint-1 verify fix): extend-guard for bug [SOF-2026-00678].
+          // EXTENDING a clip's out-point silently no-ops on Premiere 26.2.2 — 'setOutPoint' is
+          // REMOVED so the bridge falls back to 'clip.outPoint = ticks' (direct assignment),
+          // which moves the source-out PROPERTY to ANY value (even past source) WITHOUT growing
+          // the timeline clip. The old guard verified clip.outPoint.ticks moved — a PHANTOM check
+          // that always passes (the property accepts the value) → fake trimmed:true. The honest
+          // signal is whether the clip grew on the TIMELINE (clip.end / clip.duration). Gate on
+          // that: BLOCKED (didn't grow → honest-fail) vs CLAMPED (grew, but short of request → warn).
+          var __reqOut = ${args.new_out_seconds};
+          var __origOutSec = __ticksToSeconds(origOutTicks);
+          var __isExtend = (__reqOut > __origOutSec + 0.0005);
+          if (__isExtend) {
+            setResults.extendRequested = true;
+            var __endAfterTicks = origEndTicks, __durAfterTicks = origDurTicks;
+            try { __endAfterTicks = parseFloat(clip.end.ticks); } catch (eEnd) {}
+            try { __durAfterTicks = parseFloat(clip.duration.ticks); } catch (eDur) {}
+            try { setResults.timelineStartAfter = clip.start.seconds; } catch (eStart) {}
+            setResults.timelineEndBefore = __ticksToSeconds(origEndTicks);
+            setResults.timelineEndAfter = __ticksToSeconds(__endAfterTicks);
+            // Did the clip actually GROW on the timeline? (end OR duration up > 1 tick.)
+            var __grewTicks = Math.max(__endAfterTicks - origEndTicks, __durAfterTicks - origDurTicks);
+            var __timelineGrew = (__grewTicks > 1);
+            setResults.timelineGrewSeconds = __ticksToSeconds(__grewTicks > 0 ? __grewTicks : 0);
+            setResults.outPointVerified = __timelineGrew; // honest: did the CLIP grow, not the property
+            if (!__timelineGrew) {
+              // BLOCKED extend — the timeline clip did not lengthen. The source-out property may
+              // read the new value, but on 26.2.2 that is a phantom (setOutPoint removed; direct
+              // assignment doesn't resize the timeline clip). Honest-fail. If an in-point trim
+              // landed in THIS SAME call, disclose it (the clip is NOT untouched).
+              return __error({
+                reason: "trim_clip extend did not lengthen the clip on the timeline: requested new_out_seconds=" + __reqOut + " but clip.end/duration stayed at " + __ticksToSeconds(origEndTicks) + "s. On Premiere 26.2.2 'setOutPoint' is removed from TrackItem, so the bridge can only assign the source-out property (which moves WITHOUT resizing the timeline clip) — a host limitation, not a real trim. The old code reported a fake trimmed:true here." + (${setIn ? "(setResults.inPointChanged === true)" : "false"} ? " NOTE: the in-point trim in this same call moved the in-point property to " + setResults.inPointAfter + "s; this call was NOT fully atomic." : ""),
+                extendApplied: false,
+                requestedOut: __reqOut,
+                originalOut: __origOutSec,
+                sourceOutAfter: __ticksToSeconds(clip.outPoint.ticks),
+                timelineEndUnchanged: __ticksToSeconds(origEndTicks),
+                inPointAlsoApplied: ${setIn ? "(setResults.inPointChanged === true)" : "false"},
+                inPointAfter: ${setIn ? "setResults.inPointAfter" : "null"},
+                trackType: result.trackType,
+                hint: "To LENGTHEN a clip on the timeline, re-place a longer source range with three_point_edit or overwrite_clip (set a later source out, then overwrite), or roll_edit into adjacent space. trim_clip only SHORTENS reliably."
+              });
+            }
+            // Grew — but did it reach the request, or clamp to available source / the gap to the
+            // next clip? Compare achieved growth vs requested growth (both timeline seconds).
+            var __reqGrowSec = __reqOut - __origOutSec;
+            var __gotGrowSec = __ticksToSeconds(__grewTicks);
+            if (__gotGrowSec < __reqGrowSec - 0.0005) {
+              setResults.extendClamped = true;
+              setResults.extendClampedToEnd = __ticksToSeconds(__endAfterTicks);
+              setResults.warning = "extend clamped: requested +" + (Math.round(__reqGrowSec * 1000) / 1000) + "s but the clip grew only +" + (Math.round(__gotGrowSec * 1000) / 1000) + "s on the timeline (limited by available source media / the gap to the next clip).";
+            }
+          }
+          ` : ""}
+
           // Bug #38: re-find clip post-trim in case nodeId stale (rare but documented).
           var nodeIdNow = clip.nodeId;
           if (nodeIdNow !== origNodeId) setResults.nodeIdChanged = { before: origNodeId, after: nodeIdNow };
+
+          // Sprint-1 verify fix: honest disclosure for the SHORTEN / non-extend path too. On
+          // 26.2.2 'setOutPoint'/'setInPoint' may be gone → direct-assignment moves only the
+          // source-in/out PROPERTY while clip.start/end/duration on the timeline stay put. Report
+          // whether the clip ACTUALLY changed on the timeline so callers aren't misled by a
+          // property-only 'outPointChanged:true'. (Extend already hard-fails above when it can't grow.)
+          var __nowEndTicks = origEndTicks, __nowDurTicks = origDurTicks, __nowStartTicks = origStartTicks;
+          try { __nowEndTicks = parseFloat(clip.end.ticks); } catch (eNE) {}
+          try { __nowDurTicks = parseFloat(clip.duration.ticks); } catch (eND) {}
+          try { __nowStartTicks = parseFloat(clip.start.ticks); } catch (eNS) {}
+          var __timelineChanged =
+            Math.abs(__nowEndTicks - origEndTicks) > 1 ||
+            Math.abs(__nowDurTicks - origDurTicks) > 1 ||
+            Math.abs(__nowStartTicks - origStartTicks) > 1;
+          setResults.appliedToTimeline = __timelineChanged;
+          if (!__timelineChanged && !setResults.nodeIdChanged) {
+            setResults.timelineUnchangedWarning = "the in/out PROPERTY moved but the clip did not change on the timeline (clip.start/end/duration unchanged). On Premiere 26.2.2 setInPoint/setOutPoint are removed, so trim_clip can only resize a clip when the host honours direct in/out assignment — which it does NOT for these clips. Treat this trim as a no-op on the timeline; use razor + ripple, three_point_edit, or overwrite_clip to re-cut.";
+          }
 
           return __result({
             trimmed: true,

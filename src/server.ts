@@ -32,6 +32,7 @@ import { getProjectManagerTools } from "./tools/project-manager.js";
 import { getGeneratorTools } from "./tools/generators.js";
 import { getStockTools } from "./tools/stock.js";
 import { getUxpTools } from "./tools/uxp.js";
+import { getSidecarTools } from "./tools/sidecar.js";
 import { EXTENDSCRIPT_REFERENCE } from "./resources/extendscript-reference.js";
 import { z } from "zod";
 
@@ -201,6 +202,7 @@ export function createServer(bridgeOptions: BridgeOptions, dashboard?: Dashboard
     ...getGeneratorTools(bridgeOptions),
     ...getStockTools(bridgeOptions),
     ...getUxpTools(bridgeOptions),
+    ...getSidecarTools(bridgeOptions),
   };
 
   // Register each tool with the MCP server
