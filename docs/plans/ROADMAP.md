@@ -221,6 +221,12 @@ Nếu cần phát hành plugin cho user non-dev (không qua UDT): bolt-uxp `mani
 ## 6. Sprint 1 — kế hoạch chi tiết cấp file (song song A + B)
 
 > Mục tiêu Sprint 1 (~2.5 ngày): xong WS-0 + dựng KHUNG sidecar chạy được 1 engine (audio-cut) end-to-end. Verify-gate SANDBOX cho mọi item mutate.
+>
+> **✅ DONE (v1.2.85, 2026-06-06): 5/5 verify-gate PASS live trên SANDBOX 26.2.2.** A1–A4 + B1–B5 ship + verify. 2 fix tìm ra trong lúc verify (đều live-verified lại):
+> - **Gate 2 (trim extend-guard)** — `setOutPoint` đã gone ở 26.2.2 → guard cũ verify property ẢO ([[dom-mutators-removed-26-2-2]]). Fix (v1.2.84, timeline.ts): phán theo **timeline-geometry** (`clip.end`/`duration`), không theo source in/out property. Extend → `extendApplied:false` honest error; shorten → `appliedToTimeline:false` + warning (trim_clip TRUNG THỰC nhưng chưa resize được — task riêng).
+> - **Gate 4 (remove_silence_local)** — root cause thật: QE razor của `ripple_delete_range` hạ dao theo **CLIP frame-grid**, lệch tick yêu cầu 1–2 frame (nặng khi clip fps ≠ seq fps), PHASE-A phân loại theo tick yêu cầu → straddle GIẢ → abort. Fix (v1.2.84 pre-snap seq grid + v1.2.85 advanced.ts): **re-anchor về đúng razor cut** + ripple theo span thực `effDelta` (đồng nhất cross-track → V/A sync). Verified 2/2 trên cả clip 30fps-on-59.94-seq lẫn clip 59.94fps.
+>
+> Deferred khỏi §6 (vẫn chưa làm): render-dir guard (WS-0 table). Sprint 2 → mục dưới + [STATUS.md](../STATUS.md).
 
 ### Track A — WS-0 hygiene (TypeScript, `src/`, code-only)
 | ID | File | Việc | Verify |
@@ -247,9 +253,11 @@ Nếu cần phát hành plugin cho user non-dev (không qua UDT): bolt-uxp `mani
 ### Sprint 3
 - WS-3 đầy đủ (b/c/d theo nhóm) + WS-1 clip-level markers.
 
-### Verify-gate Sprint 1 (định nghĩa "done")
-1. A1–A4 build clean + test xanh + SANDBOX live PASS từng cái.
-2. Sidecar `/health` OK, `remove_silence_local` cắt đúng 1 clip thật trên SANDBOX (V/A sync giữ, reverse-sort không drift).
-3. `bridge_status` báo đúng trạng thái 2 panel.
-4. Reconnect MCP → ping confirm version mới trước khi tính tool-level PASS.
+### Verify-gate Sprint 1 (định nghĩa "done") — ✅ TẤT CẢ PASS (v1.2.85, 2026-06-06)
+1. ✅ A1–A4 build clean + 338 test xanh + SANDBOX live PASS từng cái (Gate 2 fixed v1.2.84).
+2. ✅ Sidecar `/health` OK; `remove_silence_local` cắt đúng, V/A sync giữ — verified 2/2 trên 30fps + 59.94fps clip (Gate 4 fixed v1.2.85).
+3. ✅ `bridge_status` báo đúng 3 bridge (both-LIVE / all-DOWN ~4s / partial-down).
+4. ✅ Reconnect MCP → `ping` confirm `mcpServerVersion` (1.2.83→84→85) trước mỗi tool-level PASS.
+
+> Forensics đầy đủ: memory `sprint1-verify-gate-results` + CHANGELOG v1.2.84/85. Commit: `0454faa`.
 </content>
