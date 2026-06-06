@@ -4,6 +4,35 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.87] - 2026-06-06 — Sprint 2 (WS-1): UXP audio-chain editors (list / remove / set-param / reorder)
+
+Tool count **485** (+4). Completes the audio-effect chain over UXP — apply already worked ([1.2.82]), now you can **inspect, remove, tune, and reorder** the effects on a clip. Live-verified on a SANDBOX (host 26.2.2): the **`effect_index` path works** for all (list enumerates, remove `count−1`, reorder swaps with `countHeld`). The first pass exposed two bugs in the name path + one platform limit — **fixed + re-verified live PASS (2026-06-06)**.
+
+### Added (all in [src/tools/uxp.ts](src/tools/uxp.ts), require the UXP Executor panel)
+
+- **`uxp_list_clip_audio_effects`** — read-only: lists the effects on a clip + each effect's params (index, displayName, value). The **discovery + live-probe** tool — call it first for the indices/names the other three take. (Distinct from `uxp_list_audio_effects`, which lists the *available* factory effects.)
+- **`uxp_remove_audio_effect`** — remove an effect by index or name (`createRemoveComponentAction`), with component-count read-back (`removed:false` on no-op). Warns when index < 2 (likely a built-in Volume/Panner).
+- **`uxp_set_audio_param`** — set a numeric effect param by name/index (`createSetValueAction` in a transaction). ⚠️ Returns `verified:false`/`verifiable:false` ALWAYS — see platform limit below.
+- **`uxp_reorder_audio_chain`** — move an effect (remove + re-insert in one transaction); returns `orderAfter` + `countHeld`. Live-verified working.
+
+### Fixed (from the live verify pass)
+
+- **#150 (P1) — component name was `"[object Promise]"`, breaking every `effect_name` path.** On stable 26.2.2 a Component's name is only reachable via ASYNC getters (`comp.name`/`matchName` are `undefined`; `getMatchName()`/`getDisplayName()` return Promises). The old helper called them synchronously inside `lockedAccess` → `String(Promise)`. Now all four tools use the two-phase pattern: collect component refs inside `lockedAccess` → **`await comp.getDisplayName()` OUTSIDE it** (the human name, e.g. "DeNoise") → match → mutate by index in a second `lockedAccess`. ([src/tools/uxp.ts](src/tools/uxp.ts) `__resolveCompName`.)
+- **#151 (P2) — error objects serialized as `"[object Object]"`.** The UXP `__error` only did `String(arg)`. It now accepts `{reason, …}` and surfaces the extra fields, mirroring the CEP `__error`. ([src/bridge/uxp-script-builder.ts](src/bridge/uxp-script-builder.ts)) — fixes error messages for ALL `uxp_*` tools.
+
+### Platform limit (not a bug — recorded in [docs/CAPABILITIES.md](docs/CAPABILITIES.md))
+
+- **`uxp_set_audio_param` can never verify the value landed.** Live-probed: on stable 26.2.2 `ComponentParam` exposes only `displayName` — `getValue`/`value`/`getValueAtKeyframe` are all `undefined`. The set transaction commits (`set:true`) but there is no read-back API, so `verified:false` is unavoidable and honest. Confirm visually in Premiere's Effect Controls.
+
+### Re-verify gate — ✅ ALL PASS (live SANDBOX `SANDBOX_verify_1.2.87`, 26.2.2, 2026-06-06)
+
+1. ✅ `uxp_list_clip_audio_effects` → names resolve: "Volume" · "Channel Volume" · "DeNoise" · "Parametric Equalizer" (no `"[object Promise]"`).
+2. ✅ `uxp_remove_audio_effect effect_name:"DeNoise"` → `removed:true`, `removedName:"DeNoise"`, count −1 (the name path, previously not-found).
+3. ✅ `uxp_remove_audio_effect effect_name:"<nonexistent>"` → readable error string + `componentCount` (not `[object Object]`).
+4. ✅ `uxp_reorder_audio_chain` → `orderAfter:["Volume","Channel Volume","Parametric Equalizer","DeNoise"]` (real names + correct swap, `countHeld`); `uxp_set_audio_param effect_name:"DeNoise"` → `effect:"DeNoise"` resolved, `set:true`, honest `verified:false`/`verifiable:false` + platform-limit note.
+
+→ #150/#151 → [docs/bugs/RESOLVED.md](docs/bugs/RESOLVED.md). WS-1 audio-chain DONE.
+
 ## [1.2.86] - 2026-06-06 — Sprint 2 (WS-2): local transcription + filler-word cutting (faster-whisper)
 
 Tool count **481** (+2). Second sidecar engine — word-level speech-to-text — and two tools that build on it. Reuses the Sprint-1 sidecar + the verified `ripple_delete_range` write-back. **Sidecar layer live-verified standalone** (real transcription of a generated speech clip → 22 words + SRT; filler matcher caught `ah/hmm/er` from real Whisper output); the Premiere-touching write-back carries a **VERIFY-GATE PENDING** until the tester runs it on a SANDBOX (host 26.2.2).

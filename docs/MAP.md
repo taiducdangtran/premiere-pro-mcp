@@ -7,8 +7,8 @@
 <!-- AUTOGEN-START:numbers -->
 | Hệ thống | Đếm | Chi tiết |
 |---|---|---|
-| **premiere-pro-mcp** tools | **481** | 40 module trong [`src/tools/`](../src/tools/) (9 effects-* + 31 khác) |
-| premiere LOC | 32,672 | TypeScript only |
+| **premiere-pro-mcp** tools | **485** | 40 module trong [`src/tools/`](../src/tools/) (9 effects-* + 31 khác) |
+| premiere LOC | 32,932 | TypeScript only |
 | **after-effects-mcp** tools | **141** | [`src/tools/`](file:///Users/tai.ddtran/after-effects-mcp/src/tools) (counted via name: declarations) |
 | **Skills** | **179** | 4 higgsfield-* + 28 tglt-* ở [`~/.claude/skills/`](file:///Users/tai.ddtran/.claude/skills) |
 | **Asset catalog** | **14,113** | Generated 2026-05-24 |
@@ -35,7 +35,7 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [effects-core.ts](../src/tools/effects-core.ts) | 466 | 7 | `apply_effect` → `color_correct` |
 | [effects.ts](../src/tools/effects.ts) | 23 | 0 | `—` → `—` |
 
-### Non-effects modules (31 modules, 340 tools)
+### Non-effects modules (31 modules, 344 tools)
 
 | Module | Lines | Tools | First → Last |
 |---|---|---|---|
@@ -51,6 +51,7 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [inspection.ts](../src/tools/inspection.ts) | 1302 | 11 | `get_full_project_overview` → `get_used_media_report` |
 | [captions.ts](../src/tools/captions.ts) | 602 | 10 | `create_caption_track` → `analyze_transcript_gaps` |
 | [discovery.ts](../src/tools/discovery.ts) | 499 | 10 | `get_project_info` → `get_clip_at_position` |
+| [uxp.ts](../src/tools/uxp.ts) | 541 | 10 | `execute_uxp` → `uxp_import_transcript` |
 | [metadata.ts](../src/tools/metadata.ts) | 285 | 9 | `get_metadata` → `get_color_space` |
 | [audio.ts](../src/tools/audio.ts) | 595 | 8 | `adjust_audio_levels` → `set_audio_channel_mapping` |
 | [keyframes.ts](../src/tools/keyframes.ts) | 700 | 8 | `get_effect_properties` → `get_value_at_time` |
@@ -62,7 +63,6 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [markers.ts](../src/tools/markers.ts) | 401 | 6 | `add_marker` → `clear_all_markers` |
 | [playhead.ts](../src/tools/playhead.ts) | 161 | 6 | `get_playhead_position` → `get_sequence_in_out_points` |
 | [scripting.ts](../src/tools/scripting.ts) | 547 | 6 | `execute_extendscript` → `get_premiere_state` |
-| [uxp.ts](../src/tools/uxp.ts) | 281 | 6 | `execute_uxp` → `uxp_import_transcript` |
 | [health.ts](../src/tools/health.ts) | 180 | 4 | `ping` → `flush_cache` |
 | [tracks.ts](../src/tools/tracks.ts) | 213 | 4 | `add_track` → `toggle_track_visibility` |
 | [generators.ts](../src/tools/generators.ts) | 239 | 3 | `add_black_video` → `add_universal_counting_leader` |

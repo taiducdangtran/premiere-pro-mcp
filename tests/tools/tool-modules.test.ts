@@ -102,7 +102,7 @@ const ALL_MODULES: Array<{
   { name: "project-manager", getter: getProjectManagerTools, minTools: 1 },
   { name: "generators", getter: getGeneratorTools, minTools: 3 },
   { name: "stock", getter: getStockTools, minTools: 2 },
-  { name: "uxp", getter: getUxpTools, minTools: 6 },
+  { name: "uxp", getter: getUxpTools, minTools: 10 },
   { name: "sidecar", getter: getSidecarTools, minTools: 3 },
 ];
 
@@ -185,12 +185,12 @@ describe("Tool Module Structure", () => {
 });
 
 describe("Total Tool Count", () => {
-  it("all modules together have 481 tools", () => {
+  it("all modules together have 485 tools", () => {
     let total = 0;
     for (const mod of ALL_MODULES) {
       total += Object.keys(mod.getter(bridgeOptions)).length;
     }
-    expect(total).toBe(481);
+    expect(total).toBe(485);
   });
 
   it("there are 32 modules", () => {

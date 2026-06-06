@@ -22,7 +22,8 @@
 | **Video effects** (~134) | ✅ `getVideoEffectByName`/`addVideoEffect` | ✅ `VideoFilterFactory` (105 matchNames) | ✅ ~139 tool | WORKING (vài obsolete zombie ↓) |
 | Channel Mixer / Color Balance HLS·RGB | 🧟 stub, `addVideoEffect` no-op | ❌ không trong 105 | honest-fail | DEAD-END → Lumetri thay |
 | **Lumetri color** | ✅ (match prop theo NAME — HDR shift index) | ✅ | ✅ `color_correct`, `set_lumetri_*`, `rescue_exposure` | WORKING |
-| **Audio CLIP-fx** (DeNoise/EQ/Limiter…) | 🧟 `qe addAudioEffect` no-op | ✅ `AudioFilterFactory` (78 fx, +1 comp verified) | ✅ `uxp_apply_audio_effect`, `uxp_list_audio_effects` | **WORKING qua UXP** |
+| **Audio CLIP-fx** (DeNoise/EQ/Limiter…) | 🧟 `qe addAudioEffect` no-op | ✅ `AudioFilterFactory` + `ComponentChain` (apply/remove/reorder) | ✅ `uxp_apply_audio_effect`, `uxp_list_clip_audio_effects`, `uxp_remove_audio_effect`, `uxp_reorder_audio_chain` (v1.2.87) | **WORKING qua UXP** |
+| Audio effect PARAM set/read | ❌ | 🟡 set OK (`createSetValueAction`), **value-read GONE** | ⚠️ `uxp_set_audio_param` (set:true, `verified:false` always) | **SET-ONLY** — ComponentParam trên 26.2.2 chỉ phơi `displayName`; `getValue`/`value` undefined → không verify được (giới hạn nền tảng, v1.2.87). Component NAME cũng async-only (`await getDisplayName()`; xem [bugs/OPEN.md](bugs/OPEN.md) #150) |
 | **Audio clip volume/pan/crossfade** | ✅ Volume keyframe per-clip | ✅ | ✅ `set_clip_volume`, `apply_audio_crossfade`, `finalize_audio_chain` | WORKING |
 | **Audio TRACK-level** (vol/pan/solo/send/submix, ESS role, auto-duck, loudness) | ❌ chỉ `setMute` | ❌ `AudioTrack` chỉ `setMute` | 🟡 `mute_track`; ducking = clip-keyframe workaround | **DEAD-END cả 2 runtime** |
 | **Transcript — READ** | ❌ `seq.transcribe` gone | ✅ `Transcript.exportToJSON` (14 seg, word-level — SEQUENCE-level) | ✅ `uxp_export_transcript`, `uxp_has_transcript` | **WORKING qua UXP (read)** |

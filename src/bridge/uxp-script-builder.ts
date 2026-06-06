@@ -28,7 +28,18 @@ export function buildUxpScript(code: string): string {
   return `(async () => {
   const ppro = require("premierepro");
   const __result = (data) => ({ success: true, data: (data === undefined ? null : data) });
-  const __error = (msg) => ({ success: false, error: String(msg) });
+  // Bug #151 (v1.2.87): accept a string OR an object { reason, ... } and surface the
+  // extra fields, mirroring the CEP __error. Previously String(obj) => "[object Object]".
+  const __error = (arg) => {
+    if (arg && typeof arg === "object") {
+      const payload = { success: false, error: String(arg.reason || arg.error || arg.message || "unknown error") };
+      for (const k in arg) {
+        if (Object.prototype.hasOwnProperty.call(arg, k) && k !== "reason" && k !== "error" && k !== "message") payload[k] = arg[k];
+      }
+      return payload;
+    }
+    return { success: false, error: String(arg) };
+  };
   const getProject = async () => {
     const p = await ppro.Project.getActiveProject();
     if (!p) throw new Error("No active project open in Premiere Pro");

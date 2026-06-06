@@ -14,6 +14,58 @@ import { buildUxpScript } from "../bridge/uxp-script-builder.js";
  * docs/uxp-executor-bridge.md. Experimental — verify live on your host (the
  * official @adobe/premierepro types are beta-channel; stable may differ).
  */
+// Shared modern-JS helpers (WS-1, v1.2.87) for the audio component-chain tools.
+// Embedded into each tool's UXP code. ComponentChain/Component/ComponentParam API
+// confirmed against Adobe's official uxp-premiere-samples (premiere-api panel:
+// effects.ts createRemoveComponentAction/createInsertComponentAction, keyframe.ts
+// component.getParam + createSetValueAction). All component/param READS must run
+// inside project.lockedAccess(). getMatchName/getValue are probed (typeof) since
+// the stable 26.2.2 surface may differ from the beta types.
+const AUDIO_HELPERS_JS = `
+  // Bug #150 (v1.2.87): on stable 26.2.2 a Component's NAME is only reachable via
+  // ASYNC getters — comp.name/comp.matchName are undefined, and getMatchName()/
+  // getDisplayName() return Promises. Calling them sync inside lockedAccess gave
+  // String(Promise) = "[object Promise]". getDisplayName() resolves to the human
+  // name ("DeNoise"); getMatchName() to a GUID. So: capture comp refs inside
+  // lockedAccess, then AWAIT __resolveCompName OUTSIDE it (a ref captured in
+  // lockedAccess stays valid to await later — live-verified).
+  const __resolveCompName = async (c) => {
+    try { const dn = await c.getDisplayName(); if (dn != null) return String(dn); } catch (e) {}
+    try { const mn = await c.getMatchName(); if (mn != null) return String(mn); } catch (e) {}
+    try { if (c.name != null) return String(c.name); } catch (e) {}
+    return null;
+  };
+  const __safeVal = (v) => (typeof v === "number" || typeof v === "string" || typeof v === "boolean") ? v : (v == null ? null : String(v));
+  const __paramInfo = (comp) => {
+    const params = [];
+    for (let j = 0; j < 64; j++) {
+      let p;
+      try { p = comp.getParam(j); } catch (e) { break; }
+      if (p == null) break;
+      let dn = null, mn = null, val = null;
+      try { dn = p.displayName; } catch (e) {}
+      try { mn = (typeof p.getMatchName === "function") ? p.getMatchName() : null; } catch (e) {}
+      try { val = (typeof p.getValue === "function") ? p.getValue() : null; } catch (e) {}
+      if (dn == null && mn == null) break; // past the end (no real param here)
+      params.push({ index: j, displayName: dn, matchName: mn, value: __safeVal(val) });
+    }
+    return params;
+  };
+  // Resolve an audio clip + its component chain (async — call before lockedAccess).
+  const __resolveAudioChain = async (trackIndex, clipIndex) => {
+    const seq = await getSequence();
+    const track = await seq.getAudioTrack(trackIndex);
+    if (!track) throw new Error("No audio track at index " + trackIndex);
+    const items = await track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
+    if (!items.length) throw new Error("Audio track " + trackIndex + " has no clips");
+    if (clipIndex < 0 || clipIndex >= items.length) throw new Error("clip_index out of range (0.." + (items.length - 1) + ")");
+    const clip = items[clipIndex];
+    const chain = await clip.getComponentChain();
+    let clipName = null; try { clipName = await clip.getName(); } catch (e) {}
+    return { clip, chain, clipName };
+  };
+`;
+
 export function getUxpTools(bridgeOptions: BridgeOptions) {
   const baseTimeout = bridgeOptions.timeoutMs;
 
@@ -143,6 +195,214 @@ Targets one clip by (track_index, clip_index) by default; set all_clips_on_track
       results.push({ clip: await clip.getName(), applied: ok, before, after, added: after - before });
     }
     return __result({ effect: __effect, trackIndex: __trackIndex, clipsAffected: results.length, results });`;
+        return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
+      },
+    },
+
+    uxp_list_clip_audio_effects: {
+      description: `List the audio effects (components) APPLIED to a specific audio clip, with each effect's parameters (index, displayName, matchName, current value). Read-only. Uses the UXP \`ComponentChain\` API (getComponentCount / getComponentAtIndex / getParam) inside a lockedAccess read.
+
+This is the DISCOVERY + live-probe tool for the audio-chain editors: call it first to get the effect indices/names and param names that \`uxp_remove_audio_effect\` / \`uxp_set_audio_param\` / \`uxp_reorder_audio_chain\` take. (Different from \`uxp_list_audio_effects\`, which lists the AVAILABLE effects in the factory, not the ones on a clip.) Note: low indices are usually built-in components (Volume / Channel Volume / Panner) — user-applied effects come after. Requires the UXP Executor panel.`,
+      parameters: {
+        type: "object" as const,
+        properties: {
+          track_index: { type: "number", description: "Audio track index (0-based; A1 = 0). Default 0." },
+          clip_index: { type: "number", description: "Clip index on the track (0-based). Default 0." },
+        },
+      },
+      handler: async (args: { track_index?: number; clip_index?: number }) => {
+        const code = `
+    const __ti = ${args.track_index ?? 0};
+    const __ci = ${args.clip_index ?? 0};
+    ${AUDIO_HELPERS_JS}
+    const { chain, clipName } = await __resolveAudioChain(__ti, __ci);
+    const project = await getProject();
+    // Phase 1: collect component refs + sync params inside lockedAccess.
+    const collected = [];
+    project.lockedAccess(() => {
+      const count = chain.getComponentCount();
+      for (let i = 0; i < count; i++) {
+        let comp = null, params = [], err = null;
+        try { comp = chain.getComponentAtIndex(i); } catch (e) { err = "getComponentAtIndex threw: " + (e && e.message ? e.message : String(e)); }
+        if (comp) { try { params = __paramInfo(comp); } catch (e) {} }
+        collected.push({ index: i, comp: comp, params: params, err: err });
+      }
+    });
+    // Phase 2: resolve names async OUTSIDE lockedAccess (getDisplayName is async).
+    const effects = [];
+    for (const c of collected) {
+      if (c.err) { effects.push({ index: c.index, error: c.err }); continue; }
+      let name = null;
+      try { name = await __resolveCompName(c.comp); } catch (e) {}
+      effects.push({ index: c.index, name: name, paramCount: c.params.length, params: c.params });
+    }
+    return __result({ trackIndex: __ti, clipIndex: __ci, clip: clipName, effectCount: effects.length, effects });`;
+        return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
+      },
+    },
+
+    uxp_remove_audio_effect: {
+      description: `Remove an audio effect (component) from an audio clip by INDEX or NAME (discover both via \`uxp_list_clip_audio_effects\`). Uses the UXP \`ComponentChain.createRemoveComponentAction\` API in a transaction, with a component-count read-back so a no-op surfaces as \`removed:false\` (not a fake success).
+
+⚠️ Low indices (0/1…) are usually BUILT-IN components (Volume / Channel Volume / Panner) — removing one can break the clip's audio; the result carries \`builtInWarning:true\` when index < 2. Prefer removing by \`effect_name\` (the user-applied effect, e.g. 'DeNoise'). MUTATES — test on a SANDBOX. Requires the UXP Executor panel.`,
+      parameters: {
+        type: "object" as const,
+        properties: {
+          track_index: { type: "number", description: "Audio track index (0-based). Default 0." },
+          clip_index: { type: "number", description: "Clip index on the track (0-based). Default 0." },
+          effect_index: { type: "number", description: "Index of the effect in the component chain (from uxp_list_clip_audio_effects). Either this or effect_name is required." },
+          effect_name: { type: "string", description: "Case-insensitive substring of the effect's name/matchName to remove (e.g. 'DeNoise'). Used if effect_index is omitted." },
+        },
+      },
+      handler: async (args: { track_index?: number; clip_index?: number; effect_index?: number; effect_name?: string }) => {
+        const code = `
+    const __ti = ${args.track_index ?? 0};
+    const __ci = ${args.clip_index ?? 0};
+    const __idx = ${args.effect_index ?? "null"};
+    const __name = ${JSON.stringify(args.effect_name ?? null)};
+    if (__idx == null && __name == null) return __error("Provide effect_index or effect_name (discover via uxp_list_clip_audio_effects).");
+    ${AUDIO_HELPERS_JS}
+    const { chain, clipName } = await __resolveAudioChain(__ti, __ci);
+    const project = await getProject();
+    // Phase 1: collect component refs inside lockedAccess.
+    const comps = [];
+    project.lockedAccess(() => { const count = chain.getComponentCount(); for (let i = 0; i < count; i++) comps.push(chain.getComponentAtIndex(i)); });
+    // Phase 2: resolve the target index — by name (async getDisplayName) or by index.
+    let targetIdx = __idx, targetName = null;
+    if (targetIdx == null) {
+      for (let i = 0; i < comps.length; i++) {
+        const nm = await __resolveCompName(comps[i]);
+        if (nm && nm.toLowerCase().indexOf(String(__name).toLowerCase()) >= 0) { targetIdx = i; targetName = nm; break; }
+      }
+      if (targetIdx == null) return __error({ reason: "Audio effect not found by name '" + __name + "' — check uxp_list_clip_audio_effects for the resolved names.", effect_name: __name, componentCount: comps.length });
+    }
+    if (targetIdx < 0 || targetIdx >= comps.length) return __error({ reason: "effect_index " + targetIdx + " out of range (0.." + (comps.length - 1) + ")", componentCount: comps.length });
+    if (targetName == null) { try { targetName = await __resolveCompName(comps[targetIdx]); } catch (e) {} }
+    // Phase 3: mutate by index inside a fresh lockedAccess/transaction.
+    let before = null, after = null, ok = false;
+    project.lockedAccess(() => {
+      before = chain.getComponentCount();
+      const comp = chain.getComponentAtIndex(targetIdx);
+      ok = project.executeTransaction((ca) => { ca.addAction(chain.createRemoveComponentAction(comp)); }, "Remove Audio Effect");
+      after = chain.getComponentCount();
+    });
+    const removed = ok && after != null && after < before;
+    return __result({ removed: removed, verified: removed, transactionOk: ok, clip: clipName, removedIndex: targetIdx, removedName: targetName, componentCountBefore: before, componentCountAfter: after, builtInWarning: targetIdx < 2 });`;
+        return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
+      },
+    },
+
+    uxp_set_audio_param: {
+      description: `Set a numeric parameter of an audio effect on a clip — e.g. DeNoise 'Amount', Hard Limiter 'Maximum Amplitude'. Resolves the effect (by index/name) + param (by name/index from \`uxp_list_clip_audio_effects\`), then commits via the UXP \`ComponentParam.createSetValueAction\` API in a transaction.
+
+⚠️ NOT VERIFIABLE on stable 26.2.2 (platform limit, not a bug): ComponentParam exposes no value-read API (getValue/value all undefined), so this ALWAYS returns \`verified:false\` / \`verifiable:false\` even when the set works — the transaction commits (\`set:true\`) but the landed value can't be read back here; confirm in Premiere's Effect Controls. Numeric values only. MUTATES — SANDBOX first. Requires the UXP Executor panel.`,
+      parameters: {
+        type: "object" as const,
+        properties: {
+          track_index: { type: "number", description: "Audio track index (0-based). Default 0." },
+          clip_index: { type: "number", description: "Clip index on the track (0-based). Default 0." },
+          effect_index: { type: "number", description: "Effect index in the chain (from uxp_list_clip_audio_effects). Either this or effect_name." },
+          effect_name: { type: "string", description: "Case-insensitive substring of the effect name (used if effect_index omitted)." },
+          param_index: { type: "number", description: "Parameter index within the effect. Either this or param_name." },
+          param_name: { type: "string", description: "Parameter displayName or matchName (case-insensitive exact match; used if param_index omitted)." },
+          value: { type: "number", description: "The numeric value to set." },
+        },
+        required: ["value"],
+      },
+      handler: async (args: { track_index?: number; clip_index?: number; effect_index?: number; effect_name?: string; param_index?: number; param_name?: string; value: number }) => {
+        const code = `
+    const __ti = ${args.track_index ?? 0};
+    const __ci = ${args.clip_index ?? 0};
+    const __eidx = ${args.effect_index ?? "null"};
+    const __ename = ${JSON.stringify(args.effect_name ?? null)};
+    const __pidx = ${args.param_index ?? "null"};
+    const __pname = ${JSON.stringify(args.param_name ?? null)};
+    const __value = ${typeof args.value === "number" ? args.value : "null"};
+    if (__value == null) return __error("value (number) is required.");
+    if (__eidx == null && __ename == null) return __error("Provide effect_index or effect_name.");
+    if (__pidx == null && __pname == null) return __error("Provide param_index or param_name.");
+    ${AUDIO_HELPERS_JS}
+    const { chain, clipName } = await __resolveAudioChain(__ti, __ci);
+    const project = await getProject();
+    // Phase 1: collect refs.
+    const comps = [];
+    project.lockedAccess(() => { const count = chain.getComponentCount(); for (let i = 0; i < count; i++) comps.push(chain.getComponentAtIndex(i)); });
+    // Phase 2: resolve effect index by name (async getDisplayName) or by index.
+    let eIdx = __eidx, eName = null;
+    if (eIdx == null) {
+      for (let i = 0; i < comps.length; i++) { const nm = await __resolveCompName(comps[i]); if (nm && nm.toLowerCase().indexOf(String(__ename).toLowerCase()) >= 0) { eIdx = i; eName = nm; break; } }
+      if (eIdx == null) return __error({ reason: "Audio effect not found by name '" + __ename + "' — see uxp_list_clip_audio_effects.", effect_name: __ename });
+    }
+    if (eIdx < 0 || eIdx >= comps.length) return __error({ reason: "effect_index " + eIdx + " out of range (0.." + (comps.length - 1) + ")", componentCount: comps.length });
+    if (eName == null) { try { eName = await __resolveCompName(comps[eIdx]); } catch (e) {} }
+    // Phase 3: match the param (displayName is a SYNC read — works) + set, inside lockedAccess.
+    let ok = false, pName = null, notFoundParam = false, threw = null;
+    const paramNames = [];
+    project.lockedAccess(() => {
+      const comp = chain.getComponentAtIndex(eIdx);
+      let pIdx = __pidx;
+      if (pIdx == null) {
+        for (let j = 0; j < 64; j++) { let p; try { p = comp.getParam(j); } catch (e) { break; } if (p == null) break; let dn = null; try { dn = p.displayName; } catch (e) {} if (dn != null) paramNames.push(dn); if (dn && String(dn).toLowerCase() === String(__pname).toLowerCase()) { pIdx = j; break; } if (dn == null) break; }
+      }
+      if (pIdx == null) { notFoundParam = true; return; }
+      let param; try { param = comp.getParam(pIdx); } catch (e) { threw = "getParam: " + (e && e.message ? e.message : String(e)); return; }
+      try { pName = param.displayName; } catch (e) {}
+      try { ok = project.executeTransaction((ca) => { const kf = param.createKeyframe(__value); ca.addAction(param.createSetValueAction(kf, true)); }, "Set Audio Param"); }
+      catch (e) { threw = "set transaction: " + (e && e.message ? e.message : String(e)); }
+    });
+    if (notFoundParam) return __error({ reason: "Parameter '" + __pname + "' not found on effect '" + eName + "'", effect: eName, availableParams: paramNames });
+    if (threw) return __error({ reason: threw, effect: eName });
+    // VALUE NOT VERIFIABLE on stable 26.2.2 (ComponentParam has no value-read API — platform limit, not a failure).
+    return __result({ set: ok, verified: false, verifiable: false, clip: clipName, effect: eName, param: pName, requested: __value, note: "Set transaction committed (set:" + ok + "). VALUE NOT VERIFIABLE on stable 26.2.2 — ComponentParam exposes no value-read API (getValue/value/getValueAtKeyframe all undefined), so the landed value can't be confirmed here. Check Premiere's Effect Controls visually." });`;
+        return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
+      },
+    },
+
+    uxp_reorder_audio_chain: {
+      description: `Reorder an audio effect within a clip's component chain by moving the effect at \`from_index\` to \`to_index\` (remove + re-insert in one transaction, via UXP \`createRemoveComponentAction\` + \`createInsertComponentAction\`). Processing order matters for audio (e.g. DeNoise before EQ). Discover indices via \`uxp_list_clip_audio_effects\`. Live-verified working (the effect order actually swaps, component count held).
+
+Returns the full chain order (\`orderAfter\`, names) + \`countHeld\` so you can confirm the move. MUTATES — SANDBOX first. Requires the UXP Executor panel.`,
+      parameters: {
+        type: "object" as const,
+        properties: {
+          track_index: { type: "number", description: "Audio track index (0-based). Default 0." },
+          clip_index: { type: "number", description: "Clip index on the track (0-based). Default 0." },
+          from_index: { type: "number", description: "Current index of the effect to move (from uxp_list_clip_audio_effects)." },
+          to_index: { type: "number", description: "Target index to move it to." },
+        },
+        required: ["from_index", "to_index"],
+      },
+      handler: async (args: { track_index?: number; clip_index?: number; from_index: number; to_index: number }) => {
+        const code = `
+    const __ti = ${args.track_index ?? 0};
+    const __ci = ${args.clip_index ?? 0};
+    const __from = ${typeof args.from_index === "number" ? args.from_index : "null"};
+    const __to = ${typeof args.to_index === "number" ? args.to_index : "null"};
+    if (__from == null || __to == null) return __error("from_index and to_index are required.");
+    ${AUDIO_HELPERS_JS}
+    const { chain, clipName } = await __resolveAudioChain(__ti, __ci);
+    const project = await getProject();
+    let before = null, after = null, ok = false, bad = null, movedComp = null;
+    const orderComps = [];
+    project.lockedAccess(() => {
+      before = chain.getComponentCount();
+      if (__from < 0 || __from >= before || __to < 0 || __to >= before) { bad = "from_index/to_index out of range (0.." + (before - 1) + ")"; return; }
+      const comp = chain.getComponentAtIndex(__from);
+      movedComp = comp;
+      ok = project.executeTransaction((ca) => {
+        ca.addAction(chain.createRemoveComponentAction(comp));
+        ca.addAction(chain.createInsertComponentAction(comp, __to));
+      }, "Reorder Audio Chain");
+      after = chain.getComponentCount();
+      for (let i = 0; i < after; i++) orderComps.push(chain.getComponentAtIndex(i));
+    });
+    if (bad) return __error({ reason: bad, componentCount: before });
+    // Resolve names async OUTSIDE lockedAccess (getDisplayName is async).
+    let movedName = null; if (movedComp) { try { movedName = await __resolveCompName(movedComp); } catch (e) {} }
+    const orderAfter = [];
+    for (const c of orderComps) { let nm = null; try { nm = await __resolveCompName(c); } catch (e) {} orderAfter.push(nm); }
+    const countHeld = (after != null && after === before);
+    return __result({ reordered: ok && countHeld, transactionOk: ok, clip: clipName, movedName: movedName, fromIndex: __from, toIndex: __to, componentCountBefore: before, componentCountAfter: after, countHeld: countHeld, orderAfter: orderAfter });`;
         return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
       },
     },

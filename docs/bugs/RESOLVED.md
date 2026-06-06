@@ -6,6 +6,19 @@
 
 ---
 
+## v1.2.87 (2026-06-06 — WS-1 UXP audio-chain name path + error serialize, Premiere 26.2.2)
+
+> Found + re-verified live on SANDBOX (26.2.2) trong cùng phiên tester verify WS-1. Cả 2 đều FIXED + RE-VERIFIED LIVE. Chi tiết API: memory `uxp-component-api-26-2-2`.
+
+| Bug | Tool | Symptom | Fix | Verify |
+|---|---|---|---|---|
+| **#150** (P1) | 4 UXP audio-chain tool | Component name = `"[object Promise]"` → đường `effect_name` (remove/set/reorder) đều not-found; list/orderAfter hiện Promise | `__compName` (sync) → `__resolveCompName` async dùng `await comp.getDisplayName()` NGOÀI `lockedAccess` (stable 26.2.2: `comp.name`/`matchName`=undefined; `getMatchName()`=GUID async; `getDisplayName()`=human name async). 4 tool restructure two-phase: gom comp refs trong lock → resolve name ngoài → match → mutate by index ở lock thứ 2. [src/tools/uxp.ts](../../src/tools/uxp.ts) | ✅ live: list trả "Volume/Channel Volume/DeNoise/Parametric Equalizer"; remove `effect_name:"DeNoise"` → removed:true; reorder orderAfter tên thật + swap; set_audio_param `effect:"DeNoise"` resolved |
+| **#151** (P2) | tất cả `uxp_*` | Error object serialize ra `"[object Object]"` | UXP `__error` ([src/bridge/uxp-script-builder.ts](../../src/bridge/uxp-script-builder.ts)) nhận object `{reason,…}` + surface extras (mirror CEP `__error`) | ✅ live: sai-tên → error string đọc được + `componentCount` |
+
+> **Không phải bug (platform limit → [CAPABILITIES.md](../CAPABILITIES.md)):** `uxp_set_audio_param` luôn `verified:false` — ComponentParam stable 26.2.2 không có value-read API. Honest disclosure, không fix được.
+
+---
+
 ## v1.2.70–v1.2.71 (2026-06-04 — auto rough-cut build + clip.move data-corruption fixes, Premiere 26.2.2)
 
 > Found while building/verifying the auto rough-cut primitives + a 3-agent adversarial review. All verified live on SANDBOX (26.2.2). See [CHANGELOG](../../CHANGELOG.md).
