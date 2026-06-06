@@ -246,9 +246,9 @@ Nếu cần phát hành plugin cho user non-dev (không qua UDT): bolt-uxp `mani
 | B5 | `src/tools/sidecar.ts` (tool `remove_silence_local`) | resolve media path từ `clip_id` → POST audio_cut → nhận ticks → gọi `ripple_delete_range` (reverse-sort sẵn có) | SANDBOX end-to-end |
 
 ### Sprint 2 (sau khi Sprint 1 xanh)
-- B: `transcribe_local` (faster-whisper → SRT) + `cut_filler_words_local`.
-- WS-1: audio-fx hoàn thiện + `execute(getActions)` helper + effects+keyframe UXP.
-- WS-3a: SPIKE `execute_menu_item` (`qe.executeCommand` — probe; có thể dead per BLOCKED.md).
+- B (sidecar): `transcribe_local` (faster-whisper word-level → SRT) + `cut_filler_words_local`. **✅ DONE v1.2.86 — 5/5 verify-gate PASS live trên SANDBOX 26.2.2** (commit `c8106c0`). Engine `transcribe` chạy trên Python 3.14.
+- WS-1: audio-fx hoàn thiện + `execute(getActions)` helper + effects+keyframe UXP. *(chưa làm)*
+- WS-3a: SPIKE `execute_menu_item` (`qe.executeCommand` — probe; có thể dead per BLOCKED.md). *(chưa làm)*
 
 ### Sprint 3
 - WS-3 đầy đủ (b/c/d theo nhóm) + WS-1 clip-level markers.

@@ -7,8 +7,8 @@
 <!-- AUTOGEN-START:numbers -->
 | Hệ thống | Đếm | Chi tiết |
 |---|---|---|
-| **premiere-pro-mcp** tools | **479** | 40 module trong [`src/tools/`](../src/tools/) (9 effects-* + 31 khác) |
-| premiere LOC | 32,529 | TypeScript only |
+| **premiere-pro-mcp** tools | **481** | 40 module trong [`src/tools/`](../src/tools/) (9 effects-* + 31 khác) |
+| premiere LOC | 32,672 | TypeScript only |
 | **after-effects-mcp** tools | **141** | [`src/tools/`](file:///Users/tai.ddtran/after-effects-mcp/src/tools) (counted via name: declarations) |
 | **Skills** | **179** | 4 higgsfield-* + 28 tglt-* ở [`~/.claude/skills/`](file:///Users/tai.ddtran/.claude/skills) |
 | **Asset catalog** | **14,113** | Generated 2026-05-24 |
@@ -35,7 +35,7 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [effects-core.ts](../src/tools/effects-core.ts) | 466 | 7 | `apply_effect` → `color_correct` |
 | [effects.ts](../src/tools/effects.ts) | 23 | 0 | `—` → `—` |
 
-### Non-effects modules (31 modules, 338 tools)
+### Non-effects modules (31 modules, 340 tools)
 
 | Module | Lines | Tools | First → Last |
 |---|---|---|---|
@@ -66,10 +66,10 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [health.ts](../src/tools/health.ts) | 180 | 4 | `ping` → `flush_cache` |
 | [tracks.ts](../src/tools/tracks.ts) | 213 | 4 | `add_track` → `toggle_track_visibility` |
 | [generators.ts](../src/tools/generators.ts) | 239 | 3 | `add_black_video` → `add_universal_counting_leader` |
+| [sidecar.ts](../src/tools/sidecar.ts) | 386 | 3 | `remove_silence_local` → `cut_filler_words_local` |
 | [stock.ts](../src/tools/stock.ts) | 388 | 2 | `stock_search` → `stock_download` |
 | [workspace.ts](../src/tools/workspace.ts) | 49 | 2 | `get_workspaces` → `set_workspace` |
 | [project-manager.ts](../src/tools/project-manager.ts) | 111 | 1 | `consolidate_and_transfer` → `consolidate_and_transfer` |
-| [sidecar.ts](../src/tools/sidecar.ts) | 243 | 1 | `remove_silence_local` → `remove_silence_local` |
 <!-- AUTOGEN-END:modules -->
 
 ---
