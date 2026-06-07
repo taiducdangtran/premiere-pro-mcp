@@ -8,7 +8,7 @@
 | Hệ thống | Đếm | Chi tiết |
 |---|---|---|
 | **premiere-pro-mcp** tools | **499** | 41 module trong [`src/tools/`](../src/tools/) (9 effects-* + 32 khác) |
-| premiere LOC | 33,794 | TypeScript only |
+| premiere LOC | 33,796 | TypeScript only |
 | **after-effects-mcp** tools | **141** | [`src/tools/`](file:///Users/tai.ddtran/after-effects-mcp/src/tools) (counted via name: declarations) |
 | **Skills** | **179** | 4 higgsfield-* + 28 tglt-* ở [`~/.claude/skills/`](file:///Users/tai.ddtran/.claude/skills) |
 | **Asset catalog** | **14,113** | Generated 2026-05-24 |
@@ -53,7 +53,7 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [captions.ts](../src/tools/captions.ts) | 602 | 10 | `create_caption_track` → `analyze_transcript_gaps` |
 | [discovery.ts](../src/tools/discovery.ts) | 499 | 10 | `get_project_info` → `get_clip_at_position` |
 | [metadata.ts](../src/tools/metadata.ts) | 285 | 9 | `get_metadata` → `get_color_space` |
-| [analytics.ts](../src/tools/analytics.ts) | 434 | 8 | `get_pacing_report` → `export_project_report` |
+| [analytics.ts](../src/tools/analytics.ts) | 436 | 8 | `get_pacing_report` → `export_project_report` |
 | [audio.ts](../src/tools/audio.ts) | 595 | 8 | `adjust_audio_levels` → `set_audio_channel_mapping` |
 | [keyframes.ts](../src/tools/keyframes.ts) | 700 | 8 | `get_effect_properties` → `get_value_at_time` |
 | [transitions.ts](../src/tools/transitions.ts) | 633 | 8 | `add_transition` → `remove_transition` |

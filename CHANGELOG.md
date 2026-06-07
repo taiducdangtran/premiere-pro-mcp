@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.90] - 2026-06-07 — WS-3 analytics: accurate byteLength (tester nit)
+
+Tool count **499** (no change). Polish from the v1.2.89 tester review of the export_* tools.
+
+### Fixed
+
+- **`byteLength` was a char count, not a byte count** (`export_clip_list` / `export_timeline_as_text` / `export_project_report`). It returned `content.length` (UTF-16 code units), which undercounts multi-byte UTF-8 text — e.g. a Vietnamese CSV reported 25860 vs 27294 on disk. Now reports `File.length` (the true on-disk UTF-8 byte count, live-verified `== wc -c`) as `byteLength`, plus `charLength` for the code-unit count. The files were always written correctly — only the metric was off.
+
+### Not a bug (verified, tester nit #2)
+
+- **CSV quoting is already RFC-4180 compliant.** `export_clip_list`'s `__csv` quotes any field containing `,`, `"`, or newline and doubles embedded quotes — live-verified: `clip, take 2.mp4` → `"clip, take 2.mp4"`, `she said "hi"` → `"she said ""hi"""`. No quotes appeared in the gate output only because no field needed them (the current project's names/paths contain no commas). No change needed.
+
 ## [1.2.89] - 2026-06-07 — WS-3: Analytics / report tools (read-only, +8)
 
 Tool count **499** (+8). First WS-3 slice — the ⭐-priority **Analytics/report read-only group** from the [ROADMAP](docs/plans/ROADMAP.md) (ported from the ayushozha audit). Pure reads computed from the sequence/project DOM (zero mutation → safe on the real project; no SANDBOX needed). New module [src/tools/analytics.ts](src/tools/analytics.ts), registered in [server.ts](src/server.ts).

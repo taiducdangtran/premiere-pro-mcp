@@ -51,7 +51,9 @@ const ANALYTICS_HELPERS = `
     try { wrote = f.write(content); } catch (eW) { try { f.close(); } catch (eC) {} return { ok: false, error: "write threw: " + eW.toString() }; }
     f.close();
     if (!f.exists) return { ok: false, error: "file not on disk after write (path writable?): " + path };
-    return { ok: true, bytes: content.length };
+    // File.length = true on-disk UTF-8 byte count (live-verified == wc -c). content.length is
+    // UTF-16 code units, which undercounts multi-byte text (e.g. Vietnamese) — report both.
+    return { ok: true, bytes: f.length, charLength: content.length };
   }
 `;
 
@@ -311,7 +313,7 @@ export function getAnalyticsTools(bridgeOptions: BridgeOptions) {
           }
           var w = __writeTextFile("${escapeForExtendScript(args.output_path)}", content);
           if (!w.ok) return __result({ failed: true, tool: "export_clip_list", error: w.error, outputPath: "${escapeForExtendScript(args.output_path)}" });
-          return __result({ written: true, outputPath: "${escapeForExtendScript(args.output_path)}", format: fmt, clipCount: rows.length, byteLength: w.bytes });
+          return __result({ written: true, outputPath: "${escapeForExtendScript(args.output_path)}", format: fmt, clipCount: rows.length, byteLength: w.bytes, charLength: w.charLength });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -358,7 +360,7 @@ export function getAnalyticsTools(bridgeOptions: BridgeOptions) {
           var content = L.join(__NL);
           var w = __writeTextFile("${escapeForExtendScript(args.output_path)}", content);
           if (!w.ok) return __result({ failed: true, tool: "export_timeline_as_text", error: w.error, outputPath: "${escapeForExtendScript(args.output_path)}" });
-          return __result({ written: true, outputPath: "${escapeForExtendScript(args.output_path)}", lineCount: L.length, byteLength: w.bytes });
+          return __result({ written: true, outputPath: "${escapeForExtendScript(args.output_path)}", lineCount: L.length, byteLength: w.bytes, charLength: w.charLength });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -424,7 +426,7 @@ export function getAnalyticsTools(bridgeOptions: BridgeOptions) {
           }
           var w = __writeTextFile("${escapeForExtendScript(args.output_path)}", content);
           if (!w.ok) return __result({ failed: true, tool: "export_project_report", error: w.error, outputPath: "${escapeForExtendScript(args.output_path)}" });
-          return __result({ written: true, outputPath: "${escapeForExtendScript(args.output_path)}", format: fmt, sequenceCount: seqs.length, mediaClipCount: mediaCount, byteLength: w.bytes });
+          return __result({ written: true, outputPath: "${escapeForExtendScript(args.output_path)}", format: fmt, sequenceCount: seqs.length, mediaClipCount: mediaCount, byteLength: w.bytes, charLength: w.charLength });
         `);
         return sendCommand(script, bridgeOptions);
       },
