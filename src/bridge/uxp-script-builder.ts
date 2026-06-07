@@ -23,6 +23,10 @@
  *                                MEDIA items, so transcript tools target sequences.
  *   runTransaction(project, label, (compoundAction) => { ... })  — lockedAccess
  *                                + executeTransaction wrapper, returns boolean
+ *   execute(getActions, project, label) — adb-mcp-style array form: getActions()
+ *                                runs inside the transaction and returns an
+ *                                Action[]; each is added. Returns boolean. Use
+ *                                when you build the action(s) lazily / in steps.
  */
 export function buildUxpScript(code: string): string {
   return `(async () => {
@@ -113,6 +117,22 @@ export function buildUxpScript(code: string): string {
     let ok = false;
     project.lockedAccess(() => {
       ok = project.executeTransaction((compoundAction) => { build(compoundAction); }, label);
+    });
+    return ok;
+  };
+  // WS-1 (v1.2.88): adb-mcp-style execute(getActions, project, label) — the
+  // ARRAY-returning sibling of runTransaction (mirrors adb-mcp utils.js:166).
+  // getActions() runs INSIDE the transaction and returns an array of pre-built
+  // actions, each added to one compound transaction. Used by the two-phase
+  // effect-keyframe tool (it runs createSetTimeVaryingAction + createAddKeyframeAction
+  // as SEPARATE transactions) and the marker tools. Returns boolean.
+  const execute = (getActions, project, label) => {
+    let ok = false;
+    project.lockedAccess(() => {
+      ok = project.executeTransaction((compoundAction) => {
+        const actions = getActions() || [];
+        for (const a of actions) compoundAction.addAction(a);
+      }, label || "MCP Transaction");
     });
     return ok;
   };

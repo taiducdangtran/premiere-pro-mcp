@@ -6,6 +6,18 @@
 
 ---
 
+## v1.2.88 (2026-06-07 — WS-1 UXP video effect param value-read, Premiere 26.2.2)
+
+> Found + fixed live on SANDBOX (26.2.2) during the v1.2.88 WS-1 video/keyframe/marker verify-gate (7/7 PASS). Same object→string class as #150. API detail: [CHANGELOG](../../CHANGELOG.md) v1.2.88.
+
+| Bug | Tool | Symptom | Fix | Verify |
+|---|---|---|---|---|
+| **#152** (P2) | `uxp_list_clip_video_effects` | Param `value` = `"[object Keyframe]"` — `ComponentParam.getStartValue()` returns a Keyframe object, the old code stringified it | `__kfScalar` unwraps `kf.value.value` (scalar; matches Adobe `keyframe.ts`); 2D params → `{x,y}` if present, else `null`. [src/tools/uxp.ts](../../src/tools/uxp.ts) `VIDEO_HELPERS_JS` | ✅ live: Scale `100`, Blurriness `25` (numbers); Position → `null` (clean, not garbage) |
+
+> **Note (not a bug):** video keyframe adds ARE verifiable on 26.2.2 — `getKeyframeListAsTickTimes` (count+times) + `getKeyframePtr(t).value.value` (landed value, gate read back `30`). `list_clip_video_effects.value` shows the param's *start* value via `getStartValue`, which can differ from a keyframe value; `keyframeCount`/`timeVarying` flag animation. Effect matchNames are `AE.*`-prefixed on 26.2.2 (not `PR.*`).
+
+---
+
 ## v1.2.87 (2026-06-06 — WS-1 UXP audio-chain name path + error serialize, Premiere 26.2.2)
 
 > Found + re-verified live on SANDBOX (26.2.2) trong cùng phiên tester verify WS-1. Cả 2 đều FIXED + RE-VERIFIED LIVE. Chi tiết API: memory `uxp-component-api-26-2-2`.

@@ -3,7 +3,7 @@
 > Ngày: 2026-06-05 · Baseline: v1.2.82 (~477 tools) · Host: Premiere 26.2.2
 > Cơ sở bằng chứng: [báo cáo CEP⇄UXP](../research/cep-uxp-workflow-expansion-report.md) + **10 repo tham chiếu** clone tại `/Users/tai.ddtran/Documents/uxp-mcp-reference/` + nhiều phân tích agent (UXP API surface · tool gap 1,061-audit · OpenCut sidecar · transport/build · 4 alt-method feasibility).
 > **Định hướng version mới = "Hybrid Plugin"** (xem §0.5): hợp nhất CEP + UXP + Engine Sidecar (+ tùy chọn headless/native) dưới một MCP server duy nhất. Đây là kiến trúc hội tụ của các project tốt nhất (adb-mcp, OpenCut).
-> **Trạng thái: ĐANG THỰC THI.** S1 (WS-0+WS-2 audio-cut) ✅ DONE v1.2.85 · S2 sidecar (transcribe+filler) ✅ DONE v1.2.86 · S2 WS-1 audio-chain ✅ DONE v1.2.87 (re-verified live; #150/#151 fixed). Mọi item có verify-gate SANDBOX live trước khi tính "done" — tiến độ chi tiết ở [STATUS.md](../STATUS.md).
+> **Trạng thái: ĐANG THỰC THI.** S1 (WS-0+WS-2 audio-cut) ✅ DONE v1.2.85 · S2 sidecar (transcribe+filler) ✅ DONE v1.2.86 · S2 WS-1 audio-chain ✅ DONE v1.2.87 · S2 WS-1 video-fx+keyframe+markers ✅ DONE v1.2.88 (verified live 7/7). **→ WS-1 KHÉP SỔ.** Kế tiếp: WS-3 (port 36 tool ayushozha new-real) + WS-3a spike `execute_menu_item`. Mọi item có verify-gate SANDBOX live trước khi tính "done" — tiến độ chi tiết ở [STATUS.md](../STATUS.md).
 > **Quy ước ROADMAP ↔ STATUS:** *ROADMAP = epics & thứ tự (đổi mỗi phiên plan). [STATUS.md](../STATUS.md) = con trỏ "đang làm gì" (đổi mỗi lần ship).* KHÔNG list việc-pending ở 2 nơi — tiến độ hiện tại đọc ở STATUS.
 
 ---
@@ -248,7 +248,7 @@ Nếu cần phát hành plugin cho user non-dev (không qua UDT): bolt-uxp `mani
 ### Sprint 2 (sau khi Sprint 1 xanh)
 - B (sidecar): `transcribe_local` (faster-whisper word-level → SRT) + `cut_filler_words_local`. **✅ DONE v1.2.86 — 5/5 verify-gate PASS live trên SANDBOX 26.2.2** (commit `c8106c0`). Engine `transcribe` chạy trên Python 3.14.
 - WS-1 audio-chain: `uxp_list_clip_audio_effects` · `uxp_remove_audio_effect` · `uxp_set_audio_param` · `uxp_reorder_audio_chain`. **✅ DONE v1.2.87 — RE-VERIFIED LIVE** (SANDBOX 26.2.2, 2026-06-06): name + index path đều chạy; #150 (name=`[object Promise]`) + #151 (error `[object Object]`) fixed; `set_audio_param` honest `verified:false` (platform limit — ComponentParam không có value-read). Còn lại WS-1: `uxp_apply_video_effect`+keyframe, clip-markers.
-- WS-1 còn lại: `execute(getActions)` helper + `uxp_apply_video_effect`+`uxp_set_effect_keyframe` (two-phase) + clip-level markers. *(chưa làm)*
+- WS-1 còn lại: `execute(getActions)` helper + `uxp_apply_video_effect`+`uxp_set_effect_keyframe` (two-phase) + clip-level markers. **✅ DONE v1.2.88 (2026-06-07), VERIFIED LIVE 7/7 gate trên SANDBOX 26.2.2** — +6 tool (list/apply video-fx, list-clip video-fx, set-effect-keyframe, list/add markers) + `execute()` helper. Keyframe **VERIFIABLE** (count+value read-back qua `getKeyframeListAsTickTimes`/`getKeyframePtr`), khác set_audio_param. Marker chạy trên project-item (UXP-only win). 1 bug found+fixed trong gate (`list_clip_video_effects.value` `[object Keyframe]` → `__kfScalar` unwrap `kf.value.value`; cùng họ #150). matchName 26.2.2 = `AE.*`. **→ WS-1 KHÉP SỔ** — hết item Adobe-surface ở WS-1.
 - WS-3a: SPIKE `execute_menu_item` (`qe.executeCommand` — probe; có thể dead per BLOCKED.md). *(chưa làm)*
 
 ### Sprint 3

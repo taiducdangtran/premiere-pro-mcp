@@ -4,6 +4,44 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.88] - 2026-06-07 — Sprint 2 (WS-1): UXP video effect + two-phase keyframe + clip-level markers
+
+Tool count **491** (+6). Completes the remaining WS-1 surface from the [ROADMAP](docs/plans/ROADMAP.md): the **video** counterpart of the audio-chain (apply/list effects), the **two-phase keyframe** API for animating effect params, and **clip-level markers** (markers on a Project-panel item, which the CEP `add_marker` can't reach). Built from Adobe's official `uxp-premiere-samples` (premiere-api panel: `effects.ts`, `keyframe.ts`, `markers.ts`) and the same async-name-resolution pattern that fixed #150. **✅ VERIFIED LIVE PASS — 7/7 gate on a SANDBOX (host 26.2.2, 2026-06-07).** One bug found + fixed during the gate (value extraction, below). **WS-1 closed** — no more Adobe-surface items remain in WS-1.
+
+### Added (all in [src/tools/uxp.ts](src/tools/uxp.ts), require the UXP Executor panel)
+
+- **`uxp_list_video_effects`** — read-only: the available video-effect matchNames (`VideoFilterFactory.getMatchNames`). The UXP twin of CEP `list_available_effects` — pass its names to `uxp_apply_video_effect` so the name comes from the same factory that creates the component.
+- **`uxp_apply_video_effect`** — apply a video effect by matchName (`VideoFilterFactory.createComponent` + `createInsertComponentAction`), with a component-count read-back (`applied:false` on no-op). One clip or `all_clips_on_track`. The future-proof UXP path for when a CEP effect zombies out.
+- **`uxp_list_clip_video_effects`** — read-only **discovery** tool for keyframing: lists the effects on a video clip + each param (index, displayName, **value**, **keyframeCount**, timeVarying). Unlike audio params, video `ComponentParam` exposes `getStartValue`/`getKeyframeListAsTickTimes` (per Adobe's sample) — so values *and* keyframe counts are readable here.
+- **`uxp_set_effect_keyframe`** — the **two-phase keyframe**: `createSetTimeVaryingAction(true)` FIRST, then `createAddKeyframeAction` (mirrors Adobe's `keyframe.ts`), with optional `interpolation`. **VERIFIABLE** (unlike `uxp_set_audio_param`): reads `getKeyframeListAsTickTimes` back and returns `verified:true` only when the keyframe count grew or the target time appears; honest `verified:false`/`verifiable:false` if the read isn't available on the host.
+- **`uxp_list_markers`** — read-only: markers on the active sequence (default) OR a named project item (`ppro.Markers.getMarkers` accepts both). Returns name/type/comment/colorIndex/start/duration.
+- **`uxp_add_marker`** — add a marker (comment/chapter/weblink/flvcuepoint/segmentation) to a sequence OR a **project item** (the UXP-only win), with a marker-count read-back (`verified:false` on no-op).
+
+### Helper
+
+- **`execute(getActions, project, label)`** added to [src/bridge/uxp-script-builder.ts](src/bridge/uxp-script-builder.ts) — the adb-mcp-style array-returning sibling of `runTransaction`; `getActions()` runs inside the transaction and returns an `Action[]`. Used to run the keyframe two-phase as separate transactions and to add markers. (ROADMAP WS-1 helper item.)
+
+### Fixed (from the live verify pass)
+
+- **Value extraction in `uxp_list_clip_video_effects` — `value` returned `"[object Keyframe]"`.** Live-probed: on 26.2.2 `ComponentParam.getStartValue()` returns a **Keyframe object** (`{ value, position }`), and the scalar is at `kf.value.value` (matches Adobe's `keyframe.ts`). The old code passed the Keyframe straight to `__safeVal`, which stringified it. New `__kfScalar` unwraps `kf.value.value` → a real number (Scale → `100`, Blurriness → `25`); 2D params (Position/Anchor) return `{x,y}` if present, else `null` (clean, not a garbage string). Same class as #150 (object → string). ([src/tools/uxp.ts](src/tools/uxp.ts) `VIDEO_HELPERS_JS`.)
+
+### Notes from the live probe (recorded for users)
+
+- Video effect **matchNames are `AE.*`-prefixed** on 26.2.2 (the AE effect engine), e.g. `AE.ADBE Gaussian Blur 2` — NOT `PR.ADBE …`. Always pull the name from `uxp_list_video_effects`. Tool docs/examples corrected.
+- **Keyframe adds are genuinely VERIFIABLE** (unlike audio): `getKeyframeListAsTickTimes` reads back the count + times, and `getKeyframePtr(t).value.value` confirms the landed value (gate set Blurriness=30 @ t=1 → read back `30`). `getStartValue` reports the param's separate *start* value, so `list_clip_video_effects.value` can differ from a keyframe value — `keyframeCount`/`timeVarying` flag the animation.
+
+### Verify-gate (Sprint 2, WS-1 video/keyframe/markers slice) — ✅ ALL PASS (live SANDBOX, host 26.2.2, 2026-06-07)
+
+> SANDBOX = `Sequence dựng official Copy Copy` (throwaway dup; deleted after the gate). Client originals untouched; the one project-item marker added in step 5b was removed in cleanup.
+
+1. ✅ `uxp_list_video_effects filter:"blur"` → 10/105 matchNames (`AE.ADBE Gaussian Blur 2`, …), `hasDisplayNames:true`.
+2. ✅ `uxp_apply_video_effect "AE.ADBE Gaussian Blur 2"` on V1 clip `C7984.MP4` → `applied:true`, chain `2→3`.
+3. ✅ `uxp_list_clip_video_effects` → `Opacity` / `Motion` / `Gaussian Blur (Legacy)`, real param names + **scalar values** (post-fix) + `keyframeCount` (Motion.Scale `2`, timeVarying:true) — no `"[object Promise]"`/`"[object Keyframe]"`.
+4. ✅ `uxp_set_effect_keyframe effect_name:"Gaussian Blur" param_name:"Blurriness" time_seconds:1 value:30 interpolation:"bezier"` → `verified:true`, count `0→1`, `afterTimes:[1]`, `targetTimeFound:true`, `interpolationApplied:true`; keyframe value read back = `30`.
+5. ✅ `uxp_add_marker "Cut" chapter t:2` on sequence → `verified:true`, count `25→26`; `project_item_name:"C7984.MP4"` → marker on the **project item**, count `0→1`, `verified:true` (the UXP-only win).
+6. ✅ `uxp_list_markers` → sequence shows the "Cut" Chapter (name/type/comment/start read back); project item shows its "ClipMark".
+7. ✅ Wrong-name paths → readable `error` string + structured fields (not `[object Object]`).
+
 ## [1.2.87] - 2026-06-06 — Sprint 2 (WS-1): UXP audio-chain editors (list / remove / set-param / reorder)
 
 Tool count **485** (+4). Completes the audio-effect chain over UXP — apply already worked ([1.2.82]), now you can **inspect, remove, tune, and reorder** the effects on a clip. Live-verified on a SANDBOX (host 26.2.2): the **`effect_index` path works** for all (list enumerates, remove `count−1`, reorder swaps with `countHeld`). The first pass exposed two bugs in the name path + one platform limit — **fixed + re-verified live PASS (2026-06-06)**.

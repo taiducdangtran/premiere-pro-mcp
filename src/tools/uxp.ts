@@ -66,6 +66,142 @@ const AUDIO_HELPERS_JS = `
   };
 `;
 
+// Shared helpers (WS-1, v1.2.88) for the VIDEO effect-chain + keyframe tools.
+// Surface confirmed against Adobe's official uxp-premiere-samples (premiere-api panel:
+// effects.ts VideoFilterFactory.createComponent + createInsertComponentAction;
+// keyframe.ts createSetTimeVaryingAction → createAddKeyframeAction two-phase,
+// getKeyframeListAsTickTimes / getStartValue). Unlike AUDIO ComponentParam (no
+// value-read on stable, bug #150 family), VIDEO params expose getStartValue()/
+// getKeyframeListAsTickTimes() per Adobe's sample — so keyframe adds ARE verifiable
+// via a keyframe-count read-back. All async getters are awaited via __awaitMaybe so
+// the same code survives whether stable 26.2.2 returns a value or a Promise.
+const VIDEO_HELPERS_JS = `
+  const __awaitMaybe = async (v) => (v && typeof v.then === "function") ? await v : v;
+  const __safeVal = (v) => (typeof v === "number" || typeof v === "string" || typeof v === "boolean") ? v : (v == null ? null : String(v));
+  // Component NAME is async on stable 26.2.2 (bug #150): getDisplayName() = human
+  // name, getMatchName() = GUID. AWAIT outside lockedAccess.
+  const __resolveCompName = async (c) => {
+    try { const dn = await __awaitMaybe(c.getDisplayName()); if (dn != null) return String(dn); } catch (e) {}
+    try { const mn = await __awaitMaybe(c.getMatchName()); if (mn != null) return String(mn); } catch (e) {}
+    try { if (c.name != null) return String(c.name); } catch (e) {}
+    return null;
+  };
+  // getStartValue() returns a Keyframe OBJECT (not a scalar): live-probed on 26.2.2 a
+  // Keyframe has { value, position } and the scalar is kf.value.value (matches Adobe's
+  // keyframe.ts: keyframe.value.value). Points/colors expose components on the inner
+  // value. Extract a JSON-friendly value (number/string/bool or {x,y,…}), else null —
+  // without this, __safeVal stringified it to "[object Keyframe]" (bug found in v1.2.88 gate).
+  const __kfScalar = (kf) => {
+    if (kf == null) return null;
+    let v; try { v = kf.value; } catch (e) { return null; }
+    if (v == null) return null;
+    let inner = v;
+    try { if (typeof v === "object" && v.value !== undefined) inner = v.value; } catch (e) {}
+    if (typeof inner === "number" || typeof inner === "string" || typeof inner === "boolean") return inner;
+    if (inner != null && typeof inner === "object") {
+      const o = {};
+      try { for (const k of ["x", "y", "z", "red", "green", "blue", "alpha"]) { if (inner[k] !== undefined) o[k] = inner[k]; } } catch (e) {}
+      if (Object.keys(o).length) return o;
+    }
+    return null;
+  };
+  // Read a VIDEO ComponentParam (value + keyframe count + time-varying). Read-only:
+  // does NOT toggle time-varying (the Adobe sample sets it false before getStartValue,
+  // but we never want a list/probe to mutate). Any read may be sync or async → awaitMaybe.
+  const __vReadParam = async (p) => {
+    let dn = null, val = null, kfCount = null, tv = null;
+    try { dn = p.displayName; } catch (e) {}
+    try { val = __kfScalar(await __awaitMaybe(p.getStartValue())); } catch (e) {}
+    try { const ks = await __awaitMaybe(p.getKeyframeListAsTickTimes()); kfCount = (ks && ks.length != null) ? ks.length : null; } catch (e) {}
+    try { tv = (typeof p.isTimeVarying === "function") ? await __awaitMaybe(p.isTimeVarying()) : null; } catch (e) {}
+    return { displayName: dn, value: val, keyframeCount: kfCount, timeVarying: (tv == null ? null : !!tv) };
+  };
+  // Keyframe times (seconds[]) for verification, or null if unreadable on this host.
+  const __kfTimes = async (p) => {
+    try {
+      const ks = await __awaitMaybe(p.getKeyframeListAsTickTimes());
+      if (!ks) return null;
+      const out = [];
+      for (const t of ks) { try { out.push(t && t.seconds != null ? t.seconds : __safeVal(t)); } catch (e) {} }
+      return out;
+    } catch (e) { return null; }
+  };
+  const __resolveVideoChain = async (trackIndex, clipIndex) => {
+    const seq = await getSequence();
+    const track = await seq.getVideoTrack(trackIndex);
+    if (!track) throw new Error("No video track at index " + trackIndex);
+    const items = await track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
+    if (!items.length) throw new Error("Video track " + trackIndex + " has no clips");
+    if (clipIndex < 0 || clipIndex >= items.length) throw new Error("clip_index out of range (0.." + (items.length - 1) + ")");
+    const clip = items[clipIndex];
+    const chain = await clip.getComponentChain();
+    let clipName = null; try { clipName = await clip.getName(); } catch (e) {}
+    return { clip, chain, clipName };
+  };
+  // Map a friendly interpolation key to ppro.Constants.InterpolationMode (probed —
+  // only BEZIER is proven present in Adobe's keyframe.ts; others resolved if defined).
+  const __interpMode = (key) => {
+    const IM = (ppro.Constants && ppro.Constants.InterpolationMode) ? ppro.Constants.InterpolationMode : {};
+    const map = { linear: "LINEAR", bezier: "BEZIER", hold: "HOLD", ease_in: "EASE_IN", ease_out: "EASE_OUT", auto: "AUTO_BEZIER" };
+    const k = String(key || "").toLowerCase();
+    const memberName = map[k];
+    const mode = (memberName && IM[memberName] !== undefined) ? IM[memberName] : null;
+    return { mode, memberName: memberName || null, resolved: mode != null };
+  };
+`;
+
+// Shared helpers (WS-1, v1.2.88) for the clip-level MARKER tools. Surface confirmed
+// against Adobe's official uxp-premiere-samples markers.ts: ppro.Markers.getMarkers()
+// accepts BOTH a Sequence and a ProjectItem (the UXP-only win — markers on a PROJECT
+// ITEM, which the CEP marker tools can't reach), owner.getMarkers() returns Marker[],
+// owner.createAddMarkerAction(name, type, TickTime pos, TickTime dur, comment).
+// Marker reads are SYNC in the sample but awaited via __awaitMaybe in case stable
+// drifts them to async (like Component names did — bug #150).
+const MARKER_HELPERS_JS = `
+  const __awaitMaybe = async (v) => (v && typeof v.then === "function") ? await v : v;
+  const __safeVal = (v) => (typeof v === "number" || typeof v === "string" || typeof v === "boolean") ? v : (v == null ? null : String(v));
+  // Resolve a marker OWNER for the active sequence (default) or a named project item.
+  const __resolveMarkerOwner = async (name) => {
+    if (name != null) {
+      const item = await findClipProjectItem(name);
+      if (!item) throw new Error("Project item not found: " + name);
+      const owner = await ppro.Markers.getMarkers(item);
+      if (!owner) throw new Error("No Markers owner for project item: " + name);
+      return { owner, target: name, scope: "projectItem" };
+    }
+    const seq = await getSequence();
+    const owner = await ppro.Markers.getMarkers(seq);
+    if (!owner) throw new Error("No Markers owner for active sequence");
+    return { owner, target: seq.name, scope: "sequence" };
+  };
+  const __markerCount = async (owner) => {
+    try { const ms = await __awaitMaybe(owner.getMarkers()); return (ms && ms.length != null) ? ms.length : null; } catch (e) { return null; }
+  };
+  const __secondsOf = (x) => {
+    if (x == null) return null;
+    try { if (x.seconds != null) return x.seconds; } catch (e) {}
+    return (typeof x === "number") ? x : null;
+  };
+  const __readMarker = async (m) => {
+    let name = null, type = null, comment = null, colorIndex = null, start = null, duration = null;
+    try { name = await __awaitMaybe(m.getName()); } catch (e) {}
+    try { type = await __awaitMaybe(m.getType()); } catch (e) {}
+    try { comment = (typeof m.getComments === "function") ? await __awaitMaybe(m.getComments()) : (m.comments != null ? m.comments : null); } catch (e) {}
+    try { colorIndex = (typeof m.getColorIndex === "function") ? await __awaitMaybe(m.getColorIndex()) : null; } catch (e) {}
+    try { start = __secondsOf((typeof m.getStart === "function") ? await __awaitMaybe(m.getStart()) : (m.start != null ? m.start : null)); } catch (e) {}
+    try { duration = __secondsOf((typeof m.getDuration === "function") ? await __awaitMaybe(m.getDuration()) : (m.duration != null ? m.duration : null)); } catch (e) {}
+    return { name: __safeVal(name), type: __safeVal(type), comment: __safeVal(comment), colorIndex: colorIndex, startSeconds: start, durationSeconds: duration };
+  };
+  // Map a friendly marker-type key to ppro.Marker.MARKER_TYPE_* (probed; defaults to COMMENT).
+  const __markerType = (key) => {
+    const M = ppro.Marker || {};
+    const map = { comment: M.MARKER_TYPE_COMMENT, chapter: M.MARKER_TYPE_CHAPTER, weblink: M.MARKER_TYPE_WEBLINK, flvcuepoint: M.MARKER_TYPE_FLVCUEPOINT, segmentation: M.MARKER_TYPE_SEGMENTATION };
+    const k = String(key || "comment").toLowerCase();
+    const known = map[k] !== undefined;
+    return { value: known ? map[k] : M.MARKER_TYPE_COMMENT, resolved: known ? k : "comment", known };
+  };
+`;
+
 export function getUxpTools(bridgeOptions: BridgeOptions) {
   const baseTimeout = bridgeOptions.timeoutMs;
 
@@ -403,6 +539,298 @@ Returns the full chain order (\`orderAfter\`, names) + \`countHeld\` so you can 
     for (const c of orderComps) { let nm = null; try { nm = await __resolveCompName(c); } catch (e) {} orderAfter.push(nm); }
     const countHeld = (after != null && after === before);
     return __result({ reordered: ok && countHeld, transactionOk: ok, clip: clipName, movedName: movedName, fromIndex: __from, toIndex: __to, componentCountBefore: before, componentCountAfter: after, countHeld: countHeld, orderAfter: orderAfter });`;
+        return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
+      },
+    },
+
+    uxp_list_video_effects: {
+      description: `List the VIDEO effect matchNames available in Premiere via the UXP \`ppro.VideoFilterFactory.getMatchNames\` API (e.g. 'PR.ADBE Gaussian Blur', 'PR.ADBE Gamma Correction'). These matchNames are the values \`uxp_apply_video_effect\` accepts. Read-only.
+
+This is the UXP twin of the CEP \`list_available_effects\` — use it when working the UXP video path so the name you pass to \`uxp_apply_video_effect\` comes from the SAME factory that will create the component (avoids a CEP-lists-it / UXP-can't-create-it mismatch). Requires the UXP Executor panel.`,
+      parameters: {
+        type: "object" as const,
+        properties: {
+          filter: {
+            type: "string",
+            description: "Optional case-insensitive substring to filter the matchNames (e.g. 'blur' → Gaussian Blur / Camera Blur / Directional Blur).",
+          },
+        },
+      },
+      handler: async (args: { filter?: string }) => {
+        const code = `
+    const __filter = ${JSON.stringify(args.filter ?? null)};
+    const matchNames = await ppro.VideoFilterFactory.getMatchNames();
+    let displayNames = null;
+    try { if (typeof ppro.VideoFilterFactory.getDisplayNames === "function") displayNames = await ppro.VideoFilterFactory.getDisplayNames(); } catch (e) {}
+    let out = matchNames;
+    if (__filter) { const f = String(__filter).toLowerCase(); out = matchNames.filter(n => String(n).toLowerCase().indexOf(f) >= 0); }
+    return __result({ count: out.length, total: matchNames.length, hasDisplayNames: displayNames != null, effects: out });`;
+        return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
+      },
+    },
+
+    uxp_apply_video_effect: {
+      description: `Apply a VIDEO effect (by matchName) to a video clip via the UXP \`ppro.VideoFilterFactory.createComponent\` + component-chain API. The UXP/future-proof counterpart of the CEP effect tools (apply_gaussian_blur, apply_effect, …): build it into the UXP path when a CEP effect zombies out on a future host. Verified pattern: appends the effect as a real component (chain count +1), with a component-count read-back so a no-op surfaces as \`applied:false\`.
+
+Pass a matchName from \`uxp_list_video_effects\` (on 26.2.2 these are AE.*-prefixed, e.g. 'AE.ADBE Gaussian Blur 2'). Targets one clip by (track_index, clip_index); set all_clips_on_track:true to apply to every clip on the track. Live-verified on 26.2.2 (chain count +1). MUTATES — test on a SANDBOX first. Requires the UXP Executor panel.`,
+      parameters: {
+        type: "object" as const,
+        properties: {
+          effect_match_name: {
+            type: "string",
+            description: "Video effect matchName from uxp_list_video_effects (AE.*-prefixed on 26.2.2, e.g. 'AE.ADBE Gaussian Blur 2'). Must match the factory list exactly.",
+          },
+          track_index: { type: "number", description: "Video track index (0-based; V1 = 0). Default 0." },
+          clip_index: { type: "number", description: "Clip index on the track (0-based). Default 0. Ignored when all_clips_on_track is true." },
+          all_clips_on_track: { type: "boolean", description: "If true, apply to every clip on the track (ignores clip_index). Default false." },
+          insert_index: { type: "number", description: "Position in the component chain to insert at. Default = end (append after existing effects). Low indices are built-in components (Motion/Opacity) — appending is safest." },
+        },
+        required: ["effect_match_name"],
+      },
+      handler: async (args: { effect_match_name: string; track_index?: number; clip_index?: number; all_clips_on_track?: boolean; insert_index?: number }) => {
+        const code = `
+    const __match = ${JSON.stringify(args.effect_match_name)};
+    const __ti = ${args.track_index ?? 0};
+    const __ci = ${args.clip_index ?? 0};
+    const __all = ${args.all_clips_on_track === true ? "true" : "false"};
+    const __insert = ${typeof args.insert_index === "number" ? args.insert_index : "null"};
+    const allNames = await ppro.VideoFilterFactory.getMatchNames();
+    if (allNames.indexOf(__match) < 0) return __error({ reason: "Video effect matchName not found: '" + __match + "'. Use uxp_list_video_effects (" + allNames.length + " available).", effect_match_name: __match });
+    const seq = await getSequence();
+    const track = await seq.getVideoTrack(__ti);
+    if (!track) return __error("No video track at index " + __ti);
+    const items = await track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
+    if (!items.length) return __error("Video track " + __ti + " has no clips");
+    let targets;
+    if (__all) targets = items;
+    else { if (__ci < 0 || __ci >= items.length) return __error("clip_index out of range (0.." + (items.length - 1) + ")"); targets = [items[__ci]]; }
+    const project = await getProject();
+    const results = [];
+    for (const clip of targets) {
+      const chain = await clip.getComponentChain();
+      const before = chain.getComponentCount();
+      const comp = await ppro.VideoFilterFactory.createComponent(__match);
+      const at = (__insert == null) ? before : __insert;
+      const ok = runTransaction(project, "Apply Video Effect: " + __match, (ca) => ca.addAction(chain.createInsertComponentAction(comp, at)));
+      const after = (await clip.getComponentChain()).getComponentCount();
+      let clipName = null; try { clipName = await clip.getName(); } catch (e) {}
+      results.push({ clip: clipName, applied: ok && (after - before === 1), transactionOk: ok, insertedAt: at, before, after, added: after - before });
+    }
+    return __result({ effect: __match, trackIndex: __ti, clipsAffected: results.length, results });`;
+        return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
+      },
+    },
+
+    uxp_list_clip_video_effects: {
+      description: `List the VIDEO effects (components) applied to a specific video clip, with each effect's parameters (index, displayName, current value, keyframeCount, timeVarying). Read-only. Uses the UXP \`ComponentChain\` + \`ComponentParam\` API (getStartValue / getKeyframeListAsTickTimes per Adobe's keyframe.ts sample).
+
+This is the DISCOVERY tool for \`uxp_set_effect_keyframe\`: call it first to get the effect index/name and the param index/name to keyframe, plus each param's current \`keyframeCount\` (so you can confirm a keyframe landed). Note: low indices are built-in components (Motion = position/scale/rotation/anchor/opacity, Opacity) — user-applied effects come after. Requires the UXP Executor panel.`,
+      parameters: {
+        type: "object" as const,
+        properties: {
+          track_index: { type: "number", description: "Video track index (0-based; V1 = 0). Default 0." },
+          clip_index: { type: "number", description: "Clip index on the track (0-based). Default 0." },
+        },
+      },
+      handler: async (args: { track_index?: number; clip_index?: number }) => {
+        const code = `
+    const __ti = ${args.track_index ?? 0};
+    const __ci = ${args.clip_index ?? 0};
+    ${VIDEO_HELPERS_JS}
+    const { chain, clipName } = await __resolveVideoChain(__ti, __ci);
+    const project = await getProject();
+    // Phase 1: collect component + param refs inside lockedAccess (getParam/displayName are sync).
+    const collected = [];
+    project.lockedAccess(() => {
+      const count = chain.getComponentCount();
+      for (let i = 0; i < count; i++) {
+        let comp = null, paramRefs = [], err = null;
+        try { comp = chain.getComponentAtIndex(i); } catch (e) { err = "getComponentAtIndex threw: " + (e && e.message ? e.message : String(e)); }
+        if (comp) {
+          for (let j = 0; j < 64; j++) {
+            let p; try { p = comp.getParam(j); } catch (e) { break; }
+            if (p == null) break;
+            let dn = null; try { dn = p.displayName; } catch (e) {}
+            if (dn == null) break;
+            paramRefs.push({ index: j, ref: p, displayName: dn });
+          }
+        }
+        collected.push({ index: i, comp, paramRefs, err });
+      }
+    });
+    // Phase 2: resolve names + read param values async OUTSIDE lockedAccess.
+    const effects = [];
+    for (const c of collected) {
+      if (c.err) { effects.push({ index: c.index, error: c.err }); continue; }
+      let name = null; try { name = await __resolveCompName(c.comp); } catch (e) {}
+      const params = [];
+      for (const pr of c.paramRefs) {
+        let info = { displayName: pr.displayName };
+        try { info = await __vReadParam(pr.ref); } catch (e) {}
+        params.push({ index: pr.index, displayName: info.displayName != null ? info.displayName : pr.displayName, value: info.value, keyframeCount: info.keyframeCount, timeVarying: info.timeVarying });
+      }
+      effects.push({ index: c.index, name: name, paramCount: params.length, params: params });
+    }
+    return __result({ trackIndex: __ti, clipIndex: __ci, clip: clipName, effectCount: effects.length, effects });`;
+        return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
+      },
+    },
+
+    uxp_set_effect_keyframe: {
+      description: `Add an animation KEYFRAME to a video effect parameter on a clip — the UXP two-phase keyframe API: \`createSetTimeVaryingAction(true)\` FIRST (enable keyframing), then \`createAddKeyframeAction\` (mirrors Adobe's official keyframe.ts). Resolves the effect (by index/name) + param (by name/index from \`uxp_list_clip_video_effects\`), sets the keyframe to \`value\` at \`time_seconds\`, with optional interpolation.
+
+VERIFIABLE on stable 26.2.2 (unlike \`uxp_set_audio_param\`): video ComponentParam exposes \`getKeyframeListAsTickTimes\`, so this reads the keyframe list back and returns \`verified:true\` only when the keyframe actually landed (count grew or the target time appears). If the read isn't available it returns honest \`verified:false\` / \`verifiable:false\` with \`set:true\`. \`time_seconds\` is the keyframe position on the clip's local effect timeline (0 = clip start) — confirm placement in Effect Controls. MUTATES — SANDBOX first. Requires the UXP Executor panel.`,
+      parameters: {
+        type: "object" as const,
+        properties: {
+          track_index: { type: "number", description: "Video track index (0-based; V1 = 0). Default 0." },
+          clip_index: { type: "number", description: "Clip index on the track (0-based). Default 0." },
+          effect_index: { type: "number", description: "Effect index in the chain (from uxp_list_clip_video_effects). Either this or effect_name." },
+          effect_name: { type: "string", description: "Case-insensitive substring of the effect name (used if effect_index omitted), e.g. 'Gaussian Blur' or 'Motion'." },
+          param_index: { type: "number", description: "Parameter index within the effect. Either this or param_name." },
+          param_name: { type: "string", description: "Parameter displayName (case-insensitive exact match; used if param_index omitted), e.g. 'Blurriness', 'Scale', 'Opacity'." },
+          time_seconds: { type: "number", description: "Keyframe position in seconds on the clip's local effect timeline (0 = clip start). Default 0." },
+          value: { type: "number", description: "The numeric value to set at the keyframe." },
+          interpolation: { type: "string", description: "Optional keyframe interpolation: 'linear' | 'bezier' | 'hold' | 'ease_in' | 'ease_out' | 'auto'. Only applied if the host exposes that mode (bezier is always present). Omit for the effect's default." },
+        },
+        required: ["value"],
+      },
+      handler: async (args: { track_index?: number; clip_index?: number; effect_index?: number; effect_name?: string; param_index?: number; param_name?: string; time_seconds?: number; value: number; interpolation?: string }) => {
+        const code = `
+    const __ti = ${args.track_index ?? 0};
+    const __ci = ${args.clip_index ?? 0};
+    const __eidx = ${args.effect_index ?? "null"};
+    const __ename = ${JSON.stringify(args.effect_name ?? null)};
+    const __pidx = ${args.param_index ?? "null"};
+    const __pname = ${JSON.stringify(args.param_name ?? null)};
+    const __time = ${typeof args.time_seconds === "number" ? args.time_seconds : 0};
+    const __value = ${typeof args.value === "number" ? args.value : "null"};
+    const __interp = ${JSON.stringify(args.interpolation ?? null)};
+    if (__value == null) return __error("value (number) is required.");
+    if (__eidx == null && __ename == null) return __error("Provide effect_index or effect_name.");
+    if (__pidx == null && __pname == null) return __error("Provide param_index or param_name.");
+    ${VIDEO_HELPERS_JS}
+    const { chain, clipName } = await __resolveVideoChain(__ti, __ci);
+    const project = await getProject();
+    // Phase 1: collect component refs.
+    const comps = [];
+    project.lockedAccess(() => { const count = chain.getComponentCount(); for (let i = 0; i < count; i++) comps.push(chain.getComponentAtIndex(i)); });
+    if (!comps.length) return __error("Clip has no components (no effects/intrinsics?).");
+    // Phase 2: resolve effect index by name (async getDisplayName) or by index.
+    let eIdx = __eidx, eName = null;
+    if (eIdx == null) {
+      for (let i = 0; i < comps.length; i++) { const nm = await __resolveCompName(comps[i]); if (nm && nm.toLowerCase().indexOf(String(__ename).toLowerCase()) >= 0) { eIdx = i; eName = nm; break; } }
+      if (eIdx == null) return __error({ reason: "Video effect not found by name '" + __ename + "' — see uxp_list_clip_video_effects.", effect_name: __ename });
+    }
+    if (eIdx < 0 || eIdx >= comps.length) return __error({ reason: "effect_index " + eIdx + " out of range (0.." + (comps.length - 1) + ")", componentCount: comps.length });
+    if (eName == null) { try { eName = await __resolveCompName(comps[eIdx]); } catch (e) {} }
+    // Phase 3: resolve the param ref (displayName is a sync read) inside lockedAccess.
+    let paramRef = null, pName = null, notFoundParam = false; const paramNames = [];
+    project.lockedAccess(() => {
+      const comp = chain.getComponentAtIndex(eIdx);
+      let pIdx = __pidx;
+      if (pIdx == null) {
+        for (let j = 0; j < 64; j++) { let p; try { p = comp.getParam(j); } catch (e) { break; } if (p == null) break; let dn = null; try { dn = p.displayName; } catch (e) {} if (dn != null) paramNames.push(dn); if (dn && String(dn).toLowerCase() === String(__pname).toLowerCase()) { pIdx = j; break; } if (dn == null) break; }
+      }
+      if (pIdx == null) { notFoundParam = true; return; }
+      try { paramRef = comp.getParam(pIdx); } catch (e) { return; }
+      try { pName = paramRef.displayName; } catch (e) {}
+    });
+    if (notFoundParam) return __error({ reason: "Parameter '" + __pname + "' not found on effect '" + eName + "'", effect: eName, availableParams: paramNames });
+    if (paramRef == null) return __error({ reason: "Could not resolve the parameter ref on effect '" + eName + "'", effect: eName });
+    // Phase 4: keyframe count BEFORE (read-back baseline).
+    const beforeTimes = await __kfTimes(paramRef);
+    const beforeKf = beforeTimes != null ? beforeTimes.length : null;
+    // Phase 5: TWO-PHASE mutate — enable time-varying, then add the keyframe, each its own transaction.
+    let tvOk = false, kfOk = false, interpOk = null, threw = null;
+    try {
+      tvOk = execute(() => [paramRef.createSetTimeVaryingAction(true)], project, "Enable Time-Varying: " + eName);
+      const tt = ppro.TickTime.createWithSeconds(__time);
+      kfOk = execute(() => { const kf = paramRef.createKeyframe(__value); try { kf.position = tt; } catch (e) {} return [paramRef.createAddKeyframeAction(kf)]; }, project, "Add Effect Keyframe: " + eName);
+      if (__interp) {
+        const im = __interpMode(__interp);
+        if (im.resolved) interpOk = execute(() => [paramRef.createSetInterpolationAtKeyframeAction(tt, im.mode)], project, "Set KF Interpolation");
+        else interpOk = false;
+      }
+    } catch (e) { threw = (e && e.message ? e.message : String(e)); }
+    if (threw) return __error({ reason: "Keyframe transaction failed: " + threw, effect: eName, param: pName });
+    // Phase 6: keyframe count AFTER → verify.
+    const afterTimes = await __kfTimes(paramRef);
+    const afterKf = afterTimes != null ? afterTimes.length : null;
+    const targetHit = (afterTimes != null) && afterTimes.some(s => typeof s === "number" && Math.abs(s - __time) < 0.01);
+    const countUp = (afterKf != null && beforeKf != null && afterKf > beforeKf);
+    const verifiable = (afterKf != null);
+    const verified = !!(tvOk && kfOk && (countUp || targetHit));
+    return __result({ set: (tvOk && kfOk), verified, verifiable, clip: clipName, effect: eName, effectIndex: eIdx, param: pName, requestedValue: __value, timeSeconds: __time, interpolation: __interp, interpolationApplied: interpOk, timeVaryingEnabled: tvOk, keyframeAdded: kfOk, keyframeCountBefore: beforeKf, keyframeCountAfter: afterKf, targetTimeFound: targetHit, note: verifiable ? "Keyframe count read back via getKeyframeListAsTickTimes." : "Keyframe list not readable on this host — set committed (set:" + (tvOk && kfOk) + ") but not verifiable here; confirm in Effect Controls." });`;
+        return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
+      },
+    },
+
+    uxp_list_markers: {
+      description: `List the markers on a SEQUENCE (default = active sequence) OR a project item (bin clip / sequence) via the UXP \`ppro.Markers.getMarkers\` API. Read-only. Returns each marker's name, type, comment, colorIndex, startSeconds, durationSeconds.
+
+The UXP-only win over the CEP marker tools: \`ppro.Markers.getMarkers\` accepts a PROJECT ITEM, so this can read markers on a clip in the Project panel (not just timeline markers). Pass \`project_item_name\` to target a bin item; omit it for the active sequence. Requires the UXP Executor panel.`,
+      parameters: {
+        type: "object" as const,
+        properties: {
+          project_item_name: {
+            type: "string",
+            description: "Name of a project item (bin clip or sequence) to read clip-level markers from. If omitted, reads the ACTIVE sequence's markers.",
+          },
+        },
+      },
+      handler: async (args: { project_item_name?: string }) => {
+        const code = `
+    const __name = ${JSON.stringify(args.project_item_name ?? null)};
+    ${MARKER_HELPERS_JS}
+    const { owner, target, scope } = await __resolveMarkerOwner(__name);
+    let markers = [];
+    try { markers = (await __awaitMaybe(owner.getMarkers())) || []; } catch (e) { return __error("getMarkers() failed: " + (e && e.message ? e.message : String(e))); }
+    const out = [];
+    for (let i = 0; i < markers.length; i++) { const info = await __readMarker(markers[i]); info.index = i; out.push(info); }
+    return __result({ target, scope, markerCount: out.length, markers: out });`;
+        return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
+      },
+    },
+
+    uxp_add_marker: {
+      description: `Add a marker to a SEQUENCE (default = active sequence) OR a project item (bin clip) via the UXP \`Markers.createAddMarkerAction\` API in a transaction, with a marker-count read-back so a no-op surfaces as \`verified:false\`. The UXP-only win: it can add a marker to a PROJECT ITEM (a clip in the bin), which the CEP \`add_marker\` can't.
+
+Marker types: 'comment' (default), 'chapter', 'weblink', 'flvcuepoint', 'segmentation' (resolved against \`ppro.Marker.MARKER_TYPE_*\`; unknown → comment, flagged via \`markerTypeKnown:false\`). \`time_seconds\` is the marker position; for a clip-item marker it's relative to the clip's source. MUTATES — SANDBOX first. Requires the UXP Executor panel.`,
+      parameters: {
+        type: "object" as const,
+        properties: {
+          project_item_name: { type: "string", description: "Name of a project item (bin clip / sequence) to add the marker to. If omitted, adds to the ACTIVE sequence." },
+          name: { type: "string", description: "Marker name. Default 'Marker'." },
+          marker_type: { type: "string", description: "One of: comment | chapter | weblink | flvcuepoint | segmentation. Default 'comment'." },
+          time_seconds: { type: "number", description: "Marker start position in seconds. Default 0." },
+          duration_seconds: { type: "number", description: "Marker duration in seconds (a span marker). Default 0 (a point marker)." },
+          comment: { type: "string", description: "Marker comment text. Default empty." },
+        },
+      },
+      handler: async (args: { project_item_name?: string; name?: string; marker_type?: string; time_seconds?: number; duration_seconds?: number; comment?: string }) => {
+        const code = `
+    const __name = ${JSON.stringify(args.project_item_name ?? null)};
+    const __mname = ${JSON.stringify(args.name ?? "Marker")};
+    const __type = ${JSON.stringify(args.marker_type ?? "comment")};
+    const __time = ${typeof args.time_seconds === "number" ? args.time_seconds : 0};
+    const __dur = ${typeof args.duration_seconds === "number" ? args.duration_seconds : 0};
+    const __comment = ${JSON.stringify(args.comment ?? "")};
+    ${MARKER_HELPERS_JS}
+    const { owner, target, scope } = await __resolveMarkerOwner(__name);
+    const mt = __markerType(__type);
+    const before = await __markerCount(owner);
+    const project = await getProject();
+    const tt = ppro.TickTime.createWithSeconds(__time);
+    const durTT = (__dur > 0) ? ppro.TickTime.createWithSeconds(__dur) : ppro.TickTime.TIME_ZERO;
+    let ok = false, threw = null;
+    try { ok = execute(() => [owner.createAddMarkerAction(__mname, mt.value, tt, durTT, __comment)], project, "Add Marker"); }
+    catch (e) { threw = (e && e.message ? e.message : String(e)); }
+    if (threw) return __error({ reason: "createAddMarkerAction failed: " + threw, target, markerType: mt.resolved });
+    // Read-back: re-fetch the owner for a fresh count (zombie-guard D6).
+    let after = null; try { after = await __markerCount((await __resolveMarkerOwner(__name)).owner); } catch (e) {}
+    const verified = !!(ok && before != null && after != null && after > before);
+    return __result({ added: ok, verified, transactionOk: ok, target, scope, markerType: mt.resolved, markerTypeKnown: mt.known, name: __mname, timeSeconds: __time, durationSeconds: __dur, markerCountBefore: before, markerCountAfter: after });`;
         return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
       },
     },

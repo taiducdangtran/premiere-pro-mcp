@@ -27,6 +27,13 @@ const SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   uxp_remove_audio_effect: { effect_name: "DeNoise", track_index: 1, clip_index: 2 },
   uxp_set_audio_param: { effect_name: "DeNoise", param_name: "Amount", value: 42.5 },
   uxp_reorder_audio_chain: { from_index: 2, to_index: 3 },
+  // WS-1 (v1.2.88) video effect + keyframe + clip-level markers.
+  uxp_list_video_effects: { filter: "blur" },
+  uxp_apply_video_effect: { effect_match_name: "AE.ADBE Gaussian Blur 2", track_index: 0, clip_index: 0 },
+  uxp_list_clip_video_effects: { track_index: 0, clip_index: 0 },
+  uxp_set_effect_keyframe: { effect_name: "Gaussian Blur", param_name: "Blurriness", time_seconds: 1.5, value: 20, interpolation: "bezier" },
+  uxp_list_markers: { project_item_name: "MyClip" },
+  uxp_add_marker: { name: "Cut", marker_type: "chapter", time_seconds: 2, comment: "scene 2" },
   uxp_has_transcript: {},
   uxp_export_transcript: { output_path: "/tmp/t.json" },
 };
@@ -47,6 +54,12 @@ describe("UXP generated scripts are syntactically valid JS", () => {
 
   it("the 4 WS-1 audio-chain tools exist", () => {
     for (const n of ["uxp_list_clip_audio_effects", "uxp_remove_audio_effect", "uxp_set_audio_param", "uxp_reorder_audio_chain"]) {
+      expect(tools[n], n).toBeDefined();
+    }
+  });
+
+  it("the 6 WS-1 video-effect/keyframe + clip-marker tools exist", () => {
+    for (const n of ["uxp_list_video_effects", "uxp_apply_video_effect", "uxp_list_clip_video_effects", "uxp_set_effect_keyframe", "uxp_list_markers", "uxp_add_marker"]) {
       expect(tools[n], n).toBeDefined();
     }
   });
