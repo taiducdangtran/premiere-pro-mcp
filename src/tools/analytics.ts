@@ -1,5 +1,6 @@
 import { buildToolScript, escapeForExtendScript } from "../bridge/script-builder.js";
 import { sendCommand, BridgeOptions } from "../bridge/file-bridge.js";
+import { readFileSync, existsSync } from "node:fs";
 
 /**
  * Analytics / report tools (WS-3, v1.2.89) — read-only reports computed from the
@@ -429,6 +430,164 @@ export function getAnalyticsTools(bridgeOptions: BridgeOptions) {
           return __result({ written: true, outputPath: "${escapeForExtendScript(args.output_path)}", format: fmt, sequenceCount: seqs.length, mediaClipCount: mediaCount, byteLength: w.bytes, charLength: w.charLength });
         `);
         return sendCommand(script, bridgeOptions);
+      },
+    },
+
+    // ---- WS-3 (v1.2.95): timeline version / diff (snapshot + compare) ----
+
+    snapshot_timeline: {
+      description: "Capture a sequence's full timeline state as a JSON snapshot — every clip (nodeId, name, track, start/end/duration, media path, effect count), all markers, and the sequence fingerprint — written to a file (or returned inline). Read-only. Take two snapshots at different times and diff them with compare_timeline_snapshots to see exactly what changed. Defaults to the active sequence.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          sequence_id: { type: "string", description: "Sequence name or ID. Default: active sequence." },
+          output_path: { type: "string", description: "Absolute path to write the snapshot JSON to (e.g. /tmp/snap-before.json). If omitted, the snapshot is returned inline as `snapshot`." },
+          label: { type: "string", description: "Optional label stored in the snapshot (e.g. 'before-recut')." },
+        },
+      },
+      handler: async (args: { sequence_id?: string; output_path?: string; label?: string }) => {
+        const seqLookup = args.sequence_id
+          ? `var seq = __findSequence("${escapeForExtendScript(args.sequence_id)}"); if (!seq) return __error("Sequence not found: ${escapeForExtendScript(args.sequence_id)}");`
+          : `var seq = app.project.activeSequence; if (!seq) return __error("No active sequence");`;
+        const script = buildToolScript(`
+          ${seqLookup}
+          var __NL = String.fromCharCode(10);
+          function __round(n, dp) { var f = Math.pow(10, dp || 3); return Math.round(n * f) / f; }
+          var fps = __getSequenceFps(seq);
+          var clips = [];
+          function walk(coll, prefix, kind) {
+            for (var t = 0; t < coll.numTracks; t++) {
+              var tr = coll[t];
+              for (var c = 0; c < tr.clips.numItems; c++) {
+                var clip = tr.clips[c];
+                var nm = null, mp = null, ec = 0;
+                try { nm = clip.name; } catch (e) {}
+                try { var pi = clip.projectItem; if (pi) { try { nm = pi.name; } catch (e2) {} try { mp = pi.getMediaPath(); } catch (e3) {} } } catch (e4) {}
+                try { ec = clip.components.numItems; } catch (e5) {}
+                var s = 0, en = 0, d = 0;
+                try { s = __ticksToSeconds(clip.start.ticks); } catch (e6) {}
+                try { en = __ticksToSeconds(clip.end.ticks); } catch (e7) {}
+                try { d = __ticksToSeconds(clip.duration.ticks); } catch (e8) {}
+                var nid = null; try { nid = clip.nodeId; } catch (e9) {}
+                clips.push({ nodeId: nid, name: nm, track: prefix + (t + 1), trackType: kind, trackIndex: t, clipIndex: c, startSeconds: __round(s, 3), endSeconds: __round(en, 3), durationSeconds: __round(d, 3), mediaPath: mp, effectCount: ec });
+              }
+            }
+          }
+          walk(seq.videoTracks, "V", "video");
+          walk(seq.audioTracks, "A", "audio");
+          var markers = [];
+          var mk = seq.markers.getFirstMarker();
+          while (mk) {
+            var mn = "", mt = "", ms = 0;
+            try { mn = mk.name; } catch (e) {}
+            try { mt = mk.type; } catch (e) {}
+            try { ms = __ticksToSeconds(mk.start.ticks); } catch (e) {}
+            markers.push({ name: mn, type: mt, startSeconds: __round(ms, 3) });
+            mk = seq.markers.getNextMarker(mk);
+          }
+          var dur = 0; try { dur = __ticksToSeconds(seq.end); } catch (e) {}
+          var fp = null; try { fp = __getSequenceFingerprint(seq); } catch (e) {}
+          var snap = {
+            type: "premiere-timeline-snapshot",
+            version: 1,
+            label: ${JSON.stringify(args.label ?? null)},
+            sequence: { name: seq.name, id: seq.sequenceID, fps: __round(fps, 3), durationSeconds: __round(dur, 3), videoTracks: seq.videoTracks.numTracks, audioTracks: seq.audioTracks.numTracks },
+            fingerprint: fp,
+            clipCount: clips.length,
+            clips: clips,
+            markerCount: markers.length,
+            markers: markers
+          };
+          var __out = ${JSON.stringify(args.output_path ?? null)};
+          if (__out) {
+            var content = __jsonStringify(snap);
+            var f = new File(__out); f.encoding = "UTF-8"; f.lineFeed = "Unix";
+            if (!f.open("w")) return __result({ failed: true, tool: "snapshot_timeline", error: "cannot open for write: " + __out });
+            try { f.write(content); } catch (eW) { try { f.close(); } catch (eC) {} return __result({ failed: true, tool: "snapshot_timeline", error: "write threw: " + eW.toString() }); }
+            f.close();
+            if (!f.exists) return __result({ failed: true, tool: "snapshot_timeline", error: "file not on disk after write" });
+            return __result({ written: true, outputPath: __out, sequence: seq.name, clipCount: clips.length, markerCount: markers.length, fingerprint: fp, byteLength: f.length });
+          }
+          return __result({ snapshot: snap });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
+    compare_timeline_snapshots: {
+      description: "Diff two timeline snapshots (from snapshot_timeline) and report exactly what changed: clips added / removed / moved-or-retimed (matched by nodeId), marker changes, and duration/track/fingerprint deltas. Pure comparison (no Premiere needed). Pass file paths (snapshot_a_path / snapshot_b_path) or inline JSON (snapshot_a_json / snapshot_b_json). 'A' is the baseline (before), 'B' is the later state (after).",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          snapshot_a_path: { type: "string", description: "Path to the baseline (before) snapshot JSON." },
+          snapshot_b_path: { type: "string", description: "Path to the later (after) snapshot JSON." },
+          snapshot_a_json: { type: "string", description: "Inline baseline snapshot JSON (used if snapshot_a_path omitted)." },
+          snapshot_b_json: { type: "string", description: "Inline later snapshot JSON (used if snapshot_b_path omitted)." },
+        },
+      },
+      handler: async (args: { snapshot_a_path?: string; snapshot_b_path?: string; snapshot_a_json?: string; snapshot_b_json?: string }) => {
+        const load = (path?: string, json?: string, which?: string): any => {
+          let raw = json;
+          if (!raw && path) {
+            if (!existsSync(path)) throw new Error(`Snapshot ${which} not found: ${path}`);
+            raw = readFileSync(path, "utf-8");
+          }
+          if (!raw) throw new Error(`Provide snapshot_${which}_path or snapshot_${which}_json`);
+          let obj;
+          try { obj = JSON.parse(raw); } catch (e) { throw new Error(`Snapshot ${which} is not valid JSON: ${(e as Error).message}`); }
+          if (obj && obj.type !== "premiere-timeline-snapshot") throw new Error(`Snapshot ${which} is not a premiere-timeline-snapshot (got type: ${obj.type})`);
+          return obj;
+        };
+        try {
+          const A = load(args.snapshot_a_path, args.snapshot_a_json, "a");
+          const B = load(args.snapshot_b_path, args.snapshot_b_json, "b");
+          const idx = (snap: any): Map<string, any> => {
+            const m = new Map<string, any>();
+            for (const c of snap.clips || []) if (c && c.nodeId != null) m.set(String(c.nodeId), c);
+            return m;
+          };
+          const ma = idx(A), mb = idx(B);
+          const added: any[] = [], removed: any[] = [], changed: any[] = [];
+          for (const [id, c] of mb) if (!ma.has(id)) added.push({ nodeId: id, name: c.name, track: c.track, startSeconds: c.startSeconds });
+          for (const [id, c] of ma) if (!mb.has(id)) removed.push({ nodeId: id, name: c.name, track: c.track, startSeconds: c.startSeconds });
+          for (const [id, a] of ma) {
+            const b = mb.get(id);
+            if (!b) continue;
+            const ch: Record<string, { a: any; b: any }> = {};
+            for (const f of ["startSeconds", "durationSeconds", "trackIndex", "trackType", "effectCount", "name"]) {
+              if (a[f] !== b[f]) ch[f] = { a: a[f], b: b[f] };
+            }
+            if (Object.keys(ch).length) changed.push({ nodeId: id, name: b.name ?? a.name, changes: ch });
+          }
+          // marker diff (by type + rounded start + name)
+          const mkey = (m: any) => `${m.type}|${Math.round((m.startSeconds || 0) * 100) / 100}|${m.name || ""}`;
+          const sa = new Set((A.markers || []).map(mkey));
+          const sb = new Set((B.markers || []).map(mkey));
+          const markersAdded = (B.markers || []).filter((m: any) => !sa.has(mkey(m)));
+          const markersRemoved = (A.markers || []).filter((m: any) => !sb.has(mkey(m)));
+          const result = {
+            success: true,
+            data: {
+              sequenceA: A.sequence?.name, sequenceB: B.sequence?.name,
+              // fingerprint can be an object ({seqId, clipCount, fingerprint:"hash"}) or a string —
+              // compare by serialized value, not reference (JSON.parse yields fresh objects).
+              fingerprintChanged: JSON.stringify(A.fingerprint ?? null) !== JSON.stringify(B.fingerprint ?? null),
+              fingerprintA: A.fingerprint, fingerprintB: B.fingerprint,
+              summary: {
+                clipsAdded: added.length, clipsRemoved: removed.length, clipsChanged: changed.length,
+                clipCountA: (A.clips || []).length, clipCountB: (B.clips || []).length,
+                durationDeltaSeconds: Math.round(((B.sequence?.durationSeconds || 0) - (A.sequence?.durationSeconds || 0)) * 1000) / 1000,
+                markersAdded: markersAdded.length, markersRemoved: markersRemoved.length,
+                identical: added.length === 0 && removed.length === 0 && changed.length === 0 && markersAdded.length === 0 && markersRemoved.length === 0,
+              },
+              added, removed, changed,
+              markersAdded: markersAdded.slice(0, 50), markersRemoved: markersRemoved.slice(0, 50),
+            },
+          };
+          return result;
+        } catch (e) {
+          return { success: false, error: (e as Error).message };
+        }
       },
     },
   };

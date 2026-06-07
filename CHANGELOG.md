@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.95] - 2026-06-07 — WS-3: timeline version / diff (snapshot + compare, +2)
+
+Tool count **507** (+2). Fourth WS-3 group (timeline version/diff). Added to [src/tools/analytics.ts](src/tools/analytics.ts).
+
+### Added
+
+- **`snapshot_timeline`** — read-only: capture a sequence's full state (every clip with nodeId/name/track/start/end/duration/mediaPath/effectCount, all markers, sequence fingerprint) to a JSON file (or inline). A versioned "save point" for the timeline.
+- **`compare_timeline_snapshots`** — diff two snapshots (file paths or inline JSON): clips **added / removed / moved-or-retimed** (matched by nodeId), marker changes, and duration/fingerprint deltas. Pure TS comparison (no Premiere needed) — `A` = baseline (before), `B` = after.
+
+Take a snapshot before an edit, another after, and compare to see exactly what changed (like git-diff for the timeline).
+
+### Fixed (during the live gate)
+
+- **`compare_timeline_snapshots` fingerprint comparison** — `snapshot_timeline`'s fingerprint is an OBJECT (`{seqId, clipCount, fingerprint:"hash"}`), so `A.fingerprint !== B.fingerprint` compared object references (always true after JSON.parse → every compare falsely "changed"). Now compares `JSON.stringify(A.fingerprint) !== JSON.stringify(B.fingerprint)` — A→A correctly reports `fingerprintChanged:false`.
+
+### Verify-gate — ✅ BOTH PASS (live, host 26.2.2, 2026-06-07)
+
+> snapshot ran read-only on the active client sequence; the diff was exercised end-to-end on a throwaway SANDBOX (snapshot → real edit → snapshot → compare), then deleted. The compare was run through the actual built handler (it's pure TS).
+
+1. ✅ `snapshot_timeline` — captured 95 clips + 25 markers + fingerprint → 41.9 KB JSON on disk (LF).
+2. ✅ `compare_timeline_snapshots` — after applying a Gaussian Blur to one clip + adding one marker on the SANDBOX, the diff reported exactly: `clipsChanged:1` (C7984.MP4 effectCount 2→3), `markersAdded:1` (the new marker), 0 added/removed, `identical:false`. A→A → `identical:true`, `fingerprintChanged:false`. Missing-file → clean error string.
+
 ## [1.2.94] - 2026-06-07 — WS-3 effects/grade doc accuracy (tester nits, no tool change)
 
 Tool count **505** (no change). Two wording fixes from the v1.2.93 tester pass (function was 100% correct — descriptions over/mis-stated):

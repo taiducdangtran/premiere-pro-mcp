@@ -7,8 +7,8 @@
 <!-- AUTOGEN-START:numbers -->
 | Hệ thống | Đếm | Chi tiết |
 |---|---|---|
-| **premiere-pro-mcp** tools | **505** | 42 module trong [`src/tools/`](../src/tools/) (10 effects-* + 32 khác) |
-| premiere LOC | 34,170 | TypeScript only |
+| **premiere-pro-mcp** tools | **507** | 42 module trong [`src/tools/`](../src/tools/) (10 effects-* + 32 khác) |
+| premiere LOC | 34,329 | TypeScript only |
 | **after-effects-mcp** tools | **141** | [`src/tools/`](file:///Users/tai.ddtran/after-effects-mcp/src/tools) (counted via name: declarations) |
 | **Skills** | **179** | 4 higgsfield-* + 28 tglt-* ở [`~/.claude/skills/`](file:///Users/tai.ddtran/.claude/skills) |
 | **Asset catalog** | **14,113** | Generated 2026-05-24 |
@@ -36,7 +36,7 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [effects-grade.ts](../src/tools/effects-grade.ts) | 221 | 3 | `compare_effect_settings` → `apply_color_grade_to_all` |
 | [effects.ts](../src/tools/effects.ts) | 23 | 0 | `—` → `—` |
 
-### Non-effects modules (32 modules, 361 tools)
+### Non-effects modules (32 modules, 363 tools)
 
 | Module | Lines | Tools | First → Last |
 |---|---|---|---|
@@ -51,11 +51,11 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [uxp.ts](../src/tools/uxp.ts) | 969 | 16 | `execute_uxp` → `uxp_import_transcript` |
 | [playback.ts](../src/tools/playback.ts) | 400 | 12 | `play_timeline` → `go_to_previous_edit` |
 | [inspection.ts](../src/tools/inspection.ts) | 1302 | 11 | `get_full_project_overview` → `get_used_media_report` |
+| [analytics.ts](../src/tools/analytics.ts) | 595 | 10 | `get_pacing_report` → `compare_timeline_snapshots` |
 | [captions.ts](../src/tools/captions.ts) | 602 | 10 | `create_caption_track` → `analyze_transcript_gaps` |
 | [discovery.ts](../src/tools/discovery.ts) | 499 | 10 | `get_project_info` → `get_clip_at_position` |
 | [markers.ts](../src/tools/markers.ts) | 554 | 9 | `add_marker` → `generate_chapters_from_markers` |
 | [metadata.ts](../src/tools/metadata.ts) | 285 | 9 | `get_metadata` → `get_color_space` |
-| [analytics.ts](../src/tools/analytics.ts) | 436 | 8 | `get_pacing_report` → `export_project_report` |
 | [audio.ts](../src/tools/audio.ts) | 595 | 8 | `adjust_audio_levels` → `set_audio_channel_mapping` |
 | [keyframes.ts](../src/tools/keyframes.ts) | 700 | 8 | `get_effect_properties` → `get_value_at_time` |
 | [transitions.ts](../src/tools/transitions.ts) | 633 | 8 | `add_transition` → `remove_transition` |

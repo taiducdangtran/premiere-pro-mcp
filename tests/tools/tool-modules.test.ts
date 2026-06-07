@@ -106,7 +106,7 @@ const ALL_MODULES: Array<{
   { name: "stock", getter: getStockTools, minTools: 2 },
   { name: "uxp", getter: getUxpTools, minTools: 10 },
   { name: "sidecar", getter: getSidecarTools, minTools: 3 },
-  { name: "analytics", getter: getAnalyticsTools, minTools: 8 },
+  { name: "analytics", getter: getAnalyticsTools, minTools: 10 },
   { name: "effects-grade", getter: getEffectsGradeTools, minTools: 3 },
 ];
 
@@ -189,12 +189,12 @@ describe("Tool Module Structure", () => {
 });
 
 describe("Total Tool Count", () => {
-  it("all modules together have 505 tools", () => {
+  it("all modules together have 507 tools", () => {
     let total = 0;
     for (const mod of ALL_MODULES) {
       total += Object.keys(mod.getter(bridgeOptions)).length;
     }
-    expect(total).toBe(505);
+    expect(total).toBe(507);
   });
 
   it("there are 34 modules", () => {
