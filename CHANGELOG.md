@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.91] - 2026-06-07 — WS-3: marker ↔ CSV interchange + chapter generation (+3)
+
+Tool count **502** (+3). Second WS-3 group (the marker-CSV ports). XMP-editorial was **skipped** for now: a live probe of all 263 footage items found camera XMP on only 4 stock JPGs and **zero** GPS/scene/shot/tape fields — the project's media is transcoded video with EXIF stripped, so those tools would build correctly but return empty everywhere (un-verifiable on real data). Markers, by contrast, have real data (25 on the active sequence). Added to [src/tools/markers.ts](src/tools/markers.ts).
+
+### Added
+
+- **`export_markers_as_csv`** — read-only: sequence markers → CSV (index, name, type, startSeconds, endSeconds, startTimecode, durationSeconds, comments). RFC-4180 quoted; LF line endings + true `byteLength` (`File.length`).
+- **`import_markers_from_csv`** — create markers from a CSV (the export format; `startSeconds` required, name/type/endSeconds/comments optional). Quoted-field parser; optional `clear_existing`; `type` Chapter/WebLink honored. MUTATES — read-back verifies the marker count grew by the rows imported.
+- **`generate_chapters_from_markers`** — convert markers to Chapter markers (`marker.setTypeAsChapter()`) for YouTube/DVD chapters; Comment-only by default, `all_types` to convert all. MUTATES — read-back verifies the Chapter count.
+
+### Verify-gate — ✅ ALL 3 PASS (live, host 26.2.2, 2026-06-07)
+
+> export = read-only on the active client sequence (25 markers); import + generate ran on a throwaway SANDBOX dup (deleted after; client untouched).
+
+1. ✅ `export_markers_as_csv` — 25 markers → CSV; comma-laden Vietnamese comments correctly RFC-4180 quoted; LF endings; byteLength 5498 (true bytes) vs charLength 5187.
+2. ✅ `import_markers_from_csv clear_existing:true` — round-trip 25 → cleared 25 → imported 25, `verified:true`, 0 errors; the quoted multi-comma comment re-parsed intact.
+3. ✅ `generate_chapters_from_markers` — 25 Comment markers → 25 Chapter markers, `verified:true`, 0 failed.
+
+No bugs found (patterns reused from the v1.2.89 analytics module + existing marker idioms).
+
 ## [1.2.90] - 2026-06-07 — WS-3 analytics: accurate byteLength (tester nit)
 
 Tool count **499** (no change). Polish from the v1.2.89 tester review of the export_* tools.

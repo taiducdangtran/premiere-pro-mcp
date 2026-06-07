@@ -7,8 +7,8 @@
 <!-- AUTOGEN-START:numbers -->
 | Hệ thống | Đếm | Chi tiết |
 |---|---|---|
-| **premiere-pro-mcp** tools | **499** | 41 module trong [`src/tools/`](../src/tools/) (9 effects-* + 32 khác) |
-| premiere LOC | 33,796 | TypeScript only |
+| **premiere-pro-mcp** tools | **502** | 41 module trong [`src/tools/`](../src/tools/) (9 effects-* + 32 khác) |
+| premiere LOC | 33,949 | TypeScript only |
 | **after-effects-mcp** tools | **141** | [`src/tools/`](file:///Users/tai.ddtran/after-effects-mcp/src/tools) (counted via name: declarations) |
 | **Skills** | **179** | 4 higgsfield-* + 28 tglt-* ở [`~/.claude/skills/`](file:///Users/tai.ddtran/.claude/skills) |
 | **Asset catalog** | **14,113** | Generated 2026-05-24 |
@@ -35,7 +35,7 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [effects-core.ts](../src/tools/effects-core.ts) | 466 | 7 | `apply_effect` → `color_correct` |
 | [effects.ts](../src/tools/effects.ts) | 23 | 0 | `—` → `—` |
 
-### Non-effects modules (32 modules, 358 tools)
+### Non-effects modules (32 modules, 361 tools)
 
 | Module | Lines | Tools | First → Last |
 |---|---|---|---|
@@ -52,6 +52,7 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [inspection.ts](../src/tools/inspection.ts) | 1302 | 11 | `get_full_project_overview` → `get_used_media_report` |
 | [captions.ts](../src/tools/captions.ts) | 602 | 10 | `create_caption_track` → `analyze_transcript_gaps` |
 | [discovery.ts](../src/tools/discovery.ts) | 499 | 10 | `get_project_info` → `get_clip_at_position` |
+| [markers.ts](../src/tools/markers.ts) | 554 | 9 | `add_marker` → `generate_chapters_from_markers` |
 | [metadata.ts](../src/tools/metadata.ts) | 285 | 9 | `get_metadata` → `get_color_space` |
 | [analytics.ts](../src/tools/analytics.ts) | 436 | 8 | `get_pacing_report` → `export_project_report` |
 | [audio.ts](../src/tools/audio.ts) | 595 | 8 | `adjust_audio_levels` → `set_audio_channel_mapping` |
@@ -61,7 +62,6 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [selection.ts](../src/tools/selection.ts) | 341 | 7 | `select_clips_by_name` → `select_disabled_clips` |
 | [source-monitor.ts](../src/tools/source-monitor.ts) | 187 | 7 | `open_in_source` → `get_source_monitor_info` |
 | [text.ts](../src/tools/text.ts) | 621 | 7 | `add_text_overlay` → `get_available_mogrts` |
-| [markers.ts](../src/tools/markers.ts) | 401 | 6 | `add_marker` → `clear_all_markers` |
 | [playhead.ts](../src/tools/playhead.ts) | 161 | 6 | `get_playhead_position` → `get_sequence_in_out_points` |
 | [scripting.ts](../src/tools/scripting.ts) | 547 | 6 | `execute_extendscript` → `get_premiere_state` |
 | [health.ts](../src/tools/health.ts) | 180 | 4 | `ping` → `flush_cache` |
