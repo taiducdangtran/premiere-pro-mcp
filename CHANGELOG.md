@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.93] - 2026-06-07 — WS-3: effects / grade tools (+3)
+
+Tool count **505** (+3). Third WS-3 group (effects/grade ports). New module [src/tools/effects-grade.ts](src/tools/effects-grade.ts), built on the repo's verified effect/keyframe DOM idioms (`clip.components` · `comp.properties` · `prop.getValue/setValue` · `prop.setTimeVarying/addKey/setValueAtKey/getKeys` · `__findClip`/`__findClipForMutation`).
+
+### Added
+
+- **`compare_effect_settings`** — read-only: diff a named effect's property values between two clips (which match, which differ + both values). Audit a copied grade or find why two clips look different.
+- **`animate_effect_parameter`** — apply a SERIES of keyframes to one effect property in one call, from a `[{time, value}, …]` list (bulk `add_keyframe`). Enables time-varying, adds each key, sets its value; read-back verified via `prop.getKeys()`. MUTATES.
+- **`apply_color_grade_to_all`** — copy a named effect's primitive (number/bool) property values from a source clip to every other clip on a track that already carries the same effect (batch grade-match). Skips clips lacking the effect (does NOT auto-add); read-back verified. Defaults to the source clip's own track; `track_index:-1` = all video tracks. MUTATES.
+
+### Verify-gate — ✅ ALL 3 PASS (live, host 26.2.2, 2026-06-07)
+
+> compare = read-only on the active client sequence; animate + grade ran on a throwaway SANDBOX dup (deleted after; client untouched).
+
+1. ✅ `compare_effect_settings` — "Motion" across two V1 clips → 11 props compared, 0 diffs (both default — correct).
+2. ✅ `animate_effect_parameter` — 3 keyframes on Motion/Scale, `valueAtKey1=150` (value landed), 0 errors.
+3. ✅ `apply_color_grade_to_all` — set source Scale=133, copied "Motion" (9 primitive props) to all 21 other V1 clips, read-back target Scale==133, 0 skipped.
+
+### Notes from the live probe (recorded)
+
+- **Keyframe `time` is CLIP-LOCAL** (relative to the clip start), not sequence-relative — keys passed as 0/1/2 landed at 0/1/2 on a clip starting at 26s. Doc/param corrected.
+- `prop.setTimeVarying(true)` **auto-creates one initial keyframe**, so `keyCountAfter` is typically `requested+1` (the tool reports `keyframesAdded` separately so this is transparent).
+
 ## [1.2.92] - 2026-06-07 — WS-3 polish (tester follow-ups, no tool change)
 
 Tool count **502** (no change). Two non-blocking follow-ups from the v1.2.91 tester pass.

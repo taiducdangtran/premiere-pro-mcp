@@ -34,6 +34,7 @@ import { getStockTools } from "./tools/stock.js";
 import { getUxpTools } from "./tools/uxp.js";
 import { getSidecarTools } from "./tools/sidecar.js";
 import { getAnalyticsTools } from "./tools/analytics.js";
+import { getEffectsGradeTools } from "./tools/effects-grade.js";
 import { EXTENDSCRIPT_REFERENCE } from "./resources/extendscript-reference.js";
 import { z } from "zod";
 
@@ -205,6 +206,7 @@ export function createServer(bridgeOptions: BridgeOptions, dashboard?: Dashboard
     ...getUxpTools(bridgeOptions),
     ...getSidecarTools(bridgeOptions),
     ...getAnalyticsTools(bridgeOptions),
+    ...getEffectsGradeTools(bridgeOptions),
   };
 
   // Register each tool with the MCP server

@@ -7,8 +7,8 @@
 <!-- AUTOGEN-START:numbers -->
 | Hệ thống | Đếm | Chi tiết |
 |---|---|---|
-| **premiere-pro-mcp** tools | **502** | 41 module trong [`src/tools/`](../src/tools/) (9 effects-* + 32 khác) |
-| premiere LOC | 33,949 | TypeScript only |
+| **premiere-pro-mcp** tools | **505** | 42 module trong [`src/tools/`](../src/tools/) (10 effects-* + 32 khác) |
+| premiere LOC | 34,170 | TypeScript only |
 | **after-effects-mcp** tools | **141** | [`src/tools/`](file:///Users/tai.ddtran/after-effects-mcp/src/tools) (counted via name: declarations) |
 | **Skills** | **179** | 4 higgsfield-* + 28 tglt-* ở [`~/.claude/skills/`](file:///Users/tai.ddtran/.claude/skills) |
 | **Asset catalog** | **14,113** | Generated 2026-05-24 |
@@ -21,7 +21,7 @@
 Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên tool.
 
 <!-- AUTOGEN-START:modules -->
-### Effects family (9 modules, 141 tools)
+### Effects family (10 modules, 144 tools)
 
 | Module | Lines | Tools | First → Last |
 |---|---|---|---|
@@ -33,6 +33,7 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [effects-key-stabilize-lumetri.ts](../src/tools/effects-key-stabilize-lumetri.ts) | 1454 | 12 | `stabilize_clip` → `apply_mc_look` |
 | [effects-vr.ts](../src/tools/effects-vr.ts) | 799 | 11 | `apply_vr_color_gradients` → `apply_vr_glow` |
 | [effects-core.ts](../src/tools/effects-core.ts) | 466 | 7 | `apply_effect` → `color_correct` |
+| [effects-grade.ts](../src/tools/effects-grade.ts) | 221 | 3 | `compare_effect_settings` → `apply_color_grade_to_all` |
 | [effects.ts](../src/tools/effects.ts) | 23 | 0 | `—` → `—` |
 
 ### Non-effects modules (32 modules, 361 tools)
