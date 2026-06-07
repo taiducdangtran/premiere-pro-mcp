@@ -567,10 +567,17 @@ export function getSidecarTools(bridgeOptions: BridgeOptions) {
           succeeded++;
         }
 
+        // PARTIAL-SUCCESS: the batch always returns success:true so per-clip
+        // outcomes (ok/skipped/failed) survive in results[] — a per-clip failure
+        // (e.g. one missing file) must NOT swallow the whole response (incl. clips
+        // that already burned to disk). Genuine TOOL-level failures (bad args /
+        // sidecar down) returned success:false+error earlier. `failed`/`allSucceeded`
+        // + the note carry the per-clip verdict; the caller inspects results[].
         return {
-          success: failed === 0,
+          success: true,
           data: {
             processed: args.clip_paths.length, succeeded, skipped, failed,
+            allSucceeded: failed === 0,
             outputDir: args.output_dir, results,
             sidecar: { port: ens.port, version: ens.version, spawned: ens.spawned },
             note: `Subtitled ${succeeded}/${args.clip_paths.length} clip(s) → ${args.output_dir}${skipped ? `, ${skipped} skipped (no speech / no SRT)` : ""}${failed ? `, ${failed} FAILED — see results[]` : ""}. Headless — Premiere not opened.`,

@@ -8,7 +8,7 @@
 | Hệ thống | Đếm | Chi tiết |
 |---|---|---|
 | **premiere-pro-mcp** tools | **514** | 42 module trong [`src/tools/`](../src/tools/) (10 effects-* + 32 khác) |
-| premiere LOC | 34,699 | TypeScript only |
+| premiere LOC | 34,706 | TypeScript only |
 | **after-effects-mcp** tools | **141** | [`src/tools/`](file:///Users/tai.ddtran/after-effects-mcp/src/tools) (counted via name: declarations) |
 | **Skills** | **179** | 4 higgsfield-* + 28 tglt-* ở [`~/.claude/skills/`](file:///Users/tai.ddtran/.claude/skills) |
 | **Asset catalog** | **14,113** | Generated 2026-05-24 |
@@ -65,7 +65,7 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [text.ts](../src/tools/text.ts) | 621 | 7 | `add_text_overlay` → `get_available_mogrts` |
 | [playhead.ts](../src/tools/playhead.ts) | 161 | 6 | `get_playhead_position` → `get_sequence_in_out_points` |
 | [scripting.ts](../src/tools/scripting.ts) | 547 | 6 | `execute_extendscript` → `get_premiere_state` |
-| [sidecar.ts](../src/tools/sidecar.ts) | 583 | 6 | `remove_silence_local` → `batch_autosub_export` |
+| [sidecar.ts](../src/tools/sidecar.ts) | 590 | 6 | `remove_silence_local` → `batch_autosub_export` |
 | [health.ts](../src/tools/health.ts) | 180 | 4 | `ping` → `flush_cache` |
 | [tracks.ts](../src/tools/tracks.ts) | 213 | 4 | `add_track` → `toggle_track_visibility` |
 | [generators.ts](../src/tools/generators.ts) | 239 | 3 | `add_black_video` → `add_universal_counting_leader` |

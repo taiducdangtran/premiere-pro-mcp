@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.101] - 2026-06-07 — Fix: batch_autosub_export error-path swallowed results (tester bug #154)
+
+Tool count **514** (no change). Bug-fix only. Found by the tester through the MCP surface (the v1.2.100 verify-gate tested the handler return, which already carried the per-clip `failed` entry — but the MCP framework's `success:false`→error mapping is what dropped it).
+
+### Fixed
+
+- **`batch_autosub_export` — per-clip failure no longer swallows the whole batch.** A single bad clip (e.g. a missing file) made the handler return `{success:false}` with no top-level `error`, so the MCP framework surfaced `"Error: undefined"` and **discarded `data`** — including `results[]` and any clips that had already burned to disk. Now the batch is **partial-success**: it always returns `success:true`, with each clip's outcome (`ok`/`skipped`/`failed`) in `results[]` plus counts (`succeeded`/`skipped`/`failed`) and a new `allSucceeded` boolean. Genuine tool-level failures (missing `clip_paths`/`output_dir`, sidecar unavailable) still return `success:false`+error (unchanged). [src/tools/sidecar.ts](src/tools/sidecar.ts):571. Verified end-to-end: missing-file → `success:true` + `results[0].status:"failed"`; mixed batch `[ok, missing]` → the succeeded clip's output survives in `results[]` (burned file confirmed on disk). See [docs/bugs/RESOLVED.md](docs/bugs/RESOLVED.md) #154.
+
 ## [1.2.100] - 2026-06-07 — WS-5: headless batch subtitle burn-in (+1, libass-free)
 
 Tool count **514** (+1). WS-5 sidecar (v0.5.0): a new headless tool that auto-subtitles videos in batch WITHOUT opening Premiere — and without needing `libass` (this machine's ffmpeg is built without it, so the `subtitles`/`ass`/`drawtext` filters are absent — see memory `ffmpeg-libass-absent`). New engine [sidecar/engines/subtitle_burn.py](sidecar/engines/subtitle_burn.py) + tool in [src/tools/sidecar.ts](src/tools/sidecar.ts).

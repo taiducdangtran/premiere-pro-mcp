@@ -5,7 +5,7 @@
 > Tool-count là autogen ở [MAP.md](MAP.md) — đừng hardcode ở đây.
 
 ## Baseline
-- **Version:** v1.2.100 (xem [CHANGELOG](../CHANGELOG.md) top cho bản mới nhất) — ✅ VERIFIED LIVE (WS-5 batch_autosub_export burn-in, end-to-end, 2026-06-07)
+- **Version:** v1.2.101 (xem [CHANGELOG](../CHANGELOG.md) top cho bản mới nhất) — ✅ VERIFIED (WS-5 batch_autosub_export burn-in e2e v1.2.100 + tester bug #154 partial-success fix v1.2.101, 2026-06-07)
 - **Tool count:** **514** premiere + **141** AE — nguồn duy nhất: [MAP.md](MAP.md) (autogen) · sidecar v0.5.0
 - **Host:** Premiere Pro **26.2.2** (build 3) · 3-runtime CEP + UXP + Python sidecar (file-bridge + HTTP :5679)
 - **Năng lực / dead-end:** [CAPABILITIES.md](CAPABILITIES.md) (canonical) · forensics [bugs/BLOCKED.md](bugs/BLOCKED.md)
@@ -36,6 +36,7 @@
 Adobe API gone trên 26.2.2 (cả CEP lẫn UXP): multicam · mask/bezier · time-remap ramp · caption-edit · audio track-fader · face-track. → AE round-trip hoặc UI. **Đừng respike** — re-probe `execute_uxp` khi host update. Chi tiết: [CAPABILITIES](CAPABILITIES.md).
 
 ## Recently shipped (5 gần nhất — đầy đủ ở CHANGELOG)
+- **v1.2.101** Fix (tester bug #154, ✅ VERIFIED): `batch_autosub_export` per-clip failure không còn nuốt cả batch response. `success:false`-no-error → MCP surface "Error: undefined" + vứt `data`. Giờ **partial-success** (`success:true` luôn; outcome per-clip ở `results[]` + counts + `allSucceeded`). Tool-level fail (bad args/sidecar down) vẫn `success:false`+error.
 - **v1.2.100** WS-5 (✅ VERIFIED LIVE e2e): `batch_autosub_export` — headless batch subtitle burn-in (auto-transcribe OR supplied SRT → burned H.264+AAC). **libass-free** (Pillow PNG → ffmpeg `overlay`). VN diacritics verified. Unblocks the deferred burn-in. sidecar v0.5.0 (engine `subtitle_burn.py`, +Pillow).
 - **v1.2.99** WS-5 (✅ VERIFIED LIVE e2e): `headless_normalize_loudness` (ffmpeg loudnorm, measured -14.03 @ target -14) + `silent_audio` option cho concat. sidecar v0.4.0.
 - **v1.2.98** WS-5 beachhead (✅ VERIFIED LIVE e2e): `headless_concat_music` (concat clips + bg music, headless ffmpeg; sidecar v0.3.0 engine concat.py). Pivot từ autosub-burn (ffmpeg dev thiếu libass — BLOCKED.md).

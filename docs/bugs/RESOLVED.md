@@ -6,6 +6,14 @@
 
 ---
 
+## v1.2.101 (2026-06-07 — WS-5 batch tool error-path, found by tester via MCP surface)
+
+> First real (non-doc) bug of the session. Functional paths all passed; the bug was a return-shape issue on the per-clip failure path, only visible THROUGH the MCP surface (the built-handler test saw the data; the framework's success:false→error mapping is what swallowed it). Lesson: verify batch tools through the MCP surface, not just the handler return.
+
+| # | Tool | Symptom | Fix |
+|---|---|---|---|
+| **#154** (P2→P1) | `batch_autosub_export` | A per-clip failure (e.g. one missing file) returned `{success:false}` with NO top-level `error` → MCP surfaced `"Error: undefined"` and **discarded `data`** (results[] + any clips that already burned to disk). | Batch is now **partial-success**: returns `success:true` always; per-clip outcomes (ok/skipped/failed) live in `results[]` + counts `succeeded`/`skipped`/`failed` + new `allSucceeded`. Genuine TOOL-level failures (bad args / sidecar down) still return `success:false`+error (unchanged). [src/tools/sidecar.ts](../../src/tools/sidecar.ts):571. Verified: missing-file → `success:true`+`results[0].status:"failed"`; mixed batch `[ok, missing]` → succeeded clip's output survives in `results[]` (burned file on disk confirmed). |
+
 ## v1.2.89 (2026-06-07 — WS-3 analytics/report ports, found live, Premiere 26.2.2)
 
 > Found + fixed live during the v1.2.89 WS-3 analytics gate (8/8 PASS). All three are 26.2.2 DOM/ExtendScript surface gotchas, not logic errors. [CHANGELOG](../../CHANGELOG.md) v1.2.89.
