@@ -7,8 +7,8 @@
 <!-- AUTOGEN-START:numbers -->
 | Hệ thống | Đếm | Chi tiết |
 |---|---|---|
-| **premiere-pro-mcp** tools | **511** | 42 module trong [`src/tools/`](../src/tools/) (10 effects-* + 32 khác) |
-| premiere LOC | 34,502 | TypeScript only |
+| **premiere-pro-mcp** tools | **512** | 42 module trong [`src/tools/`](../src/tools/) (10 effects-* + 32 khác) |
+| premiere LOC | 34,549 | TypeScript only |
 | **after-effects-mcp** tools | **141** | [`src/tools/`](file:///Users/tai.ddtran/after-effects-mcp/src/tools) (counted via name: declarations) |
 | **Skills** | **179** | 4 higgsfield-* + 28 tglt-* ở [`~/.claude/skills/`](file:///Users/tai.ddtran/.claude/skills) |
 | **Asset catalog** | **14,113** | Generated 2026-05-24 |
@@ -36,7 +36,7 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [effects-grade.ts](../src/tools/effects-grade.ts) | 221 | 3 | `compare_effect_settings` → `apply_color_grade_to_all` |
 | [effects.ts](../src/tools/effects.ts) | 23 | 0 | `—` → `—` |
 
-### Non-effects modules (32 modules, 367 tools)
+### Non-effects modules (32 modules, 368 tools)
 
 | Module | Lines | Tools | First → Last |
 |---|---|---|---|
@@ -66,9 +66,9 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [playhead.ts](../src/tools/playhead.ts) | 161 | 6 | `get_playhead_position` → `get_sequence_in_out_points` |
 | [scripting.ts](../src/tools/scripting.ts) | 547 | 6 | `execute_extendscript` → `get_premiere_state` |
 | [health.ts](../src/tools/health.ts) | 180 | 4 | `ping` → `flush_cache` |
+| [sidecar.ts](../src/tools/sidecar.ts) | 433 | 4 | `remove_silence_local` → `headless_concat_music` |
 | [tracks.ts](../src/tools/tracks.ts) | 213 | 4 | `add_track` → `toggle_track_visibility` |
 | [generators.ts](../src/tools/generators.ts) | 239 | 3 | `add_black_video` → `add_universal_counting_leader` |
-| [sidecar.ts](../src/tools/sidecar.ts) | 386 | 3 | `remove_silence_local` → `cut_filler_words_local` |
 | [stock.ts](../src/tools/stock.ts) | 388 | 2 | `stock_search` → `stock_download` |
 | [workspace.ts](../src/tools/workspace.ts) | 49 | 2 | `get_workspaces` → `set_workspace` |
 | [project-manager.ts](../src/tools/project-manager.ts) | 111 | 1 | `consolidate_and_transfer` → `consolidate_and_transfer` |

@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.98] - 2026-06-07 — WS-5 (headless render) beachhead: concat clips + bg music (+1)
+
+Tool count **512** (+1). First **WS-5** (Hybrid layer 4 — headless render, does NOT open Premiere) tool, on the existing Python engine sidecar (now v0.3.0). New engine [sidecar/engines/concat.py](sidecar/engines/concat.py); tool in [src/tools/sidecar.ts](src/tools/sidecar.ts).
+
+### Added
+
+- **`headless_concat_music`** — stitch a list of video clips end-to-end into one file (each normalised to a common WxH/fps, letterboxed, so mixed sources concat cleanly) and optionally lay a looped background-music track over the whole thing. ffmpeg, headless. For templated/mass delivery where opening Premiere is wasteful (montages, ad variants). Clip audio is dropped; the audio track is the bg music. Output H.264 + AAC.
+
+### Pivoted (honest live-probe outcome)
+
+- Started this WS-5 beachhead as `batch_autosub_export` (transcribe → SRT → **burn-in**), but a live probe found the dev machine's homebrew **ffmpeg 8.0.1 was built WITHOUT libass/libfreetype** — no `subtitles`/`ass`/`drawtext` filter exists, so subtitle burn-in can't run/verify here. Per the live-verify rule I did NOT ship an unverifiable tool — pivoted to `headless_concat_music` (pure stream concat/amix, fully verifiable on this ffmpeg). Burn-in is deferred to a libass-enabled ffmpeg (recorded in [docs/bugs/BLOCKED.md](docs/bugs/BLOCKED.md)); the SRT-data path (`transcribe_local` → `import_captions`) already covers subtitles without burn-in.
+
+### Verify-gate — ✅ engine PASS (live, 2026-06-07)
+
+Verified the `concat` engine directly (3 throwaway ffmpeg clips of DIFFERENT res/fps — 320x240@24, 640x480@30, 480x480@25 — + a sine tone): with-music → 1280x720 H.264+AAC, duration 6.0s (3×2s), `hasMusic:true`; no-music → 1920x1080 (default), 4.0s, no audio stream; missing-clip → clean honest error. Duration bug caught+fixed in the gate: was parsing ffmpeg stderr's INPUT "Duration:" (reported the 3s music) → now ffprobes the OUTPUT file (reports 6.0s correctly). (End-to-end TS→sidecar→engine path follows the proven transcribe_local/remove_silence_local wiring.)
+
 ## [1.2.97] - 2026-06-07 — WS-3: assembly (+2) + execute_menu_item spike (dead)
 
 Tool count **511** (+2). Sixth WS-3 group (assembly) + the WS-3a `execute_menu_item` spike. Added to [src/tools/advanced.ts](src/tools/advanced.ts).

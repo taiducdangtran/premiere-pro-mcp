@@ -37,9 +37,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from engines import audio_cut, transcribe
+from engines import audio_cut, transcribe, concat
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 # Fixed state dir, mirroring the CEP/UXP bridge convention (NOT os.tmpdir-derived —
 # Claude Code overrides $TMPDIR, which would desync the Node side and the sidecar).
@@ -50,8 +50,9 @@ DB_PATH = os.path.join(STATE_DIR, "jobs.db")
 PORT_RANGE = range(5679, 5690)  # 5679..5689 inclusive
 
 ENGINES = {
-    "audio_cut": "audio_cut",    # Sprint 1 — ffmpeg silencedetect
-    "transcribe": "transcribe",  # Sprint 2 — faster-whisper word-level STT
+    "audio_cut": "audio_cut",        # Sprint 1 — ffmpeg silencedetect
+    "transcribe": "transcribe",      # Sprint 2 — faster-whisper word-level STT
+    "concat": "concat",              # WS-5 — ffmpeg concat clips + bg music (headless render)
 }
 
 _job_queue: "queue.Queue[str]" = queue.Queue()
@@ -176,6 +177,30 @@ def _run_engine(engine: str, params: dict) -> dict:
             "segments": tr.segments,
             "words": tr.words,
             "srt": tr.srt,
+        }
+    if engine == "concat":
+        cp = concat.ConcatParams(
+            clip_paths=list(params.get("clip_paths") or []),
+            output_path=params["output_path"],
+            music_path=params.get("music_path") or None,
+            width=int(params.get("width", 1920)),
+            height=int(params.get("height", 1080)),
+            fps=int(params.get("fps", 30)),
+            music_volume=float(params.get("music_volume", 1.0)),
+            crf=int(params.get("crf", 18)),
+        )
+        cr = concat.run(cp)
+        if not cr.ok:
+            raise RuntimeError(cr.error or "concat failed")
+        return {
+            "engine": "concat",
+            "outputPath": cr.output_path,
+            "clipCount": cr.clip_count,
+            "duration": cr.duration,
+            "outputExists": cr.output_exists,
+            "outputBytes": cr.output_bytes,
+            "hasMusic": cr.has_music,
+            "ffmpegCmd": cr.ffmpeg_cmd,
         }
     raise RuntimeError(f"unknown engine: {engine}")
 

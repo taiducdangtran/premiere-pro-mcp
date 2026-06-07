@@ -24,6 +24,11 @@
 - **Implication:** anything that depends on firing a Premiere menu item by name/ID (incl. `apply_effect_preset` via `qeClip.addEffectPreset`, and `assemble_from_edl` which the audit already refuted) has no automation entry point. **Do NOT build `execute_menu_item`.**
 - **Resolution path:** needs Adobe to expose a command/menu API (CEP or UXP). Re-probe on host update. Use the dedicated typed tools (apply_effect, add_transition, etc.) instead of generic menu firing.
 
+### ffmpeg subtitle BURN-IN needs libass — dev machine lacks it (env limit, not Adobe), 2026-06-07 (v1.2.98)
+- **What:** WS-5 `batch_autosub_export` planned a transcribe → SRT → **burn-in** pipeline. The burn step (`-vf subtitles=`/`ass`/`drawtext`) requires an ffmpeg built with **libass** (+ libfreetype). The dev machine's homebrew **ffmpeg 8.0.1** has NONE of those filters (`ffmpeg -filters | grep subtitles` = empty; `-buildconf` has no libass/libfreetype) → burn-in can't run or be verified here.
+- **Not Adobe / not a code bug** — purely the local ffmpeg build. On a libass-enabled ffmpeg the burn engine would work.
+- **Resolution:** install `ffmpeg` with `--enable-libass` (e.g. `brew install ffmpeg` pulls libass on most taps; the installed build here didn't), THEN build the burn engine. Until then: shipped `headless_concat_music` (no text rendering needed) as the WS-5 beachhead; the **SRT-data path** (`transcribe_local` → `import_captions`) already covers subtitles without burn-in.
+
 ### UXP `ppro.Transcript` IMPORT zombie — verified Premiere 26.2.2 spike 2026-06-05 (v1.2.81)
 - **Runtime:** UXP (`require("premierepro")`) via the UXP Executor panel — NOT ExtendScript. The modern UXP transcript **read** path WORKS (see below); only **import** is zombie.
 - **What works (✅ shipped):** `ppro.Transcript.exportToJSON(seqClipProjectItem)` — verified live: active sequence → 6877 bytes, **14 segments**, word-level timing/confidence/eos. Transcript is **SEQUENCE-level** (cast `ClipProjectItem` of contentType SEQUENCE; MEDIA items throw `"Illegal Parameter type"`). `hasTranscript` / `querySupportedLanguages` are **beta-only** (undefined on stable 26.2.2). Tools: [`uxp_export_transcript`](../../src/tools/uxp.ts) / `uxp_has_transcript`.

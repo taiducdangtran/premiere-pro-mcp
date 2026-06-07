@@ -381,5 +381,52 @@ export function getSidecarTools(bridgeOptions: BridgeOptions) {
         };
       },
     },
+
+    // ---- WS-5 (v1.2.98): headless render — concat clips + bg music (no Premiere) ----
+    headless_concat_music: {
+      description:
+        "Headless render (WS-5, Hybrid layer 4 — does NOT open Premiere): stitch a list of video clips end-to-end into ONE file and optionally lay a background-music track over the whole thing. Each clip is normalised to a common WxH/fps (letterboxed) so mixed sources concat cleanly; the music is looped to the video's length. Output is re-encoded H.264 + AAC. Runs in the Python engine sidecar (ffmpeg). " +
+        "Clip audio is dropped — the audio track is the bg music (montage/ads use case). For mass/templated delivery where opening Premiere is wasteful. Read-only w.r.t. the project (writes only the output file).",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          clip_paths: { type: "array", description: "Absolute paths of the video clips to concat, in order.", items: { type: "string" } },
+          output_path: { type: "string", description: "Absolute path for the rendered output (e.g. /tmp/montage.mp4)." },
+          music_path: { type: "string", description: "Optional absolute path to a background-music audio file (looped to the video length)." },
+          width: { type: "number", description: "Output width (default 1920)." },
+          height: { type: "number", description: "Output height (default 1080)." },
+          fps: { type: "number", description: "Output frame rate (default 30)." },
+          music_volume: { type: "number", description: "Music volume multiplier (default 1.0)." },
+        },
+        required: ["clip_paths", "output_path"],
+      },
+      handler: async (args: { clip_paths: string[]; output_path: string; music_path?: string; width?: number; height?: number; fps?: number; music_volume?: number }) => {
+        if (!args.clip_paths || args.clip_paths.length === 0) return { success: false, error: "clip_paths is required (a non-empty array of absolute video paths)." };
+        if (!args.output_path) return { success: false, error: "output_path is required." };
+        const ens = await ensureSidecar();
+        if (!ens.ok || ens.port === undefined) return { success: false, error: `Engine sidecar unavailable: ${ens.error ?? "unknown"}` };
+        let job: Record<string, unknown>;
+        try {
+          job = await runJob(ens.port, "concat", {
+            clip_paths: args.clip_paths,
+            output_path: args.output_path,
+            music_path: args.music_path ?? null,
+            width: args.width ?? 1920,
+            height: args.height ?? 1080,
+            fps: args.fps ?? 30,
+            music_volume: args.music_volume ?? 1.0,
+          }, { timeoutMs: 600000 });
+        } catch (e) { return { success: false, error: e instanceof Error ? e.message : String(e) }; }
+        return {
+          success: true,
+          data: {
+            outputPath: job.outputPath, clipCount: job.clipCount, durationSeconds: job.duration,
+            hasMusic: job.hasMusic, outputBytes: job.outputBytes,
+            sidecar: { port: ens.port, version: ens.version, spawned: ens.spawned },
+            note: `Rendered ${job.clipCount} clip(s) → ${job.outputPath} (${job.duration}s${job.hasMusic ? ", with music" : ""}). Headless — Premiere not opened.`,
+          },
+        };
+      },
+    },
   };
 }
