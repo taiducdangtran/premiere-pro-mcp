@@ -57,6 +57,7 @@ import { getGeneratorTools } from "../../src/tools/generators.js";
 import { getStockTools } from "../../src/tools/stock.js";
 import { getUxpTools } from "../../src/tools/uxp.js";
 import { getSidecarTools } from "../../src/tools/sidecar.js";
+import { getAnalyticsTools } from "../../src/tools/analytics.js";
 
 interface ToolDef {
   description: string;
@@ -104,6 +105,7 @@ const ALL_MODULES: Array<{
   { name: "stock", getter: getStockTools, minTools: 2 },
   { name: "uxp", getter: getUxpTools, minTools: 10 },
   { name: "sidecar", getter: getSidecarTools, minTools: 3 },
+  { name: "analytics", getter: getAnalyticsTools, minTools: 8 },
 ];
 
 describe("Tool Module Structure", () => {
@@ -185,16 +187,16 @@ describe("Tool Module Structure", () => {
 });
 
 describe("Total Tool Count", () => {
-  it("all modules together have 491 tools", () => {
+  it("all modules together have 499 tools", () => {
     let total = 0;
     for (const mod of ALL_MODULES) {
       total += Object.keys(mod.getter(bridgeOptions)).length;
     }
-    expect(total).toBe(491);
+    expect(total).toBe(499);
   });
 
-  it("there are 32 modules", () => {
-    expect(ALL_MODULES.length).toBe(32);
+  it("there are 33 modules", () => {
+    expect(ALL_MODULES.length).toBe(33);
   });
 });
 

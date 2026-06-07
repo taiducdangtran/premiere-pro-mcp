@@ -4,6 +4,42 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.89] - 2026-06-07 — WS-3: Analytics / report tools (read-only, +8)
+
+Tool count **499** (+8). First WS-3 slice — the ⭐-priority **Analytics/report read-only group** from the [ROADMAP](docs/plans/ROADMAP.md) (ported from the ayushozha audit). Pure reads computed from the sequence/project DOM (zero mutation → safe on the real project; no SANDBOX needed). New module [src/tools/analytics.ts](src/tools/analytics.ts), registered in [server.ts](src/server.ts).
+
+### Added
+
+- **`get_pacing_report`** — total duration, video clip count, avg/median/min/max clip duration, cuts-per-minute, edit-points-per-minute.
+- **`get_track_utilization_report`** — per track (V/A): used clip time vs sequence duration → utilization %, clip count, empty flag.
+- **`get_transitions_usage_report`** — transitions grouped by type/name + per-track breakdown with positions (walks `track.transitions`).
+- **`get_clip_usage_in_sequences`** — reverse index: every sequence that uses a source clip + where (track/start), matched by name/project-item-name/(optional) media path across ALL sequences. Use before deleting/replacing media.
+- **`compare_sequences`** — two sequences side by side (duration, track/clip/transition counts) + deltas.
+- **`export_clip_list`** — sequence clip list → CSV or JSON file (track, name, source path, start/end/dur seconds, start/end TC, in/out). Read-back verified.
+- **`export_timeline_as_text`** — human-readable timeline → text file (header + tracks top-to-bottom with `[startTC - endTC] name (durTC)`). Read-back verified.
+- **`export_project_report`** — project-wide report → JSON or text file (project + every sequence summary + media/bin/offline stats). Read-back verified.
+
+All resolve a sequence by name/ID (default = active) via the shared `__findSequence`/`__getAllClips`/`__getSequenceFps`/`__ticksToTimecode` helpers; the export tools write via the core ExtendScript `File` API with an `exists` read-back so a silent write failure surfaces as `failed:true` (D6 zombie-guard).
+
+### Fixed (3 bugs found during the live gate, all re-verified)
+
+- **Sequence duration was `null` (`get_pacing_report`/`get_track_utilization_report`/`compare_sequences`/exports).** On 26.2.2 `sequence.end` is the duration **as a ticks string** (e.g. `"49006307750400"`), NOT a Time object — `seq.end.ticks` was `undefined` → `NaN` → `null`. Now uses `__ticksToSeconds(seq.end)` (matches the canonical 192.926s). (Clips DO use `clip.end.ticks` — a Time object; sequences differ.)
+- **`export_project_report` media/bin counts were 0.** `__projectItemType` returns LOWERCASE `"bin"`/`"footage"` (not `"Bin"`/`"Clip"`); the walk compared the wrong casing/word. Fixed → 263 media clips / 22 bins on the live project.
+- **Exported files had no usable line breaks.** ExtendScript's `File` defaults to **CR** line endings on macOS, so every newline landed as `\r` (`wc -l` = 0). Now sets `f.lineFeed = "Unix"` and joins with `String.fromCharCode(10)` → proper LF (verified `od -c`).
+
+### Verify-gate (WS-3 analytics slice) — ✅ ALL 8 PASS (live, host 26.2.2, 2026-06-07)
+
+> Read-only, so run on the real active sequence ("Sequence dựng official Copy", 68 video + 27 audio clips). Verified by running each tool's generated ExtendScript via `execute_extendscript` (session MCP still 1.2.88; the CEP bridge runs the code regardless of MCP-server version).
+
+1. ✅ `get_pacing_report` — duration 192.926s, 68 video clips, avg 7.259s, median 3.086s, **cuts/min 21.15**.
+2. ✅ `get_track_utilization_report` — 8 V + 5 A tracks; V1/A1 100%, V6/A4 flagged empty, realistic per-track %.
+3. ✅ `get_transitions_usage_report` — 19 transitions: Cross Dissolve (Legacy)×16, Cross Zoom×2, Plateau Wipe×1, with positions.
+4. ✅ `get_clip_usage_in_sequences "C7984"` — searched 10 sequences, found in 5 (track + start each).
+5. ✅ `compare_sequences` — real diff (Copy: +5 video clips, −2 transitions).
+6. ✅ `export_clip_list` — 95-clip CSV written, 96 lines on disk (LF), media path + timecode.
+7. ✅ `export_timeline_as_text` — 124-line human-readable timeline written.
+8. ✅ `export_project_report` — JSON written: 10 sequences + 263 media / 22 bins.
+
 ## [1.2.88] - 2026-06-07 — Sprint 2 (WS-1): UXP video effect + two-phase keyframe + clip-level markers
 
 Tool count **491** (+6). Completes the remaining WS-1 surface from the [ROADMAP](docs/plans/ROADMAP.md): the **video** counterpart of the audio-chain (apply/list effects), the **two-phase keyframe** API for animating effect params, and **clip-level markers** (markers on a Project-panel item, which the CEP `add_marker` can't reach). Built from Adobe's official `uxp-premiere-samples` (premiere-api panel: `effects.ts`, `keyframe.ts`, `markers.ts`) and the same async-name-resolution pattern that fixed #150. **✅ VERIFIED LIVE PASS — 7/7 gate on a SANDBOX (host 26.2.2, 2026-06-07).** One bug found + fixed during the gate (value extraction, below). **WS-1 closed** — no more Adobe-surface items remain in WS-1.

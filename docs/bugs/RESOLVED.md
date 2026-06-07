@@ -6,6 +6,18 @@
 
 ---
 
+## v1.2.89 (2026-06-07 — WS-3 analytics/report ports, found live, Premiere 26.2.2)
+
+> Found + fixed live during the v1.2.89 WS-3 analytics gate (8/8 PASS). All three are 26.2.2 DOM/ExtendScript surface gotchas, not logic errors. [CHANGELOG](../../CHANGELOG.md) v1.2.89.
+
+| Bug | Tool(s) | Symptom | Fix |
+|---|---|---|---|
+| **#153a** | pacing / track-util / compare / exports | Sequence duration `null` → cuts/min 0, util 0 | `sequence.end` is a ticks STRING on 26.2.2, not a Time object → use `__ticksToSeconds(seq.end)`, not `seq.end.ticks`. (Clips DO use `clip.end.ticks`.) |
+| **#153b** | `export_project_report` | media/bin counts 0 | `__projectItemType` returns lowercase `"bin"`/`"footage"` (not `"Bin"`/`"Clip"`) → compare lowercase. Live: 263 media / 22 bins |
+| **#153c** | all 3 export_* tools | written files had CR-only line breaks (`wc -l`=0) | ExtendScript `File` defaults to CR on macOS → set `f.lineFeed = "Unix"` + join with `String.fromCharCode(10)` → LF (verified `od -c`) |
+
+---
+
 ## v1.2.88 (2026-06-07 — WS-1 UXP video effect param value-read, Premiere 26.2.2)
 
 > Found + fixed live on SANDBOX (26.2.2) during the v1.2.88 WS-1 video/keyframe/marker verify-gate (7/7 PASS). Same object→string class as #150. API detail: [CHANGELOG](../../CHANGELOG.md) v1.2.88.

@@ -3,7 +3,7 @@
 > Ngày: 2026-06-05 · Baseline: v1.2.82 (~477 tools) · Host: Premiere 26.2.2
 > Cơ sở bằng chứng: [báo cáo CEP⇄UXP](../research/cep-uxp-workflow-expansion-report.md) + **10 repo tham chiếu** clone tại `/Users/tai.ddtran/Documents/uxp-mcp-reference/` + nhiều phân tích agent (UXP API surface · tool gap 1,061-audit · OpenCut sidecar · transport/build · 4 alt-method feasibility).
 > **Định hướng version mới = "Hybrid Plugin"** (xem §0.5): hợp nhất CEP + UXP + Engine Sidecar (+ tùy chọn headless/native) dưới một MCP server duy nhất. Đây là kiến trúc hội tụ của các project tốt nhất (adb-mcp, OpenCut).
-> **Trạng thái: ĐANG THỰC THI.** S1 (WS-0+WS-2 audio-cut) ✅ DONE v1.2.85 · S2 sidecar (transcribe+filler) ✅ DONE v1.2.86 · S2 WS-1 audio-chain ✅ DONE v1.2.87 · S2 WS-1 video-fx+keyframe+markers ✅ DONE v1.2.88 (verified live 7/7). **→ WS-1 KHÉP SỔ.** Kế tiếp: WS-3 (port 36 tool ayushozha new-real) + WS-3a spike `execute_menu_item`. Mọi item có verify-gate SANDBOX live trước khi tính "done" — tiến độ chi tiết ở [STATUS.md](../STATUS.md).
+> **Trạng thái: ĐANG THỰC THI.** S1 (WS-0+WS-2 audio-cut) ✅ DONE v1.2.85 · S2 sidecar (transcribe+filler) ✅ DONE v1.2.86 · S2 WS-1 audio-chain ✅ DONE v1.2.87 · S2 WS-1 video-fx+keyframe+markers ✅ DONE v1.2.88 (verified live 7/7). **→ WS-1 KHÉP SỔ.** · **WS-3 Analytics/report ✅ DONE v1.2.89** (8 tool, verified live 8/8). Kế tiếp WS-3: XMP editorial → marker-CSV → effects/grade + spike `execute_menu_item`. Mọi item có verify-gate SANDBOX live trước khi tính "done" — tiến độ chi tiết ở [STATUS.md](../STATUS.md).
 > **Quy ước ROADMAP ↔ STATUS:** *ROADMAP = epics & thứ tự (đổi mỗi phiên plan). [STATUS.md](../STATUS.md) = con trỏ "đang làm gì" (đổi mỗi lần ship).* KHÔNG list việc-pending ở 2 nơi — tiến độ hiện tại đọc ở STATUS.
 
 ---
@@ -131,7 +131,7 @@ Mỗi tool live-probe + SANDBOX verify (chuẩn repo). **36 tool new-real đã v
 
 | Nhóm | Tool (đã verify body + surface 26.2.2) | Ưu tiên |
 |---|---|---|
-| **Analytics/report** (read-only, 0 rủi ro) | `get_pacing_report` · `get_track_utilization_report` · `get_transitions_usage_report` · `get_clip_usage_in_sequences` · `compare_sequences` · `export_project_report` · `export_timeline_as_text` · `export_clip_list` | ⭐ Cao |
+| **Analytics/report** (read-only, 0 rủi ro) — ✅ **DONE v1.2.89, verified live 8/8** ([analytics.ts](../../src/tools/analytics.ts); 3 bug 26.2.2 found+fixed: seq.end-string · projectItemType lowercase · File CR→Unix) | `get_pacing_report` · `get_track_utilization_report` · `get_transitions_usage_report` · `get_clip_usage_in_sequences` · `compare_sequences` · `export_project_report` · `export_timeline_as_text` · `export_clip_list` | ⭐ Cao |
 | **XMP editorial** | `get_clip_camera_info` · `get_clip_gps_info` · `match_camera_settings` · `find_clips_from_same_camera` · `group_clips_by_camera` · `create_shot_list` · `import_shot_list` · `organize_by_scenes_and_takes` | ⭐ Cao |
 | **Marker CSV / chapter** | `export_markers_as_csv` · `import_markers_from_csv` · `generate_chapters_from_markers` | Cao |
 | **Effects / grade** | `animate_effect_parameter` (bulk keyframe từ JSON array) · `compare_effect_settings` · `apply_color_grade_to_all` | Cao |
