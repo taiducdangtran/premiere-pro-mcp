@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.94] - 2026-06-07 — WS-3 effects/grade doc accuracy (tester nits, no tool change)
+
+Tool count **505** (no change). Two wording fixes from the v1.2.93 tester pass (function was 100% correct — descriptions over/mis-stated):
+
+- **`apply_color_grade_to_all`** said "Read-back verified per clip" — it actually reports a props-copied count (each a `setValue` that didn't throw); it does not independently re-read each clip. Reworded to say so and to point at `compare_effect_settings` for confirming landed values. (Tester independently confirmed the copy is real: compare source vs both targets → 0 diff.)
+- **`animate_effect_parameter`** said `keyCountAfter` is "typically requested+1" — it's actually **requested OR requested+1**: the auto-keyframe from `setTimeVarying(true)` merges when it coincides with one of your times (e.g. a key at time 0 → keyCountAfter == requested). Reworded; `verified` already uses `>=` so it was correct.
+
 ## [1.2.93] - 2026-06-07 — WS-3: effects / grade tools (+3)
 
 Tool count **505** (+3). Third WS-3 group (effects/grade ports). New module [src/tools/effects-grade.ts](src/tools/effects-grade.ts), built on the repo's verified effect/keyframe DOM idioms (`clip.components` · `comp.properties` · `prop.getValue/setValue` · `prop.setTimeVarying/addKey/setValueAtKey/getKeys` · `__findClip`/`__findClipForMutation`).

@@ -96,7 +96,7 @@ export function getEffectsGradeTools(bridgeOptions: BridgeOptions) {
     },
 
     animate_effect_parameter: {
-      description: "Apply a SERIES of keyframes to one effect property in a single call, from a list of {time, value} points (bulk version of add_keyframe). Enables time-varying, adds each key, sets its value, then read-back verifies via prop.getKeys(). MUTATES — test on a SANDBOX. NOTE: `time` is in seconds relative to the CLIP start (clip-local, e.g. 0 = first frame of the clip), and enabling time-varying auto-creates one extra initial keyframe, so keyCountAfter is typically requested+1 (live-verified). value is numeric.",
+      description: "Apply a SERIES of keyframes to one effect property in a single call, from a list of {time, value} points (bulk version of add_keyframe). Enables time-varying, adds each key, sets its value, then read-back verifies via prop.getKeys(). MUTATES — test on a SANDBOX. NOTE: `time` is in seconds relative to the CLIP start (clip-local, e.g. 0 = first frame of the clip), and enabling time-varying auto-creates one initial keyframe, so keyCountAfter is requested or requested+1 (the auto-key merges when it coincides with one of your times — e.g. a key at time 0). The result reports keyframesAdded separately. value is numeric.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -154,7 +154,7 @@ export function getEffectsGradeTools(bridgeOptions: BridgeOptions) {
     },
 
     apply_color_grade_to_all: {
-      description: "Copy a named effect's settings from a source clip to EVERY other clip on a track that already carries the same effect (a batch grade-match). Copies primitive (number/boolean) property values only; clips that don't have the effect are skipped with a reason (it does NOT auto-add the effect — add it first with apply_lumetri/apply_effect if needed). Read-back verified per clip. MUTATES — test on a SANDBOX. Defaults to the source clip's own video track.",
+      description: "Copy a named effect's settings from a source clip to EVERY other clip on a track that already carries the same effect (a batch grade-match). Copies primitive (number/boolean) property values only; clips that don't have the effect are skipped with a reason (it does NOT auto-add the effect — add it first with apply_lumetri/apply_effect if needed). Returns the props-copied count per clip (each is a setValue that didn't throw); to confirm the landed values, run compare_effect_settings between the source and a target. MUTATES — test on a SANDBOX. Defaults to the source clip's own video track.",
       parameters: {
         type: "object" as const,
         properties: {
