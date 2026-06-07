@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.99] - 2026-06-07 — WS-5: silent_audio option + headless loudnorm (+1)
+
+Tool count **513** (+1). WS-5 sidecar (v0.4.0): a tester-requested fix to `headless_concat_music` plus a new headless loudness-normalization tool. [src/tools/sidecar.ts](src/tools/sidecar.ts) + [sidecar/engines/loudnorm.py](sidecar/engines/loudnorm.py).
+
+### Fixed (tester nit)
+
+- **`headless_concat_music` — `silent_audio` option.** A no-music output had no audio stream at all, which can break downstream concats/platforms that expect one. New `silent_audio:true` attaches a silent stereo track (`anullsrc`, trimmed to video length). Default false (unchanged behavior). Result now reports `audioTrack: "music" | "silent" | "none"`. Live-verified: `silent_audio:true` → output carries an AAC track.
+
+### Added
+
+- **`headless_normalize_loudness`** — normalize a media file's loudness to a target (EBU R128) via ffmpeg `loudnorm` → new file (video stream-copied, audio re-encoded). Defaults -14 LUFS / -1 dBTP / 11 LU LRA (web/YouTube). Single-pass + a measure pass that reports the OUTPUT's actual integrated loudness (`measuredLufs`). Honest-fails if the input has no audio stream. Headless — no Premiere.
+
+### Verify-gate — ✅ engine PASS (live, 2026-06-07)
+
+- `silent_audio` — concat 2 clips with `silent_audio:true` → ffprobe shows an AAC stream (`audio_track:"silent"`); `false` → no audio (`audio_track:"none"`).
+- `loudnorm` — normalized a 440 Hz test clip to -14 LUFS → measured **-14.03**; to -16 → measured **-16.02** (single-pass lands within ~0.03 LU). No-audio input → honest error "input has no audio stream to normalize" (a bug caught in the gate: ffmpeg returns 0 on audio-less input → added an ffprobe audio-stream guard).
+
 ## [1.2.98] - 2026-06-07 — WS-5 (headless render) beachhead: concat clips + bg music (+1)
 
 Tool count **512** (+1). First **WS-5** (Hybrid layer 4 — headless render, does NOT open Premiere) tool, on the existing Python engine sidecar (now v0.3.0). New engine [sidecar/engines/concat.py](sidecar/engines/concat.py); tool in [src/tools/sidecar.ts](src/tools/sidecar.ts).

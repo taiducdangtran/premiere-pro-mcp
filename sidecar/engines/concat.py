@@ -68,6 +68,10 @@ class ConcatParams:
     fps: int = 30
     music_volume: float = 1.0
     crf: int = 18
+    # When there's no music, still attach a SILENT stereo track (anullsrc) so the
+    # output always has an audio stream — some downstream concats/platforms reject
+    # audio-less video. Ignored when music_path is given.
+    silent_audio: bool = False
 
 
 @dataclass
@@ -79,6 +83,7 @@ class ConcatResult:
     output_exists: bool = False
     output_bytes: Optional[int] = None
     has_music: bool = False
+    audio_track: str = "none"   # "music" | "silent" | "none"
     ffmpeg_cmd: Optional[str] = None
     error: Optional[str] = None
 
@@ -109,9 +114,13 @@ def run(params: ConcatParams, ffmpeg_bin: Optional[str] = None) -> ConcatResult:
     for c in clips:
         cmd += ["-i", os.path.abspath(c)]
     has_music = bool(params.music_path)
+    add_silent = (not has_music) and bool(params.silent_audio)
     if has_music:
         # loop the music so it always covers the full video length; -shortest stops at video end.
         cmd += ["-stream_loop", "-1", "-i", os.path.abspath(params.music_path)]
+    elif add_silent:
+        # infinite silent stereo track; -shortest trims it to the video length.
+        cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
 
     # Build the filtergraph: normalise each clip's video, then concat (video only).
     parts = []
@@ -130,6 +139,9 @@ def run(params: ConcatParams, ffmpeg_bin: Optional[str] = None) -> ConcatResult:
     cmd += ["-filter_complex", filtergraph, "-map", "[outv]"]
     if has_music:
         cmd += ["-map", "[outa]", "-c:a", "aac", "-b:a", "192k", "-shortest"]
+    elif add_silent:
+        silent_idx = len(clips)  # the anullsrc input
+        cmd += ["-map", f"{silent_idx}:a", "-c:a", "aac", "-b:a", "192k", "-shortest"]
     cmd += ["-c:v", "libx264", "-crf", str(params.crf), "-preset", "medium", os.path.abspath(params.output_path)]
 
     try:
@@ -153,5 +165,6 @@ def run(params: ConcatParams, ffmpeg_bin: Optional[str] = None) -> ConcatResult:
     return ConcatResult(
         ok=True, output_path=params.output_path, clip_count=len(clips),
         duration=_probe_duration(os.path.abspath(params.output_path)), output_exists=True, output_bytes=size,
-        has_music=has_music, ffmpeg_cmd=" ".join(cmd),
+        has_music=has_music, audio_track=("music" if has_music else ("silent" if add_silent else "none")),
+        ffmpeg_cmd=" ".join(cmd),
     )

@@ -37,9 +37,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from engines import audio_cut, transcribe, concat
+from engines import audio_cut, transcribe, concat, loudnorm
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 # Fixed state dir, mirroring the CEP/UXP bridge convention (NOT os.tmpdir-derived —
 # Claude Code overrides $TMPDIR, which would desync the Node side and the sidecar).
@@ -53,6 +53,7 @@ ENGINES = {
     "audio_cut": "audio_cut",        # Sprint 1 — ffmpeg silencedetect
     "transcribe": "transcribe",      # Sprint 2 — faster-whisper word-level STT
     "concat": "concat",              # WS-5 — ffmpeg concat clips + bg music (headless render)
+    "loudnorm": "loudnorm",          # WS-5 — ffmpeg EBU R128 loudness normalization
 }
 
 _job_queue: "queue.Queue[str]" = queue.Queue()
@@ -188,6 +189,7 @@ def _run_engine(engine: str, params: dict) -> dict:
             fps=int(params.get("fps", 30)),
             music_volume=float(params.get("music_volume", 1.0)),
             crf=int(params.get("crf", 18)),
+            silent_audio=bool(params.get("silent_audio", False)),
         )
         cr = concat.run(cp)
         if not cr.ok:
@@ -200,7 +202,29 @@ def _run_engine(engine: str, params: dict) -> dict:
             "outputExists": cr.output_exists,
             "outputBytes": cr.output_bytes,
             "hasMusic": cr.has_music,
+            "audioTrack": cr.audio_track,
             "ffmpegCmd": cr.ffmpeg_cmd,
+        }
+    if engine == "loudnorm":
+        lp = loudnorm.LoudnormParams(
+            input_path=params["input_path"],
+            output_path=params["output_path"],
+            target_lufs=float(params.get("target_lufs", -14.0)),
+            target_tp=float(params.get("target_tp", -1.0)),
+            target_lra=float(params.get("target_lra", 11.0)),
+            measure=bool(params.get("measure", True)),
+        )
+        lr = loudnorm.run(lp)
+        if not lr.ok:
+            raise RuntimeError(lr.error or "loudnorm failed")
+        return {
+            "engine": "loudnorm",
+            "outputPath": lr.output_path,
+            "targetLufs": lr.target_lufs,
+            "measuredLufs": lr.measured_lufs,
+            "outputExists": lr.output_exists,
+            "outputBytes": lr.output_bytes,
+            "ffmpegCmd": lr.ffmpeg_cmd,
         }
     raise RuntimeError(f"unknown engine: {engine}")
 

@@ -397,10 +397,11 @@ export function getSidecarTools(bridgeOptions: BridgeOptions) {
           height: { type: "number", description: "Output height (default 1080)." },
           fps: { type: "number", description: "Output frame rate (default 30)." },
           music_volume: { type: "number", description: "Music volume multiplier (default 1.0)." },
+          silent_audio: { type: "boolean", description: "When there's NO music, still attach a silent stereo audio track so the output always has audio (some downstream concats/platforms reject audio-less video). Default false. Ignored if music_path is given." },
         },
         required: ["clip_paths", "output_path"],
       },
-      handler: async (args: { clip_paths: string[]; output_path: string; music_path?: string; width?: number; height?: number; fps?: number; music_volume?: number }) => {
+      handler: async (args: { clip_paths: string[]; output_path: string; music_path?: string; width?: number; height?: number; fps?: number; music_volume?: number; silent_audio?: boolean }) => {
         if (!args.clip_paths || args.clip_paths.length === 0) return { success: false, error: "clip_paths is required (a non-empty array of absolute video paths)." };
         if (!args.output_path) return { success: false, error: "output_path is required." };
         const ens = await ensureSidecar();
@@ -415,15 +416,59 @@ export function getSidecarTools(bridgeOptions: BridgeOptions) {
             height: args.height ?? 1080,
             fps: args.fps ?? 30,
             music_volume: args.music_volume ?? 1.0,
+            silent_audio: args.silent_audio === true,
           }, { timeoutMs: 600000 });
         } catch (e) { return { success: false, error: e instanceof Error ? e.message : String(e) }; }
         return {
           success: true,
           data: {
             outputPath: job.outputPath, clipCount: job.clipCount, durationSeconds: job.duration,
-            hasMusic: job.hasMusic, outputBytes: job.outputBytes,
+            hasMusic: job.hasMusic, audioTrack: job.audioTrack, outputBytes: job.outputBytes,
             sidecar: { port: ens.port, version: ens.version, spawned: ens.spawned },
-            note: `Rendered ${job.clipCount} clip(s) → ${job.outputPath} (${job.duration}s${job.hasMusic ? ", with music" : ""}). Headless — Premiere not opened.`,
+            note: `Rendered ${job.clipCount} clip(s) → ${job.outputPath} (${job.duration}s, audio: ${job.audioTrack}). Headless — Premiere not opened.`,
+          },
+        };
+      },
+    },
+
+    headless_normalize_loudness: {
+      description:
+        "Headless (WS-5, does NOT open Premiere): normalize a media file's loudness to a target (EBU R128) with ffmpeg `loudnorm`, writing a new file. Video is stream-copied; only audio is processed. Defaults -14 LUFS / -1 dBTP / 11 LU LRA (common web/YouTube spec). Single-pass (fast, approximate) + a measure pass that reports the OUTPUT's actual integrated loudness (`measuredLufs`) so you can confirm it landed. Honest-fails if the input has no audio stream. Runs in the Python engine sidecar (ffmpeg). For delivery prep / batch loudness compliance.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          input_path: { type: "string", description: "Absolute path to the media file to normalize (must have an audio stream)." },
+          output_path: { type: "string", description: "Absolute path for the normalized output (e.g. /tmp/normalized.mp4)." },
+          target_lufs: { type: "number", description: "Target integrated loudness in LUFS (default -14; -16 for some podcasts, -23 for EBU broadcast)." },
+          target_tp: { type: "number", description: "Target true-peak ceiling in dBTP (default -1.0)." },
+          target_lra: { type: "number", description: "Target loudness range in LU (default 11)." },
+          measure: { type: "boolean", description: "Measure the output's actual LUFS after (default true). Set false to skip the verification pass." },
+        },
+        required: ["input_path", "output_path"],
+      },
+      handler: async (args: { input_path: string; output_path: string; target_lufs?: number; target_tp?: number; target_lra?: number; measure?: boolean }) => {
+        if (!args.input_path) return { success: false, error: "input_path is required." };
+        if (!args.output_path) return { success: false, error: "output_path is required." };
+        const ens = await ensureSidecar();
+        if (!ens.ok || ens.port === undefined) return { success: false, error: `Engine sidecar unavailable: ${ens.error ?? "unknown"}` };
+        let job: Record<string, unknown>;
+        try {
+          job = await runJob(ens.port, "loudnorm", {
+            input_path: args.input_path,
+            output_path: args.output_path,
+            target_lufs: args.target_lufs ?? -14.0,
+            target_tp: args.target_tp ?? -1.0,
+            target_lra: args.target_lra ?? 11.0,
+            measure: args.measure !== false,
+          }, { timeoutMs: 600000 });
+        } catch (e) { return { success: false, error: e instanceof Error ? e.message : String(e) }; }
+        return {
+          success: true,
+          data: {
+            outputPath: job.outputPath, targetLufs: job.targetLufs, measuredLufs: job.measuredLufs,
+            outputBytes: job.outputBytes,
+            sidecar: { port: ens.port, version: ens.version, spawned: ens.spawned },
+            note: `Normalized → ${job.outputPath} (target ${job.targetLufs} LUFS${job.measuredLufs != null ? `, measured ${job.measuredLufs} LUFS` : ""}). Headless — Premiere not opened.`,
           },
         };
       },
