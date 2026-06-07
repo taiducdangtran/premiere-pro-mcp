@@ -86,7 +86,7 @@ const ALL_MODULES: Array<{
   { name: "markers", getter: getMarkerTools, minTools: 3 },
   { name: "tracks", getter: getTrackTools, minTools: 3 },
   { name: "playhead", getter: getPlayheadTools, minTools: 4 },
-  { name: "metadata", getter: getMetadataTools, minTools: 6 },
+  { name: "metadata", getter: getMetadataTools, minTools: 8 },
   { name: "export", getter: getExportTools, minTools: 8 },
   { name: "advanced", getter: getAdvancedTools, minTools: 20 },
   { name: "keyframes", getter: getKeyframeTools, minTools: 5 },
@@ -189,12 +189,12 @@ describe("Tool Module Structure", () => {
 });
 
 describe("Total Tool Count", () => {
-  it("all modules together have 507 tools", () => {
+  it("all modules together have 509 tools", () => {
     let total = 0;
     for (const mod of ALL_MODULES) {
       total += Object.keys(mod.getter(bridgeOptions)).length;
     }
-    expect(total).toBe(507);
+    expect(total).toBe(509);
   });
 
   it("there are 34 modules", () => {

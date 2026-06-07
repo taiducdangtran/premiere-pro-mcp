@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.96] - 2026-06-07 — WS-3: footage interpretation — field order + alpha (+2)
+
+Tool count **509** (+2). Fifth WS-3 group (footage-interp). The existing `set_footage_interpretation` only covered frame_rate + pixel_aspect_ratio; these extend interpretation to field order and alpha. Added to [src/tools/metadata.ts](src/tools/metadata.ts), next to `set_footage_interpretation`.
+
+> **app-lifecycle group SKIPPED as duplicates** (audit D3): the ayushozha `open`/`close`/`is_running`/`health_monitor` are already covered by the repo's `open_project` / `close_project` / `ping` / `bridge_status` / `run_diagnostics`. No value in re-porting.
+
+### Added
+
+- **`set_footage_field_order`** — set a footage item's field order: `progressive` / `upper` / `lower` / `default` (FootageInterpretation.fieldType = 0/1/2/-1). Read-back verified.
+- **`set_footage_alpha_channel`** — set alpha interpretation: `none` / `straight` / `premultiplied` / `ignore` (alphaUsage = 0/1/2/3), with optional `invert_alpha`. Read-back verified.
+
+Both MUTATE the project item's interpretation (not the file). Live-probed the FootageInterpretation enum values on 26.2.2.
+
+### Verify-gate — ✅ BOTH PASS (live, host 26.2.2, 2026-06-07)
+
+> Verified on a real footage item (C7984.MP4) with **snapshot+restore** (read original → set test value → read-back → restore original), so the client item is left pristine — no SANDBOX needed since interpretation is reversible. `setFootageInterpretation` is real (read-back confirms, not a zombie).
+
+1. ✅ `set_footage_field_order` — fieldType set to `upper`(1), read-back == 1; restored to original (-1).
+2. ✅ `set_footage_alpha_channel` — alphaUsage set to `straight`(1) + invert_alpha true, read-back == 1/true; restored to original (0/false).
+
 ## [1.2.95] - 2026-06-07 — WS-3: timeline version / diff (snapshot + compare, +2)
 
 Tool count **507** (+2). Fourth WS-3 group (timeline version/diff). Added to [src/tools/analytics.ts](src/tools/analytics.ts).
