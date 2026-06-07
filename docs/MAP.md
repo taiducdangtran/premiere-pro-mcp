@@ -7,8 +7,8 @@
 <!-- AUTOGEN-START:numbers -->
 | Hệ thống | Đếm | Chi tiết |
 |---|---|---|
-| **premiere-pro-mcp** tools | **514** | 42 module trong [`src/tools/`](../src/tools/) (10 effects-* + 32 khác) |
-| premiere LOC | 34,706 | TypeScript only |
+| **premiere-pro-mcp** tools | **516** | 43 module trong [`src/tools/`](../src/tools/) (10 effects-* + 33 khác) |
+| premiere LOC | 34,913 | TypeScript only |
 | **after-effects-mcp** tools | **141** | [`src/tools/`](file:///Users/tai.ddtran/after-effects-mcp/src/tools) (counted via name: declarations) |
 | **Skills** | **179** | 4 higgsfield-* + 28 tglt-* ở [`~/.claude/skills/`](file:///Users/tai.ddtran/.claude/skills) |
 | **Asset catalog** | **14,113** | Generated 2026-05-24 |
@@ -36,7 +36,7 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [effects-grade.ts](../src/tools/effects-grade.ts) | 221 | 3 | `compare_effect_settings` → `apply_color_grade_to_all` |
 | [effects.ts](../src/tools/effects.ts) | 23 | 0 | `—` → `—` |
 
-### Non-effects modules (32 modules, 370 tools)
+### Non-effects modules (33 modules, 372 tools)
 
 | Module | Lines | Tools | First → Last |
 |---|---|---|---|
@@ -69,6 +69,7 @@ Sorted by tool count. Reverse search: tool nào ở module nào → Ctrl+F tên 
 | [health.ts](../src/tools/health.ts) | 180 | 4 | `ping` → `flush_cache` |
 | [tracks.ts](../src/tools/tracks.ts) | 213 | 4 | `add_track` → `toggle_track_visibility` |
 | [generators.ts](../src/tools/generators.ts) | 239 | 3 | `add_black_video` → `add_universal_counting_leader` |
+| [remotion.ts](../src/tools/remotion.ts) | 207 | 2 | `list_remotion_compositions` → `render_templated_clip` |
 | [stock.ts](../src/tools/stock.ts) | 388 | 2 | `stock_search` → `stock_download` |
 | [workspace.ts](../src/tools/workspace.ts) | 49 | 2 | `get_workspaces` → `set_workspace` |
 | [project-manager.ts](../src/tools/project-manager.ts) | 111 | 1 | `consolidate_and_transfer` → `consolidate_and_transfer` |

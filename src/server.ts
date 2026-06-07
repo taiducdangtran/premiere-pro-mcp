@@ -33,6 +33,7 @@ import { getGeneratorTools } from "./tools/generators.js";
 import { getStockTools } from "./tools/stock.js";
 import { getUxpTools } from "./tools/uxp.js";
 import { getSidecarTools } from "./tools/sidecar.js";
+import { getRemotionTools } from "./tools/remotion.js";
 import { getAnalyticsTools } from "./tools/analytics.js";
 import { getEffectsGradeTools } from "./tools/effects-grade.js";
 import { EXTENDSCRIPT_REFERENCE } from "./resources/extendscript-reference.js";
@@ -205,6 +206,7 @@ export function createServer(bridgeOptions: BridgeOptions, dashboard?: Dashboard
     ...getStockTools(bridgeOptions),
     ...getUxpTools(bridgeOptions),
     ...getSidecarTools(bridgeOptions),
+    ...getRemotionTools(bridgeOptions),
     ...getAnalyticsTools(bridgeOptions),
     ...getEffectsGradeTools(bridgeOptions),
   };

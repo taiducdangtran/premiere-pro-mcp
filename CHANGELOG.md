@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.102] - 2026-06-07 — WS-5: Remotion headless render (+2) → WS-5 feature-complete
+
+Tool count **516** (+2). WS-5 (Hybrid layer 4) closes its last planned item: render Remotion compositions (React → headless Chromium → ffmpeg) to video WITHOUT opening Premiere — for templated / data-driven / batch graphics. New module [src/tools/remotion.ts](src/tools/remotion.ts).
+
+### Added
+
+- **`render_templated_clip`** — render a Remotion composition to a video file, optionally injecting data via `props` (JSON). Shells out to the Remotion project's own local CLI (`node_modules/.bin/remotion render`) in the project cwd; the project lives OUTSIDE this repo (default `/Volumes/Hi/AI Studio/Remotion`, overridable via `project_dir` or `$REMOTION_PROJECT_DIR`). Supports `frames` range, `codec`, `concurrency`, `scale`. Remotion bundles its own ffmpeg, so the system ffmpeg's missing libass is irrelevant. Read-only w.r.t. the project (writes only the output file); props written to a temp JSON file (no shell-escaping).
+- **`list_remotion_compositions`** — discover composition ids (+ dims/fps/duration) in a Remotion project before rendering.
+- **Live-verified e2e** (2026-06-07) on the user's Remotion project (Remotion **4.0.469**, React 19, tailwind-v4, Node 24): list → `["FujiSmartOvenScreen"]`; render (frames 0-15) → 1080×1920 H.264 mp4 in ~2s, frame inspected (Vietnamese "Fuji Smart" wake-up screen rendered correctly); `--props` plumbing verified (render with props incl. Vietnamese diacritics succeeds — composition currently ignores them, but the path is ready for prop-reading templates); honest error when `project_dir` is missing/unmounted.
+
+### Notes
+
+- **Data-driven caveat:** `props` only changes the output if the target composition reads its `inputProps`. The bundled example composition is currently hardcoded — authoring a prop-reading (zod-typed) template is a Remotion-project change (outside this repo).
+
 ## [1.2.101] - 2026-06-07 — Fix: batch_autosub_export error-path swallowed results (tester bug #154)
 
 Tool count **514** (no change). Bug-fix only. Found by the tester through the MCP surface (the v1.2.100 verify-gate tested the handler return, which already carried the per-clip `failed` entry — but the MCP framework's `success:false`→error mapping is what dropped it).
