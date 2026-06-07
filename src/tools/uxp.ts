@@ -230,9 +230,9 @@ Example — insert an effect on the first clip of V1:
   const items = await track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false);
   if (!items.length) return __error("V1 has no clips");
   const chain = await items[0].getComponentChain();
-  const comp = await ppro.VideoFilterFactory.createComponent("PR.ADBE Gamma Correction");
+  const comp = await ppro.VideoFilterFactory.createComponent("AE.ADBE Gaussian Blur 2"); // matchNames are AE.*-prefixed on 26.2.2 — pull the exact name from uxp_list_video_effects
   const project = await getProject();
-  const ok = runTransaction(project, "Add Gamma", (ca) => ca.addAction(chain.createInsertComponentAction(comp, chain.getComponentCount())));
+  const ok = runTransaction(project, "Add Blur", (ca) => ca.addAction(chain.createInsertComponentAction(comp, chain.getComponentCount())));
   return __result({ inserted: ok });
 
 REQUIRES the UXP Executor panel running (else times out). Experimental.`,
@@ -544,7 +544,7 @@ Returns the full chain order (\`orderAfter\`, names) + \`countHeld\` so you can 
     },
 
     uxp_list_video_effects: {
-      description: `List the VIDEO effect matchNames available in Premiere via the UXP \`ppro.VideoFilterFactory.getMatchNames\` API (e.g. 'PR.ADBE Gaussian Blur', 'PR.ADBE Gamma Correction'). These matchNames are the values \`uxp_apply_video_effect\` accepts. Read-only.
+      description: `List the VIDEO effect matchNames available in Premiere via the UXP \`ppro.VideoFilterFactory.getMatchNames\` API. On 26.2.2 these are AE.*-prefixed (e.g. 'AE.ADBE Gaussian Blur 2', 'AE.ADBE Motion Blur') — NOT 'PR.ADBE …'. These matchNames are the values \`uxp_apply_video_effect\` accepts. Read-only.
 
 This is the UXP twin of the CEP \`list_available_effects\` — use it when working the UXP video path so the name you pass to \`uxp_apply_video_effect\` comes from the SAME factory that will create the component (avoids a CEP-lists-it / UXP-can't-create-it mismatch). Requires the UXP Executor panel.`,
       parameters: {

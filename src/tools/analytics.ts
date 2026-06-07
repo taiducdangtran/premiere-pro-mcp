@@ -33,7 +33,7 @@ const ANALYTICS_HELPERS = `
   function __csv(v) {
     if (v === null || v === undefined) return "";
     var s = String(v);
-    if (s.indexOf(",") >= 0 || s.indexOf("\\"") >= 0 || s.indexOf("\\n") >= 0) return "\\"" + s.replace(/"/g, "\\"\\"") + "\\"";
+    if (s.indexOf(",") >= 0 || s.indexOf("\\"") >= 0 || s.indexOf("\\n") >= 0 || s.indexOf("\\r") >= 0) return "\\"" + s.replace(/"/g, "\\"\\"") + "\\"";
     return s;
   }
   function __clipSource(clip) {

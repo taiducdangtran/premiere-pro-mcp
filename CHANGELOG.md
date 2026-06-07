@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.92] - 2026-06-07 — WS-3 polish (tester follow-ups, no tool change)
+
+Tool count **502** (no change). Two non-blocking follow-ups from the v1.2.91 tester pass.
+
+### Fixed
+
+- **Doc examples used the wrong matchName prefix.** `uxp_list_video_effects`'s description and the `execute_uxp` insert-effect example said `PR.ADBE …` (Gaussian Blur / Gamma Correction). On 26.2.2 video matchNames are **`AE.*`-prefixed** (live-probed) — corrected to `AE.ADBE Gaussian Blur 2` / `AE.ADBE Motion Blur`. (The tools always validated against the live `getMatchNames` list, so behavior was never affected — only the doc.)
+- **`export_clip_list` CSV quoting now also escapes embedded `\r`.** Its `__csv` already quoted `,`, `"`, and `\n` per RFC-4180 (verified — it just never triggered because the current project's names/paths have no commas); aligned it with the marker-CSV `__csv` so a lone CR inside a field is quoted too. Full parity across both CSV exporters.
+
+> Known micro-nit (negligible, documented): `export_markers_as_csv` stores `startSeconds` at 3 decimals, so a re-imported chapter's `startTimecode` can land ±1 frame at 59.94fps. `startSeconds` round-trips exactly and `startTimecode` is ignored on import, so function is unaffected — only matters if chapters must be frame-perfect.
+
 ## [1.2.91] - 2026-06-07 — WS-3: marker ↔ CSV interchange + chapter generation (+3)
 
 Tool count **502** (+3). Second WS-3 group (the marker-CSV ports). XMP-editorial was **skipped** for now: a live probe of all 263 footage items found camera XMP on only 4 stock JPGs and **zero** GPS/scene/shot/tape fields — the project's media is transcoded video with EXIF stripped, so those tools would build correctly but return empty everywhere (un-verifiable on real data). Markers, by contrast, have real data (25 on the active sequence). Added to [src/tools/markers.ts](src/tools/markers.ts).
