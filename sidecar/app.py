@@ -37,9 +37,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from engines import audio_cut, transcribe, concat, loudnorm
+from engines import audio_cut, transcribe, concat, loudnorm, subtitle_burn
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 # Fixed state dir, mirroring the CEP/UXP bridge convention (NOT os.tmpdir-derived —
 # Claude Code overrides $TMPDIR, which would desync the Node side and the sidecar).
@@ -54,6 +54,7 @@ ENGINES = {
     "transcribe": "transcribe",      # Sprint 2 — faster-whisper word-level STT
     "concat": "concat",              # WS-5 — ffmpeg concat clips + bg music (headless render)
     "loudnorm": "loudnorm",          # WS-5 — ffmpeg EBU R128 loudness normalization
+    "subtitle_burn": "subtitle_burn",  # WS-5 — Pillow PNG overlays → burn subtitles (no libass)
 }
 
 _job_queue: "queue.Queue[str]" = queue.Queue()
@@ -226,11 +227,49 @@ def _run_engine(engine: str, params: dict) -> dict:
             "outputBytes": lr.output_bytes,
             "ffmpegCmd": lr.ffmpeg_cmd,
         }
+    if engine == "subtitle_burn":
+        sp = subtitle_burn.SubtitleBurnParams(
+            input_path=params["input_path"],
+            output_path=params["output_path"],
+            segments=params.get("segments") or None,
+            srt_path=params.get("srt_path") or None,
+            font_path=params.get("font_path") or None,
+            font_size=_opt_int(params.get("font_size")),
+            position=str(params.get("position", "bottom")),
+            margin_v=_opt_int(params.get("margin_v")),
+            box=bool(params.get("box", True)),
+            box_opacity=float(params.get("box_opacity", 0.5)),
+            text_color=str(params.get("text_color", "white")),
+            outline=bool(params.get("outline", True)),
+            max_width_ratio=float(params.get("max_width_ratio", 0.9)),
+            crf=int(params.get("crf", 18)),
+        )
+        sr = subtitle_burn.run(sp)
+        if not sr.ok:
+            raise RuntimeError(sr.error or "subtitle_burn failed")
+        return {
+            "engine": "subtitle_burn",
+            "outputPath": sr.output_path,
+            "segmentCount": sr.segment_count,
+            "burnedCount": sr.burned_count,
+            "duration": sr.duration,
+            "outputExists": sr.output_exists,
+            "outputBytes": sr.output_bytes,
+            "fontUsed": sr.font_used,
+            "width": sr.width,
+            "height": sr.height,
+            "warnings": sr.warnings,
+            "ffmpegCmd": sr.ffmpeg_cmd,
+        }
     raise RuntimeError(f"unknown engine: {engine}")
 
 
 def _opt_float(v):
     return None if v is None else float(v)
+
+
+def _opt_int(v):
+    return None if v is None else int(v)
 
 
 def _worker() -> None:

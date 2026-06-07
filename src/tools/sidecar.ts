@@ -473,5 +473,110 @@ export function getSidecarTools(bridgeOptions: BridgeOptions) {
         };
       },
     },
+
+    // ---- WS-5 (v1.2.100): headless batch subtitle burn-in (no Premiere, no libass) ----
+    batch_autosub_export: {
+      description:
+        "Headless (WS-5, Hybrid layer 4 — does NOT open Premiere): for each input clip, auto-transcribe it (faster-whisper, local) — OR use a supplied .srt — and BURN the subtitles into a new video, in batch. Outputs go to `output_dir` named `<stem><suffix>.mp4`. " +
+        "Burn-in renders each line to a transparent PNG (Vietnamese-capable system font) which ffmpeg `overlay`-composites onto the video, time-gated per cue — it works even though this ffmpeg lacks libass/drawtext. Output is re-encoded H.264 + AAC (original audio kept). " +
+        "Per clip you can skip transcription by passing a parallel `srt_paths[i]`. Clips with no detectable speech (and no SRT) are reported as skipped, not failed. For mass/templated subtitled delivery (short ads/social clips) where opening Premiere per clip is wasteful. Read-only w.r.t. the project (writes only output files + .srt). First transcription downloads the Whisper model (tiny ~75MB / base ~140MB).",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          clip_paths: { type: "array", description: "Absolute paths of the input video clips to subtitle, in order.", items: { type: "string" } },
+          output_dir: { type: "string", description: "Absolute directory for the burned outputs (created if missing). Each output is named <stem><suffix>.mp4." },
+          srt_paths: { type: "array", description: "Optional absolute .srt paths, PARALLEL to clip_paths (index-matched). When set for a clip, that SRT is burned and transcription is skipped. Use '' / null for clips that should be auto-transcribed.", items: { type: "string" } },
+          transcribe: { type: "boolean", description: "Auto-transcribe clips that have no supplied SRT (default true). If false, such clips are skipped." },
+          language: { type: "string", description: "Force a transcription language code (e.g. 'vi', 'en'). Omit to autodetect per clip." },
+          model: { type: "string", description: "Whisper model for transcription: tiny|base|small|medium|large-v3 (default 'base')." },
+          font_size: { type: "number", description: "Subtitle font size in px (default ~5% of each video's height)." },
+          font_path: { type: "string", description: "Absolute path to a .ttf/.ttc font (default a Vietnamese-capable macOS system font, Arial)." },
+          position: { type: "string", enum: ["bottom", "top"], description: "Vertical placement of the subtitle (default 'bottom')." },
+          box: { type: "boolean", description: "Draw a semi-transparent rounded box behind the text for readability (default true)." },
+          output_suffix: { type: "string", description: "Suffix appended to each output stem before .mp4 (default '_sub')." },
+          keep_srt: { type: "boolean", description: "Keep the auto-generated .srt files in output_dir (default true)." },
+        },
+        required: ["clip_paths", "output_dir"],
+      },
+      handler: async (args: { clip_paths: string[]; output_dir: string; srt_paths?: string[]; transcribe?: boolean; language?: string; model?: string; font_size?: number; font_path?: string; position?: string; box?: boolean; output_suffix?: string; keep_srt?: boolean }) => {
+        if (!args.clip_paths || args.clip_paths.length === 0) return { success: false, error: "clip_paths is required (a non-empty array of absolute video paths)." };
+        if (!args.output_dir) return { success: false, error: "output_dir is required." };
+        const path = await import("node:path");
+        const fs = await import("node:fs");
+        try { fs.mkdirSync(args.output_dir, { recursive: true }); } catch (e) { return { success: false, error: `cannot create output_dir: ${e instanceof Error ? e.message : String(e)}` }; }
+
+        const ens = await ensureSidecar();
+        if (!ens.ok || ens.port === undefined) return { success: false, error: `Engine sidecar unavailable: ${ens.error ?? "unknown"}` };
+
+        const suffix = args.output_suffix ?? "_sub";
+        const doTranscribe = args.transcribe !== false;
+        const results: Array<Record<string, unknown>> = [];
+        let succeeded = 0, failed = 0, skipped = 0;
+
+        for (const clip of args.clip_paths) {
+          const idx = args.clip_paths.indexOf(clip);
+          const stem = path.basename(clip, path.extname(clip));
+          const outputPath = path.join(args.output_dir, `${stem}${suffix}.mp4`);
+          const suppliedSrt = args.srt_paths && args.srt_paths[idx] ? String(args.srt_paths[idx]) : "";
+
+          if (!fs.existsSync(clip)) { results.push({ input: clip, status: "failed", error: "input file not found" }); failed++; continue; }
+
+          let srtPath = suppliedSrt;
+          let transcribed = false;
+          let segmentCount: number | undefined;
+          let detectedLanguage: unknown;
+
+          if (!srtPath) {
+            if (!doTranscribe) { results.push({ input: clip, status: "skipped", reason: "no SRT supplied and transcribe:false" }); skipped++; continue; }
+            // Auto-transcribe → write SRT next to the output.
+            let tjob: Record<string, unknown>;
+            try {
+              tjob = await runJob(ens.port, "transcribe", {
+                path: clip, model: args.model ?? "base", language: args.language ?? null, word_timestamps: false,
+              }, { timeoutMs: 600000 });
+            } catch (e) { results.push({ input: clip, status: "failed", stage: "transcribe", error: e instanceof Error ? e.message : String(e) }); failed++; continue; }
+            const segs = (tjob.segments as Array<unknown>) ?? [];
+            detectedLanguage = tjob.language;
+            segmentCount = segs.length;
+            transcribed = true;
+            if (segs.length === 0) { results.push({ input: clip, status: "skipped", reason: "no speech detected (0 segments)", language: tjob.language }); skipped++; continue; }
+            srtPath = path.join(args.output_dir, `${stem}.srt`);
+            try { fs.writeFileSync(srtPath, (tjob.srt as string) ?? "", "utf-8"); }
+            catch (e) { results.push({ input: clip, status: "failed", stage: "write-srt", error: e instanceof Error ? e.message : String(e) }); failed++; continue; }
+          }
+
+          // Burn.
+          let bjob: Record<string, unknown>;
+          try {
+            bjob = await runJob(ens.port, "subtitle_burn", {
+              input_path: clip, output_path: outputPath, srt_path: srtPath,
+              font_size: args.font_size ?? null, font_path: args.font_path ?? null,
+              position: args.position === "top" ? "top" : "bottom", box: args.box !== false,
+            }, { timeoutMs: 600000 });
+          } catch (e) { results.push({ input: clip, status: "failed", stage: "burn", srtPath, transcribed, error: e instanceof Error ? e.message : String(e) }); failed++; continue; }
+
+          if (transcribed && args.keep_srt === false) { try { fs.unlinkSync(srtPath); } catch { /* ignore */ } srtPath = ""; }
+
+          results.push({
+            input: clip, status: "ok", output: bjob.outputPath, transcribed,
+            srtPath: srtPath || undefined, language: detectedLanguage,
+            segmentCount: (bjob.segmentCount as number) ?? segmentCount, burnedCount: bjob.burnedCount,
+            duration: bjob.duration, outputBytes: bjob.outputBytes, fontUsed: bjob.fontUsed,
+            warnings: (bjob.warnings as unknown[])?.length ? bjob.warnings : undefined,
+          });
+          succeeded++;
+        }
+
+        return {
+          success: failed === 0,
+          data: {
+            processed: args.clip_paths.length, succeeded, skipped, failed,
+            outputDir: args.output_dir, results,
+            sidecar: { port: ens.port, version: ens.version, spawned: ens.spawned },
+            note: `Subtitled ${succeeded}/${args.clip_paths.length} clip(s) → ${args.output_dir}${skipped ? `, ${skipped} skipped (no speech / no SRT)` : ""}${failed ? `, ${failed} FAILED — see results[]` : ""}. Headless — Premiere not opened.`,
+          },
+        };
+      },
+    },
   };
 }

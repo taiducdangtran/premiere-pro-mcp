@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.100] - 2026-06-07 — WS-5: headless batch subtitle burn-in (+1, libass-free)
+
+Tool count **514** (+1). WS-5 sidecar (v0.5.0): a new headless tool that auto-subtitles videos in batch WITHOUT opening Premiere — and without needing `libass` (this machine's ffmpeg is built without it, so the `subtitles`/`ass`/`drawtext` filters are absent — see memory `ffmpeg-libass-absent`). New engine [sidecar/engines/subtitle_burn.py](sidecar/engines/subtitle_burn.py) + tool in [src/tools/sidecar.ts](src/tools/sidecar.ts).
+
+### Added
+
+- **`batch_autosub_export`** (sidecar, headless). For each input clip: auto-transcribe it (faster-whisper, reusing the existing `transcribe` engine) — or use a supplied parallel `.srt` — then BURN the cues into a new H.264+AAC video, in batch, named `<stem><suffix>.mp4` in `output_dir`. Original audio is kept. Clips with no detectable speech (and no SRT) are reported `skipped`, not failed.
+  - **Burn-in is libass-free:** each cue is rendered to a transparent RGBA PNG with Pillow (Vietnamese-capable via the Arial system TTF — full diacritics verified), then composited with ffmpeg `overlay`, time-gated per cue via `enable='between(t,start,end)'`. `overlay`/`scale`/`format` are present in this ffmpeg, so the path works where `subtitles`/`drawtext` cannot. Style: white text, black outline, optional semi-transparent rounded box; word-wrapped to the video width; bottom (or top) centered.
+  - Unblocks the previously-deferred WS-5 burn-in (the SRT-data path via `transcribe_local` → `import_captions` already existed; this adds true burned-in delivery output).
+  - **Live-verified end-to-end** (2026-06-07): engine direct (2 VN cues, 3 extracted frames confirm text in-window + clean in the gap → timing gating works); via the built TS handler — SRT-supplied (Vietnamese, full diacritics) and auto-transcribe (English `say` clip → SRT → burn), both outputs H.264+AAC with audio kept; honest paths — silent clip → `skipped` (0 segments), `transcribe:false`+no-SRT → `skipped`, missing file → `failed`.
+
+### Dependencies
+
+- **Pillow** added to [sidecar/requirements.txt](sidecar/requirements.txt) (text → PNG rendering for `subtitle_burn`). Installed into the sidecar venv. Sidecar bumped to **v0.5.0**.
+
 ## [1.2.99] - 2026-06-07 — WS-5: silent_audio option + headless loudnorm (+1)
 
 Tool count **513** (+1). WS-5 sidecar (v0.4.0): a tester-requested fix to `headless_concat_music` plus a new headless loudness-normalization tool. [src/tools/sidecar.ts](src/tools/sidecar.ts) + [sidecar/engines/loudnorm.py](sidecar/engines/loudnorm.py).

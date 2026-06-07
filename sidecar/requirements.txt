@@ -8,3 +8,9 @@ uvicorn[standard]>=0.29
 # Python 3.14 (also fine on 3.11–3.13). First transcribe downloads the model from
 # Hugging Face (tiny ~75MB, base ~140MB) into ~/.cache/huggingface.
 faster-whisper>=1.0
+
+# WS-5: subtitle_burn (batch_autosub_export). Renders subtitle text → transparent
+# PNGs (Vietnamese-capable via a system TTF) which ffmpeg `overlay`-composites onto
+# the video. Needed because this ffmpeg is built without libass/drawtext (no
+# `subtitles`/`ass` filter) — see memory `ffmpeg-libass-absent`.
+Pillow>=10
