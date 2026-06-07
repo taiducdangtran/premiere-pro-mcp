@@ -1462,6 +1462,106 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    // ---- WS-3 (v1.2.97): assembly — folder-order + CSV manifest ----
+
+    assemble_from_folder_order: {
+      description: "One-call rough assembly: import a folder of media and build a new sequence with the clips placed end-to-end in sorted order. Imports into a dedicated bin (so the items are identifiable), sorts by filename, then uses createNewSequenceFromClips. Read-back verifies the new sequence's clip count. Great for a quick assembly from a shot folder.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          folder_path: { type: "string", description: "Path to the folder of media to import + assemble." },
+          sequence_name: { type: "string", description: "Name for the new sequence. Default: '<folder> - assembled'." },
+          recursive: { type: "boolean", description: "Walk subfolders too. Default false." },
+          sort: { type: "string", description: "Clip order: 'name' (default, A→Z) or 'name_desc' (Z→A).", enum: ["name", "name_desc"] },
+          extensions: { type: "array", description: "Optional file extensions to include (default: common video/audio/image)." },
+        },
+        required: ["folder_path"],
+      },
+      handler: async (args: { folder_path: string; sequence_name?: string; recursive?: boolean; sort?: string; extensions?: string[] }) => {
+        const recursive = args.recursive === true;
+        const sortDesc = args.sort === "name_desc";
+        const defaultExts = ["mp4","mov","m4v","avi","mkv","wmv","flv","webm","mxf","mts","m2ts","mp3","wav","aif","aiff","aac","m4a","flac","ogg","jpg","jpeg","png","tif","tiff","bmp","psd","ai","r3d","braw","arri","ari","dpx","exr"];
+        const exts = (args.extensions && args.extensions.length > 0) ? args.extensions.map((e) => e.toLowerCase().replace(/^\./, "")) : defaultExts;
+        const script = buildToolScript(`
+          var folder = new Folder("${escapeForExtendScript(args.folder_path)}");
+          if (!folder.exists) return __error("Folder not found: ${escapeForExtendScript(args.folder_path)}");
+          var allowExts = ${JSON.stringify(exts)};
+          var extMap = {}; for (var ex = 0; ex < allowExts.length; ex++) extMap[allowExts[ex]] = true;
+          var filePaths = [];
+          function collect(folderObj) {
+            var entries = folderObj.getFiles(); if (!entries) return;
+            for (var i = 0; i < entries.length; i++) {
+              var entry = entries[i]; var nm = entry.name;
+              if (nm.charAt(0) === ".") continue;
+              if (entry instanceof Folder) { if (${recursive ? "true" : "false"}) collect(entry); continue; }
+              if (entry instanceof File) { var d = nm.lastIndexOf("."); var ext = (d >= 0) ? nm.substring(d + 1).toLowerCase() : ""; if (extMap[ext]) filePaths.push(entry.fsName); }
+            }
+          }
+          collect(folder);
+          if (filePaths.length === 0) return __error("assemble_from_folder_order: no media files matched in '" + folder.fsName + "'. Use the 'extensions' param to widen the filter.");
+          var seqName = ${JSON.stringify(args.sequence_name ?? null)} || (folder.name + " - assembled");
+          var binName = seqName + " (source)";
+          var bin = app.project.rootItem.createBin(binName);
+          if (!bin) return __error("Failed to create import bin");
+          var ok = app.project.importFiles(filePaths, true, bin, false);
+          if (!ok) return __error("importFiles() returned false for " + filePaths.length + " path(s)");
+          var items = [];
+          for (var c = 0; c < bin.children.numItems; c++) items.push(bin.children[c]);
+          if (items.length === 0) return __error("No items appeared in the import bin after importFiles");
+          items.sort(function(a, b) { var an = String(a.name).toLowerCase(), bn = String(b.name).toLowerCase(); return an < bn ? -1 : (an > bn ? 1 : 0); });
+          if (${sortDesc ? "true" : "false"}) items.reverse();
+          var seq = app.project.createNewSequenceFromClips(seqName, items);
+          if (!seq) return __error("createNewSequenceFromClips returned null");
+          var placed = 0; try { for (var t = 0; t < seq.videoTracks.numTracks; t++) placed += seq.videoTracks[t].clips.numItems; } catch (e) {}
+          return __result({ created: true, sequence: seq.name, id: seq.sequenceID, importedCount: filePaths.length, itemCount: items.length, placedVideoClips: placed, bin: binName, verified: placed >= items.length });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
+    assemble_from_csv: {
+      description: "Build a new sequence from a CSV manifest (a portable shot list from a spreadsheet). Resolves each row's clip by name (or node ID) against the project's items and places them in CSV order via createNewSequenceFromClips; unmatched rows are reported (not fatal). The clip column auto-detects from a header named clip / name / clip_name / file. NOTE: places whole clips in order — for per-clip in/out trimming, use the timeline trim tools afterward (transitions are not added — that QE path is dead on 26.2.2). Items must already be imported (use import_folder / assemble_from_folder_order first).",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          csv_path: { type: "string", description: "Path to the CSV manifest. First column (or a 'clip'/'name'/'clip_name'/'file' header) = clip name or node ID, one per row, in assembly order." },
+          sequence_name: { type: "string", description: "Name for the new sequence. Default: 'Assembled from CSV'." },
+        },
+        required: ["csv_path"],
+      },
+      handler: async (args: { csv_path: string; sequence_name?: string }) => {
+        const seqName = args.sequence_name ?? "Assembled from CSV";
+        const script = buildToolScript(`
+          function __parseCsvLine(line){ var out=[]; var cur=""; var inQ=false; for(var i=0;i<line.length;i++){ var ch=line.charAt(i); if(inQ){ if(ch==='"'){ if(i+1<line.length && line.charAt(i+1)==='"'){ cur+='"'; i++; } else { inQ=false; } } else { cur+=ch; } } else { if(ch===','){ out.push(cur); cur=""; } else if(ch==='"'){ inQ=true; } else { cur+=ch; } } } out.push(cur); return out; }
+          function __lc(s){ return String(s==null?"":s).toLowerCase(); }
+          var f = new File("${escapeForExtendScript(args.csv_path)}"); f.encoding = "UTF-8";
+          if (!f.exists) return __error("CSV not found: ${escapeForExtendScript(args.csv_path)}");
+          if (!f.open("r")) return __error("cannot open CSV for read");
+          var raw = f.read(); f.close();
+          var allLines = raw.split(/\\r\\n|\\r|\\n/); var lines = [];
+          for (var li = 0; li < allLines.length; li++) { if (allLines[li] !== "") lines.push(allLines[li]); }
+          if (lines.length < 2) return __error("CSV has no data rows (need a header + >=1 row)");
+          var header = __parseCsvLine(lines[0]); var clipCol = -1;
+          for (var h = 0; h < header.length; h++) { var hn = __lc(header[h]); if (hn === "clip" || hn === "name" || hn === "clip_name" || hn === "file") { clipCol = h; break; } }
+          if (clipCol < 0) clipCol = 0; // fall back to the first column
+          var items = []; var matched = []; var unmatched = [];
+          for (var r = 1; r < lines.length; r++) {
+            var cells = __parseCsvLine(lines[r]);
+            var key = cells[clipCol]; if (key == null || key === "") continue;
+            var item = __findProjectItem(key);
+            if (item) { items.push(item); matched.push(key); }
+            else unmatched.push({ row: r, clip: key });
+          }
+          if (items.length === 0) return __error({ reason: "No CSV rows matched any project item by name/ID. Import the media first (import_folder / assemble_from_folder_order).", rowsTotal: lines.length - 1, unmatched: unmatched.slice(0, 20) });
+          var seq = app.project.createNewSequenceFromClips("${escapeForExtendScript(seqName)}", items);
+          if (!seq) return __error("createNewSequenceFromClips returned null");
+          var placed = 0; try { for (var t = 0; t < seq.videoTracks.numTracks; t++) placed += seq.videoTracks[t].clips.numItems; } catch (e) {}
+          return __result({ created: true, sequence: seq.name, id: seq.sequenceID, rowsTotal: lines.length - 1, matchedCount: items.length, unmatchedCount: unmatched.length, placedVideoClips: placed, clipColumn: header[clipCol] || ("col" + clipCol), unmatched: unmatched.slice(0, 20), verified: placed >= items.length });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
     close_sequence: {
       description: "Close a sequence tab in the timeline",
       parameters: {

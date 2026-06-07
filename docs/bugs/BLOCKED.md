@@ -18,6 +18,12 @@
 
 ## Confirmed upstream-zombie / API gone
 
+### Menu-command automation (`execute_menu_item` / `apply_effect_preset`) — GONE, verified spike 2026-06-07 (v1.2.97, host 26.2.2)
+- **Spike (WS-3a):** probed whether the ayushozha `execute_menu_item` / `apply_effect_preset` path (rides `app.executeCommand` / `qe.executeCommand` / `qe.executeMenuCommand`) works on 26.2.2. **Verdict: DEAD — no menu-command surface at all.**
+- **Probed live:** `app.executeCommand` = **undefined**; `app.enableQE()` ok; `qe` global exists but `qe.executeCommand` / `qe.executeMenuCommand` = **undefined**, `qe.app` = **undefined**. Full enumeration of `qe` members: `{audioChannelMapping, codeProfiler, config, ea, language, location, name, platform, project, source, tqm, version}` — **zero** command/menu/exec functions.
+- **Implication:** anything that depends on firing a Premiere menu item by name/ID (incl. `apply_effect_preset` via `qeClip.addEffectPreset`, and `assemble_from_edl` which the audit already refuted) has no automation entry point. **Do NOT build `execute_menu_item`.**
+- **Resolution path:** needs Adobe to expose a command/menu API (CEP or UXP). Re-probe on host update. Use the dedicated typed tools (apply_effect, add_transition, etc.) instead of generic menu firing.
+
 ### UXP `ppro.Transcript` IMPORT zombie — verified Premiere 26.2.2 spike 2026-06-05 (v1.2.81)
 - **Runtime:** UXP (`require("premierepro")`) via the UXP Executor panel — NOT ExtendScript. The modern UXP transcript **read** path WORKS (see below); only **import** is zombie.
 - **What works (✅ shipped):** `ppro.Transcript.exportToJSON(seqClipProjectItem)` — verified live: active sequence → 6877 bytes, **14 segments**, word-level timing/confidence/eos. Transcript is **SEQUENCE-level** (cast `ClipProjectItem` of contentType SEQUENCE; MEDIA items throw `"Illegal Parameter type"`). `hasTranscript` / `querySupportedLanguages` are **beta-only** (undefined on stable 26.2.2). Tools: [`uxp_export_transcript`](../../src/tools/uxp.ts) / `uxp_has_transcript`.

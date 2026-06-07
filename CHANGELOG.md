@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.97] - 2026-06-07 — WS-3: assembly (+2) + execute_menu_item spike (dead)
+
+Tool count **511** (+2). Sixth WS-3 group (assembly) + the WS-3a `execute_menu_item` spike. Added to [src/tools/advanced.ts](src/tools/advanced.ts).
+
+### Spike — `execute_menu_item` / menu-command automation = DEAD on 26.2.2 (do NOT build)
+
+Probed the QE/menu-command path the ayushozha `execute_menu_item` (+`apply_effect_preset`) rides: `app.executeCommand` = **undefined**; `qe` exists but `qe.executeCommand` / `qe.executeMenuCommand` / `qe.app` all **undefined**; full `qe` enumeration shows zero command/menu/exec members. No menu-command automation surface exists. Recorded in [docs/bugs/BLOCKED.md](docs/bugs/BLOCKED.md). Use the dedicated typed tools instead.
+
+### Added
+
+- **`assemble_from_folder_order`** — import a folder of media into a dedicated bin and build a new sequence with the clips end-to-end in sorted order (`name` / `name_desc`), via `importFiles` + `createNewSequenceFromClips`. Read-back verifies the new sequence's clip count.
+- **`assemble_from_csv`** — build a sequence from a CSV manifest (shot list): resolves each row's clip by name/node-ID (auto-detects a `clip`/`name`/`clip_name`/`file` column, else col 0), places in CSV order, reports unmatched rows. Whole-clip placement (per-clip trim = a separate timeline-tool step; no transitions — that QE path is dead).
+
+> **`export_audio_only` SKIPPED** — `exportAsMediaDirect` requires an .epr preset and a reliable audio preset can't be auto-picked (#120 removed hardcoded preset defaults), so it would just be `export_sequence` with an audio preset → near-duplicate. Use `export_sequence` / `export_direct` with an audio .epr.
+
+### Verify-gate — ✅ BOTH PASS (live, host 26.2.2, 2026-06-07)
+
+> Verified with throwaway ffmpeg-generated media (3 color clips) imported into a dedicated bin; both new sequences + the bin + the 3 items were deleted afterward, active restored, /tmp cleaned → client untouched.
+
+1. ✅ `assemble_from_folder_order` — imported 3 clips, built a sequence with them end-to-end in sorted order `[01_red, 02_green, 03_blue]`, read-back placedVideoClips == 3.
+2. ✅ `assemble_from_csv` — CSV in a deliberately different order with one bad row → matched 3 in CSV order `[03_blue, 01_red, 02_green]`, unmatched 1 (NONEXISTENT, reported not fatal), `clip` column auto-detected, placed 3.
+
 ## [1.2.96] - 2026-06-07 — WS-3: footage interpretation — field order + alpha (+2)
 
 Tool count **509** (+2). Fifth WS-3 group (footage-interp). The existing `set_footage_interpretation` only covered frame_rate + pixel_aspect_ratio; these extend interpretation to field order and alpha. Added to [src/tools/metadata.ts](src/tools/metadata.ts), next to `set_footage_interpretation`.

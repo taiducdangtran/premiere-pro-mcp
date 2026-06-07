@@ -5,12 +5,13 @@
 > Tool-count là autogen ở [MAP.md](MAP.md) — đừng hardcode ở đây.
 
 ## Baseline
-- **Version:** v1.2.96 (xem [CHANGELOG](../CHANGELOG.md) top cho bản mới nhất) — ✅ VERIFIED LIVE (WS-3 footage-interp 2/2, 2026-06-07)
-- **Tool count:** **509** premiere + **141** AE — nguồn duy nhất: [MAP.md](MAP.md) (autogen)
+- **Version:** v1.2.97 (xem [CHANGELOG](../CHANGELOG.md) top cho bản mới nhất) — ✅ VERIFIED LIVE (WS-3 assembly 2/2, 2026-06-07) · **WS-3 KHÉP SỔ**
+- **Tool count:** **511** premiere + **141** AE — nguồn duy nhất: [MAP.md](MAP.md) (autogen)
 - **Host:** Premiere Pro **26.2.2** (build 3) · 3-runtime CEP + UXP + Python sidecar (file-bridge + HTTP :5679)
 - **Năng lực / dead-end:** [CAPABILITIES.md](CAPABILITIES.md) (canonical) · forensics [bugs/BLOCKED.md](bugs/BLOCKED.md)
 
 ## Active (đang làm)
+- **S3 (WS-3 assembly group) — ✅ DONE, VERIFIED LIVE 2/2 (v1.2.97, 2026-06-07). → WS-3 KHÉP SỔ.** +2 tool ở [advanced.ts](../src/tools/advanced.ts): `assemble_from_folder_order` (import folder → bin → createNewSequenceFromClips sorted) · `assemble_from_csv` (CSV manifest → resolve by name → sequence in order, report unmatched). Verified với 3 clip ffmpeg throwaway (folder: order [01_red,02_green,03_blue]; csv: order [03_blue,01_red,02_green] + 1 unmatched) → cleanup hết (xoá 2 seq + bin + 3 item), client pristine. **SPIKE execute_menu_item = DEAD** (app.executeCommand/qe.executeCommand/qe.executeMenuCommand/qe.app đều undefined; qe có 0 menu fn → BLOCKED.md). **export_audio_only SKIP** = near-dup export_sequence+audio preset (#120 không auto-pick được).
 - **S3 (WS-3 footage-interp group) — ✅ DONE, VERIFIED LIVE 2/2 (v1.2.96, 2026-06-07).** +2 tool ở [metadata.ts](../src/tools/metadata.ts): `set_footage_field_order` (progressive/upper/lower/default → interp.fieldType 0/1/2/-1) · `set_footage_alpha_channel` (none/straight/premultiplied/ignore → interp.alphaUsage 0/1/2/3 + invert). Read-back guard. Verified bằng snapshot+restore trên C7984.MP4 (field→1→restore -1; alpha→1+invert→restore 0/false) → client pristine. setFootageInterpretation REAL (không zombie). **app-lifecycle SKIP = DUP** (open/close/is_running/health_monitor ≈ open_project/close_project/ping/bridge_status/run_diagnostics). (existing set_footage_interpretation chỉ làm frame_rate+PAR.)
 - **S3 (WS-3 timeline version/diff group) — ✅ DONE, VERIFIED LIVE 2/2 (v1.2.95, 2026-06-07).** +2 tool ở [analytics.ts](../src/tools/analytics.ts): `snapshot_timeline` (ES: capture clips/markers/fingerprint → JSON file, read-only) · `compare_timeline_snapshots` (PURE TS: diff 2 snapshot, clips added/removed/changed by nodeId + marker diff + duration delta). Verified end-to-end trên SANDBOX (snapshot→apply blur+add marker→snapshot→compare): clipsChanged:1 (effectCount 2→3), markersAdded:1, A→A identical:true. **1 bug fix trong gate:** fingerprint là OBJECT → so sánh bằng JSON.stringify (không phải `!==` reference). compare chạy qua built handler thật (pure TS, không cần Premiere). (v1.2.94 = effects/grade doc accuracy nits.)
 - **S3 (WS-3 effects/grade group) — ✅ DONE, VERIFIED LIVE 3/3 (v1.2.93, 2026-06-07).** +3 tool ở module mới [effects-grade.ts](../src/tools/effects-grade.ts): `compare_effect_settings` (read-only diff) · `animate_effect_parameter` (bulk keyframe từ JSON array) · `apply_color_grade_to_all` (copy effect primitive props → mọi clip cùng track có effect đó). Verified: compare "Motion" 11 props; animate Scale 3 kf value=150; grade Scale=133 → 21 clip, target verified. **Finding: keyframe time là CLIP-LOCAL** (không phải seq-relative); `setTimeVarying(true)` auto tạo 1 kf đầu (keyCountAfter=requested+1). Built trên idiom effect/keyframe sẵn có (clip.components/comp.properties/prop.getValue+setValue+addKey+setValueAtKey+getKeys, __findClip/__findClipForMutation).
@@ -23,7 +24,8 @@
 
 ## Next — thứ tự ƯU TIÊN ADOBE TRƯỚC (chi tiết: [ROADMAP §1 + §3](plans/ROADMAP.md))
 1. **WS-1 ✅ KHÉP SỔ** (v1.2.88 verified). Hết item Adobe-surface ở WS-1. → tiếp **S3 / WS-3**.
-2. **S3 — WS-3 Adobe tool ports (đang chạy):** Analytics/report ✅ (v1.2.89, 8) · marker-CSV ✅ (v1.2.91, 3) · effects/grade ✅ (v1.2.93, 3) · timeline version/diff ✅ (v1.2.95, 2) · footage-interp ✅ (v1.2.96, 2) · **XMP editorial ⏸️ SKIP** (no camera data) · **app-lifecycle ⏸️ SKIP = DUP** (covered by open_project/close_project/ping/bridge_status/run_diagnostics). Còn lại: **media file ops** (⚠️ đụng file thật) · **assembly** (assemble_from_folder/csv ⚠️ caveat transition vỏ rỗng, export_audio_only) · SPIKE `execute_menu_item` (qe path — có thể dead). Mọi tool live-probe verify.
+2. **S3 — WS-3 Adobe tool ports — ✅ KHÉP SỔ (v1.2.97):** Analytics/report (8) · marker-CSV (3) · effects/grade (3) · timeline version/diff (2) · footage-interp (2) · assembly (2) = **20 tool verified live**. SKIP: XMP editorial (no camera data) · app-lifecycle (dup) · export_audio_only (near-dup) · execute_menu_item (API dead, BLOCKED.md). Còn TÙY CHỌN (chưa làm, user-gated): **media file ops** (move/rename_media_file ⚠️ đụng file thật trên đĩa; reveal_in_finder an toàn).
+3. **WS-5 (headless render) / WS-4 (packaging)** — chưa bắt đầu (xem ROADMAP). WS-2 sidecar có thể mở rộng (silero-VAD, demucs, loudnorm).
 3. **S4 — WS-5 headless** (Remotion/FFmpeg) → **cuối:** WS-4 packaging · native C++ (SKIP per D11).
 4. **Deferred khỏi S1:** render-dir guard (WS-0 table). **Task riêng (không phải gate):** trim_clip giờ TRUNG THỰC nhưng chưa resize được timeline trên 26.2.2 (`setInPoint`/`setOutPoint` đều gone) — nếu cần trim chạy thật phải razor+ripple hoặc QE trim.
 
@@ -31,6 +33,7 @@
 Adobe API gone trên 26.2.2 (cả CEP lẫn UXP): multicam · mask/bezier · time-remap ramp · caption-edit · audio track-fader · face-track. → AE round-trip hoặc UI. **Đừng respike** — re-probe `execute_uxp` khi host update. Chi tiết: [CAPABILITIES](CAPABILITIES.md).
 
 ## Recently shipped (5 gần nhất — đầy đủ ở CHANGELOG)
+- **v1.2.97** WS-3 assembly (✅ VERIFIED LIVE 2/2) + execute_menu_item spike (DEAD): assemble_from_folder_order + assemble_from_csv. export_audio_only skipped (near-dup). **WS-3 khép sổ.**
 - **v1.2.96** WS-3 footage-interp (✅ VERIFIED LIVE 2/2): set_footage_field_order + set_footage_alpha_channel (read-back guard, snapshot+restore verify). app-lifecycle skipped = dup.
 - **v1.2.95** WS-3 timeline version/diff (✅ VERIFIED LIVE 2/2): snapshot_timeline + compare_timeline_snapshots (git-diff cho timeline). Bug fix: fingerprint object so sánh JSON.stringify. (v1.2.94 = effects/grade doc nits.)
 - **v1.2.93** WS-3 effects/grade (✅ VERIFIED LIVE 3/3): compare_effect_settings + animate_effect_parameter (bulk keyframe) + apply_color_grade_to_all. Module mới effects-grade.ts. (v1.2.92 = AE.* doc fix + CSV \r quote.)
