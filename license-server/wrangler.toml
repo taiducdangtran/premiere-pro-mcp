@@ -1,6 +1,8 @@
 name = "ppmcp-license"
 main = "src/index.ts"
 compatibility_date = "2024-11-01"
+# account_id intentionally not committed (public repo). If you have >1 CF account,
+# deploy with:  CLOUDFLARE_ACCOUNT_ID=<your id> npx wrangler deploy
 
 # KV namespace holding the license keys.
 # Create it once with:   wrangler kv namespace create LICENSES
@@ -9,7 +11,7 @@ compatibility_date = "2024-11-01"
 # an on-disk simulated KV and ignores the remote id.
 [[kv_namespaces]]
 binding = "LICENSES"
-id = "REPLACE_WITH_KV_ID"
+id = "d7d7ae4480cf461e8cf5ef3b0b15a586"
 
 # ADMIN_TOKEN is a SECRET, never put it here. Set it with:
 #   wrangler secret put ADMIN_TOKEN
