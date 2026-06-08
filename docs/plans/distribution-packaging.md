@@ -119,12 +119,13 @@ Still per-OS: the Windows sidecar must be built on Windows.
 
 ## 7. Deferred (external-sale phase, not now)
 
-- License/activation: **BUILT (2026-06-09)** — Cloudflare Worker in `license-server/`
-  (free tier, $0; KV-backed; issue/validate/revoke; 12/12 logic tests pass) +
-  client gate `src/license.ts` wired into startup. INERT by default (no key +
-  enforcement off → zero overhead); enable for sale with
-  `LICENSE_URL=… LICENSE_ENFORCE=1 bash scripts/build-binary.sh`. 14-day offline
-  cache. Remaining: `wrangler deploy` to a real CF account (needs their login).
+- License/activation: **BUILT + DEPLOYED LIVE (2026-06-09)** — Cloudflare Worker
+  `license-server/` at `https://ppmcp-license.taiducdangtran.workers.dev` (free
+  tier $0; KV-backed; issue/validate/revoke; web admin panel at `/admin`).
+  Client gate `src/license.ts` wired into startup, INERT by default; enable for
+  sale with `LICENSE_URL=… LICENSE_ENFORCE=1 bash scripts/build-binary.sh`.
+  Verified end-to-end live (valid key boots, wrong/no key refused). 14-day
+  offline cache. DONE — nothing left here except issuing keys when selling.
 - `.zxp`/`.ccx` signing (`ZXPSignCmd`) + Adobe Exchange distribution.
 - Windows sidecar build (run build-sidecar-windows.ps1 ON Windows); Linux N/A.
 - Full Intel sidecar with transcribe (needs a real Intel Mac + older Python).
