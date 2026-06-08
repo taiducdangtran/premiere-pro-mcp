@@ -46,11 +46,41 @@ mkdir -p "$OUT"
 TARGET_ARG=()
 [ -n "${BUN_TARGET:-}" ] && TARGET_ARG=(--target "$BUN_TARGET")
 
-bun build ./src/index.ts \
-  --compile --minify \
-  ${TARGET_ARG[@]+"${TARGET_ARG[@]}"} \
-  --define "__MCP_VERSION__=\"$VER\"" \
-  --outfile "$OUT/$BIN"
+if [ "${SKIP_OBFUSCATE:-0}" = "1" ]; then
+  # Fast path (dev iteration): minify only. NOTE: --minify mangles identifiers
+  # but NOT string contents, so the embedded ExtendScript/QE logic + comments
+  # stay readable via `strings`. Do NOT ship this build to outsiders.
+  echo "(SKIP_OBFUSCATE=1 → minify-only, strings readable)"
+  bun build ./src/index.ts \
+    --compile --minify \
+    ${TARGET_ARG[@]+"${TARGET_ARG[@]}"} \
+    --define "__MCP_VERSION__=\"$VER\"" \
+    --outfile "$OUT/$BIN"
+else
+  # Distribution path: bundle → obfuscate → compile. The obfuscator base64-encodes
+  # every string literal into a string array, so the embedded ExtendScript, tool
+  # logic and dev comments do NOT appear in `strings` on the shipped binary.
+  # (string-array encoding only; control-flow-flattening/dead-code OFF to avoid
+  # runtime breakage + bloat. bunx fetches the pinned tool on first run.)
+  echo "(obfuscating — encodes ExtendScript/strings; ~12s)"
+  WORK="$(mktemp -d)"
+  bun build ./src/index.ts --target=bun \
+    --define "__MCP_VERSION__=\"$VER\"" \
+    --outfile "$WORK/bundle.js"
+  bunx javascript-obfuscator@5.4.3 "$WORK/bundle.js" \
+    --output "$WORK/bundle.obf.js" \
+    --compact true \
+    --string-array true --string-array-encoding base64 --string-array-threshold 1 \
+    --split-strings true --split-strings-chunk-length 10 \
+    --identifier-names-generator hexadecimal \
+    --control-flow-flattening false --dead-code-injection false \
+    --self-defending false --rename-globals false
+  bun build "$WORK/bundle.obf.js" \
+    --compile \
+    ${TARGET_ARG[@]+"${TARGET_ARG[@]}"} \
+    --outfile "$OUT/$BIN"
+  rm -rf "$WORK"
+fi
 
 # --- assemble runtime assets next to the binary ------------------------------
 # The binary resolves these via ASSET_ROOT = dirname(execPath) (see
