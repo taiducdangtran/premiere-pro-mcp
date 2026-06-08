@@ -61,24 +61,27 @@ tsc (`resolveJsonModule` already on) resolves `dist/../package.json` in dev/npm.
 PremierePro-MCP/
   premiere-pro-mcp            # compiled binary (your code — opaque)
   cep-plugin/                 # CEP extension assets
-  sidecar/                    # Phase 2: PyInstaller binary (omit for v1 internal)
+  sidecar/                    # frozen PyInstaller binary + bundled ffmpeg (macOS)
   install.sh / install.command  # one-shot installer
 ```
 
 ## 6. Step-by-step (internal MVP)
 
 - [x] **Step 1** — Write this plan.
-- [ ] **Step 2** — Fix `version.ts` → static JSON import. Verify `npm run build` (tsc) still green.
-- [ ] **Step 3** — Add `src/runtime-paths.ts` (`ASSET_ROOT`, `isCompiled`); rewire
-      `sidecar-bridge.ts` + `index.ts` to use it. Keep dev behaviour identical.
-- [ ] **Step 4** — Recompile binary; re-run stdio handshake → expect `initialize` +
-      `tools/list` (≈516 tools) green.
-- [ ] **Step 5** — `scripts/build-binary.sh`: compile + assemble the shipped folder
-      (binary + cep-plugin). Output to `release/` (gitignored).
-- [ ] **Step 6** — Internal installer: enable CEP `PlayerDebugMode`, copy `cep-plugin/`
-      into the Adobe CEP extensions dir, write the MCP entry into the user's client config.
-- [ ] **Step 7 (verify)** — On this machine: install fresh, reconnect MCP in Premiere,
-      `ping` for `mcpServerVersion`, run a read-only tool end-to-end.
+- [x] **Step 2** — Fix `version.ts` (inject via `--define`, createRequire fallback). tsc green.
+- [x] **Step 3** — Add `src/runtime-paths.ts` (`ASSET_ROOT`, `isCompiled`); rewired
+      `sidecar-bridge.ts`, `index.ts`, `lib/stock/env.ts`. Dev behaviour identical.
+- [x] **Step 4** — Compiled binary boots; stdio handshake returns `initialize` +
+      `tools/list` (516 tools). Built macOS arm64/x64 + Windows x64.
+- [x] **Step 5** — `scripts/build-binary.sh`: compile + assemble `release/` (binary +
+      cep-plugin + scripts + installer + sidecar). Cross-compile via `BUN_TARGET`.
+- [x] **Step 6** — Installer done: `--install` (CEP `--copy` + PlayerDebugMode + no-clobber
+      client-config merge) via `install.command` / `install.bat`. Registration verified.
+- [ ] **Step 7 (verify) — NOT YET RUN.** No full clean-install → Premiere reconnect →
+      `ping` mcpServerVersion → run-a-tool cycle on a real target machine. Components
+      verified in isolation (binary boot, sidecar /health, config merge). Deliberately
+      skipped on THIS machine to preserve the dev CEP symlink. Do it on first teammate
+      install, or via a safe test-install here.
 
 ## 6b. Sidecar packaging (DONE for macOS, 2026-06-08)
 
@@ -91,7 +94,7 @@ The Python engine sidecar is frozen with PyInstaller (no Python on the target):
   cross-compile), then `bash scripts/build-binary.sh` bundles it.
 - Verified macOS-arm64: `/health` lists all 5 engines + ffmpeg; transcribe job
   reaches `running` (faster-whisper/ctranslate2/onnxruntime import in the frozen
-  binary). ffmpeg is NOT bundled — target needs it on PATH.
+  binary). ffmpeg IS bundled now (see below) — target needs nothing on PATH.
 
 **Gotcha fixed:** PyInstaller + multiprocessing (faster-whisper starts a
 `resource_tracker`) requires `multiprocessing.freeze_support()` at the top of
