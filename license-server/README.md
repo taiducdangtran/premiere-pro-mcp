@@ -36,7 +36,15 @@ npx wrangler deploy
 # → prints the URL, e.g. https://ppmcp-license.<your-acct>.workers.dev
 ```
 
-## Issue a key for a customer
+## Manage from the browser (admin panel)
+
+`GET /admin` serves a self-contained web panel —
+`https://ppmcp-license.<acct>.workers.dev/admin`. Paste your `ADMIN_TOKEN`
+(kept in the tab's sessionStorage only), then list / issue / revoke keys with
+buttons. No curl needed. The page is public HTML; nothing happens without the
+token, which is sent with each API call.
+
+## Issue a key for a customer (curl alternative)
 
 ```bash
 curl -s -X POST https://ppmcp-license.<acct>.workers.dev/admin/issue \

@@ -11,6 +11,8 @@
 // Storage: a single KV namespace (binding LICENSES), key = license string,
 // value = JSON License. ADMIN_TOKEN is a Wrangler secret. See README.md.
 
+import { ADMIN_HTML } from "./admin-ui.js";
+
 interface KV {
   get(key: string): Promise<string | null>;
   put(key: string, value: string): Promise<void>;
@@ -74,6 +76,13 @@ export default {
 
     if (pathname === "/health") return json({ ok: true, service: "ppmcp-license" });
 
+    // Admin web panel (static HTML; the API calls it makes carry ADMIN_TOKEN).
+    if ((pathname === "/admin" || pathname === "/admin/") && req.method === "GET") {
+      return new Response(ADMIN_HTML, {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+      });
+    }
+
     // ---- public: validate a key -------------------------------------------
     if (pathname === "/validate" && req.method === "POST") {
       const body = await readBody(req);
@@ -126,14 +135,21 @@ export default {
       }
 
       if (pathname === "/admin/list" && req.method === "GET") {
-        const out: { name: string }[] = [];
+        const names: string[] = [];
         let cursor: string | undefined;
         do {
           const page = await env.LICENSES.list({ limit: 1000, cursor });
-          out.push(...page.keys);
+          names.push(...page.keys.map((k) => k.name));
           cursor = page.list_complete ? undefined : page.cursor;
         } while (cursor);
-        return json({ count: out.length, keys: out.map((k) => k.name) });
+        const keys = await Promise.all(
+          names.map(async (name) => {
+            const raw = await env.LICENSES.get(name);
+            const lic = raw ? (JSON.parse(raw) as License) : ({} as Partial<License>);
+            return { key: name, ...lic };
+          }),
+        );
+        return json({ count: keys.length, keys });
       }
     }
 
