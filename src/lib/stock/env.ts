@@ -3,22 +3,18 @@
 // existing values, so PEXELS_API_KEY=x in shell wins over the file).
 
 import { readFileSync, existsSync } from "node:fs";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { ASSET_ROOT } from "../../runtime-paths.js";
 
 let loaded = false;
-
-function findRepoRoot(): string {
-  const here = dirname(fileURLToPath(import.meta.url));
-  // src/lib/stock/env.ts → ../../../ = repo root
-  return join(here, "..", "..", "..");
-}
 
 export function loadEnv(): void {
   if (loaded) return;
   loaded = true;
 
-  const envPath = join(findRepoRoot(), ".env");
+  // .env ships under ASSET_ROOT — package root in dev/npm, beside the
+  // executable in a compiled binary. See src/runtime-paths.ts.
+  const envPath = join(ASSET_ROOT, ".env");
   if (!existsSync(envPath)) return;
 
   try {

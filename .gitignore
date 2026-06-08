@@ -43,3 +43,6 @@ sidecar/models/
 
 # Symlink to external asset library — points to a machine-specific volume path
 .claude/skills/tglt-asset-library
+
+# Closed-source distribution output
+release/

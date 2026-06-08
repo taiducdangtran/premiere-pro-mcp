@@ -4,13 +4,15 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { createServer } from "./server.js";
 import { createDashboard } from "./dashboard.js";
 import { cleanupTempDir, getTempDir } from "./bridge/file-bridge.js";
+import { ASSET_ROOT } from "./runtime-paths.js";
+import { registerMcpClient, type McpClient } from "./install-client.js";
 import { execSync } from "child_process";
-import { fileURLToPath } from "url";
 import path from "path";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const projectRoot = path.resolve(__dirname, "..");
+// Bundled assets (scripts/, cep-plugin/) live under ASSET_ROOT, which is the
+// package root in dev/npm and the directory beside the executable when running
+// as a bun --compile binary. See src/runtime-paths.ts.
+const projectRoot = ASSET_ROOT;
 
 // Handle CLI flags
 const args = process.argv.slice(2);
@@ -21,7 +23,9 @@ premiere-pro-mcp — MCP server for Adobe Premiere Pro (465 tools)
 
 Usage:
   premiere-pro-mcp              Start the MCP server (stdio transport)
-  premiere-pro-mcp --install-cep   Install the CEP plugin into Premiere Pro
+  premiere-pro-mcp --install       Install CEP plugin + register with MCP client
+  premiere-pro-mcp --install --client cursor   (claude | cursor | windsurf)
+  premiere-pro-mcp --install-cep   Install only the CEP plugin into Premiere Pro
   premiere-pro-mcp --help          Show this help message
   premiere-pro-mcp --version       Show version
 
@@ -52,6 +56,48 @@ if (args.includes("--install-cep")) {
     console.error(`  bash "${scriptPath}"`);
     process.exit(1);
   }
+  process.exit(0);
+}
+
+if (args.includes("--install")) {
+  // Step 1 — install the CEP bridge plugin (copies it into Premiere's
+  // extensions dir and enables PlayerDebugMode for unsigned internal use).
+  // --skip-cep re-registers the client only, leaving an existing CEP install
+  // (e.g. a dev symlink) untouched.
+  if (!args.includes("--skip-cep")) {
+    const cepScript = path.join(projectRoot, "scripts", "install-cep.sh");
+    console.log("→ Installing CEP bridge plugin...\n");
+    try {
+      execSync(`bash "${cepScript}" --copy`, { stdio: "inherit", cwd: projectRoot });
+    } catch {
+      console.error(`CEP install failed. Run manually: bash "${cepScript}" --copy`);
+    }
+  }
+
+  // Step 2 — register this binary with the chosen MCP client.
+  const ci = args.indexOf("--client");
+  const client = (ci >= 0 ? args[ci + 1] : "claude") as McpClient;
+  if (!["claude", "cursor", "windsurf"].includes(client)) {
+    console.error(`Unknown --client "${client}". Use: claude | cursor | windsurf.`);
+    process.exit(1);
+  }
+  console.log(`\n→ Registering with ${client}...`);
+  try {
+    const r = registerMcpClient(client, process.execPath);
+    console.log(`  ${r.created ? "Created" : "Updated"} ${r.configPath}`);
+    if (r.backupPath) console.log(`  Backup of previous config: ${r.backupPath}`);
+  } catch (e) {
+    console.error(`  ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
+
+  console.log(`
+✓ Install complete.
+
+Next steps:
+  1. Restart Premiere Pro → Window > Extensions > MCP Bridge → Start Bridge.
+  2. Restart ${client}. The server appears as "premiere-pro".
+`);
   process.exit(0);
 }
 

@@ -16,16 +16,15 @@
  */
 import { spawn, ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { ASSET_ROOT } from "../runtime-paths.js";
 
 const STATE_DIR = "/tmp/premiere-mcp-sidecar";
 const SIDECAR_JSON = join(STATE_DIR, "sidecar.json");
 
-// dist/bridge/sidecar-bridge.js  → repo root is two levels up → /sidecar.
-const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = resolve(HERE, "..", "..");
-const SIDECAR_DIR = join(REPO_ROOT, "sidecar");
+// sidecar/ ships under ASSET_ROOT — package root in dev/npm, beside the
+// executable in a compiled binary. See src/runtime-paths.ts.
+const SIDECAR_DIR = join(ASSET_ROOT, "sidecar");
 const APP_PY = join(SIDECAR_DIR, "app.py");
 
 export interface SidecarInfo {
