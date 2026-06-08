@@ -1,8 +1,32 @@
 # Distribution & Packaging Plan — closed-source, installable build
 
-**Status:** in progress · **Started:** 2026-06-08 · **Owner:** Đức Tài
-**Mode chosen:** **Internal-first.** Ship to teammates' machines now; external sale + license DRM deferred.
-**Primary goal:** hide source from competitors (compile to binary) + one-shot installable package.
+**Status:** build complete · **Started:** 2026-06-08 · **Last update:** 2026-06-09 · **Owner:** Đức Tài
+**Mode chosen:** **Internal-first.** Shipped to teammates' machines; external-sale layer (license) also built + deployed.
+**Primary goal:** hide source from competitors (obfuscated binary) + one-shot installable package.
+
+## 0. Progress log
+
+Everything doable from the dev Mac is DONE. Branch `main`, all pushed.
+
+**2026-06-08 — packaging**
+- `43a866b` closed-source binary via `bun --compile` (+ `runtime-paths.ts` ASSET_ROOT, version `--define`, `--install` flow, `install.command`/`install.bat`). Boots, 516 tools. macOS arm64/x64 + Windows x64.
+- `2d16cc6` headless sidecar frozen with PyInstaller (5 engines) + `freeze_support()` fix; `sidecar-bridge.ts` prefers `FROZEN_BIN`.
+- `c6ec64e` installer clears Gatekeeper quarantine on the whole folder.
+- `6855438` static portable ffmpeg bundled (no system ffmpeg) + macOS Intel LIGHT sidecar via Rosetta (4 engines, no transcribe).
+- `e6a621a`/`c54283a` obfuscation pass (bundle → `javascript-obfuscator` base64 string-array → compile): `strings` leak of ExtendScript 187→0.
+- Built 3 zips + `release/HUONG-DAN-CAI-DAT.txt` (VN install guide).
+
+**2026-06-09 — license + status**
+- `34c6448` Cloudflare Worker license server (`license-server/`, KV-backed, issue/validate/revoke, 12/12 logic tests) + inert client gate `src/license.ts`.
+- `c3da4be` deployed LIVE → `https://ppmcp-license.taiducdangtran.workers.dev` (CF acct taiducdangtran). End-to-end verified: valid key boots, wrong/no key refused.
+- `c03f8c7` web admin panel at `/admin` (list/issue/revoke with buttons).
+- `45cbbc6` docs synced.
+
+**Remaining** (none doable from this Mac):
+1. **Step 7 smoke test** — clean install → Premiere reconnect → ping → run a tool, on a real target (best: a teammate's machine). The one verification gap.
+2. **Windows sidecar** — run `scripts/build-sidecar-windows.ps1` ON Windows (PyInstaller can't cross-compile). Until then Windows = core 516 tools only.
+3. **Full Intel transcribe** — needs a real Intel Mac + older Python (`av` has no x86_64/py3.14 wheel).
+4. **External-sale polish (deferred, costs $):** code-sign + notarize (Apple $99/yr + Win cert) to kill Gatekeeper/SmartScreen; `.pkg`/`.exe` wizard; auto-update feed.
 
 ---
 
