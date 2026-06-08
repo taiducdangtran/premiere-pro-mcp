@@ -119,7 +119,12 @@ Still per-OS: the Windows sidecar must be built on Windows.
 
 ## 7. Deferred (external-sale phase, not now)
 
-- License/activation server (Fly/Vercel) + client gate — anti-piracy.
+- License/activation: **BUILT (2026-06-09)** — Cloudflare Worker in `license-server/`
+  (free tier, $0; KV-backed; issue/validate/revoke; 12/12 logic tests pass) +
+  client gate `src/license.ts` wired into startup. INERT by default (no key +
+  enforcement off → zero overhead); enable for sale with
+  `LICENSE_URL=… LICENSE_ENFORCE=1 bash scripts/build-binary.sh`. 14-day offline
+  cache. Remaining: `wrangler deploy` to a real CF account (needs their login).
 - `.zxp`/`.ccx` signing (`ZXPSignCmd`) + Adobe Exchange distribution.
 - Windows sidecar build (run build-sidecar-windows.ps1 ON Windows); Linux N/A.
 - Full Intel sidecar with transcribe (needs a real Intel Mac + older Python).

@@ -6,6 +6,7 @@ import { createDashboard } from "./dashboard.js";
 import { cleanupTempDir, getTempDir } from "./bridge/file-bridge.js";
 import { ASSET_ROOT } from "./runtime-paths.js";
 import { registerMcpClient, type McpClient } from "./install-client.js";
+import { checkLicense } from "./license.js";
 import { execSync } from "child_process";
 import path from "path";
 
@@ -112,6 +113,10 @@ async function main() {
   const tempDir = getTempDir(bridgeOptions);
   console.error(`[premiere-pro-mcp] Starting MCP server...`);
   console.error(`[premiere-pro-mcp] Temp directory: ${tempDir}`);
+
+  // Optional license gate — inert for internal builds (no key + enforcement off
+  // → returns instantly, no network). See src/license.ts.
+  await checkLicense();
 
   // Clean up any stale files from previous sessions
   cleanupTempDir(bridgeOptions);

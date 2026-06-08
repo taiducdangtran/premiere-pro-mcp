@@ -46,6 +46,14 @@ mkdir -p "$OUT"
 TARGET_ARG=()
 [ -n "${BUN_TARGET:-}" ] && TARGET_ARG=(--target "$BUN_TARGET")
 
+# Optional license gate baked at build time (see src/license.ts).
+#   LICENSE_URL=https://ppmcp-license.<acct>.workers.dev LICENSE_ENFORCE=1 build-binary.sh
+# Defaults: no URL, enforcement OFF → the gate is inert (internal builds).
+LIC_DEFINE=(
+  --define "__LICENSE_URL__=\"${LICENSE_URL:-}\""
+  --define "__LICENSE_ENFORCE__=\"${LICENSE_ENFORCE:-0}\""
+)
+
 if [ "${SKIP_OBFUSCATE:-0}" = "1" ]; then
   # Fast path (dev iteration): minify only. NOTE: --minify mangles identifiers
   # but NOT string contents, so the embedded ExtendScript/QE logic + comments
@@ -55,6 +63,7 @@ if [ "${SKIP_OBFUSCATE:-0}" = "1" ]; then
     --compile --minify \
     ${TARGET_ARG[@]+"${TARGET_ARG[@]}"} \
     --define "__MCP_VERSION__=\"$VER\"" \
+    "${LIC_DEFINE[@]}" \
     --outfile "$OUT/$BIN"
 else
   # Distribution path: bundle → obfuscate → compile. The obfuscator base64-encodes
@@ -66,6 +75,7 @@ else
   WORK="$(mktemp -d)"
   bun build ./src/index.ts --target=bun \
     --define "__MCP_VERSION__=\"$VER\"" \
+    "${LIC_DEFINE[@]}" \
     --outfile "$WORK/bundle.js"
   bunx javascript-obfuscator@5.4.3 "$WORK/bundle.js" \
     --output "$WORK/bundle.obf.js" \

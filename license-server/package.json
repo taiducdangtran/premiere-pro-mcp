@@ -1,0 +1,13 @@
+{
+  "name": "ppmcp-license",
+  "private": true,
+  "version": "0.1.0",
+  "description": "PremierePro-MCP license validation server (Cloudflare Worker)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^3.80.0"
+  }
+}
