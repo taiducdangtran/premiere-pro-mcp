@@ -46,3 +46,4 @@ sidecar/models/
 
 # Closed-source distribution output
 release/
+sidecar-dist/

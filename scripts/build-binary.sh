@@ -74,9 +74,20 @@ case "$OSLABEL" in
     INSTALLER="./install.sh" ;;
 esac
 
-# Note: sidecar/ (Python headless engines) is intentionally omitted from the
-# internal v1 package — it is spawned on demand only by a handful of tools
-# (remove_silence_local, headless_*). Add a PyInstaller binary here in Phase 2.
+# Bundle a pre-built frozen sidecar for this target if one exists (produced by
+# scripts/build-sidecar-macos.sh / build-sidecar-windows.ps1). PyInstaller can't
+# cross-compile, so each OS/arch sidecar must be built ON that platform. When
+# absent, the package still ships — headless tools just won't be available.
+SIDECAR_SRC="sidecar-dist/${OSLABEL}-${ARCHLABEL}/premiere-sidecar"
+if [ -d "$SIDECAR_SRC" ]; then
+  mkdir -p "$OUT/sidecar"
+  cp -R "$SIDECAR_SRC/." "$OUT/sidecar/"
+  echo "Bundled frozen sidecar from $SIDECAR_SRC"
+else
+  echo "NOTE: no frozen sidecar at $SIDECAR_SRC — headless tools (transcribe,"
+  echo "      loudnorm, concat, autosub) will be unavailable in this package."
+  echo "      Build one ON ${OSLABEL} via scripts/build-sidecar-* to include it."
+fi
 
 cat > "$OUT/README-INTERNAL.txt" <<EOF
 PremierePro-MCP v${VER} — internal build (${OSLABEL}-${ARCHLABEL})
@@ -94,8 +105,13 @@ After install:
   2. Restart your MCP client. The server appears as "premiere-pro".
 
 The ${BIN} binary is self-contained (no Node/Python needed for the core 516
-tools). Do not move it out of this folder — it loads cep-plugin/ and scripts/
-from beside itself.
+tools). Do not move it out of this folder — it loads cep-plugin/, scripts/ and
+sidecar/ from beside itself.
+
+Headless tools (local transcribe, loudnorm, concat, autosub) run only if a
+sidecar/ folder is present here AND ffmpeg is on PATH (install: macOS
+"brew install ffmpeg"; Windows — add ffmpeg.exe to PATH). The sidecar bundles
+its Python runtime, so Python is NOT required.
 EOF
 
 echo

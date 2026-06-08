@@ -26,6 +26,13 @@ const SIDECAR_JSON = join(STATE_DIR, "sidecar.json");
 // executable in a compiled binary. See src/runtime-paths.ts.
 const SIDECAR_DIR = join(ASSET_ROOT, "sidecar");
 const APP_PY = join(SIDECAR_DIR, "app.py");
+// A PyInstaller-frozen sidecar shipped beside the binary needs no Python on the
+// target machine. Preferred over the dev venv when present (the packaged build
+// ships this instead of app.py). See scripts/build-sidecar-macos.sh.
+const FROZEN_BIN = join(
+  SIDECAR_DIR,
+  process.platform === "win32" ? "premiere-sidecar.exe" : "premiere-sidecar",
+);
 
 export interface SidecarInfo {
   port: number;
@@ -66,6 +73,29 @@ function pythonBin(): string | null {
     if (existsSync(c)) return c;
   }
   return null; // caller falls back to system python3 (with a setup hint)
+}
+
+/**
+ * Decide how to launch the sidecar: a bundled frozen binary if present (no
+ * Python needed — the packaged distribution), otherwise the dev venv python
+ * running app.py. Returns the command + args, or an actionable error.
+ */
+function sidecarLauncher(): { cmd: string; args: string[] } | { error: string } {
+  if (existsSync(FROZEN_BIN)) {
+    return { cmd: FROZEN_BIN, args: [] };
+  }
+  if (!existsSync(APP_PY)) {
+    return {
+      error: `sidecar not found: no frozen binary at ${FROZEN_BIN} and no app.py at ${APP_PY}. Is the sidecar present beside the executable?`,
+    };
+  }
+  const py = pythonBin();
+  if (!py) {
+    return {
+      error: `sidecar virtualenv not found (${join(SIDECAR_DIR, ".venv")}). One-time setup: cd sidecar && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt (see sidecar/README.md). ffmpeg also required: brew install ffmpeg.`,
+    };
+  }
+  return { cmd: py, args: [APP_PY] };
 }
 
 async function fetchJson(url: string, opts: RequestInit & { timeoutMs?: number } = {}): Promise<unknown> {
@@ -156,23 +186,17 @@ export async function ensureSidecar(): Promise<EnsureResult> {
     if (info.ok) return info;
   }
 
-  // 2) Spawn.
-  if (!existsSync(APP_PY)) {
-    return { ok: false, error: `sidecar app not found at ${APP_PY}. Is the sidecar/ directory present?` };
-  }
-  const py = pythonBin();
-  if (!py) {
-    return {
-      ok: false,
-      error: `sidecar virtualenv not found (${join(SIDECAR_DIR, ".venv")}). One-time setup: cd sidecar && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt (see sidecar/README.md). ffmpeg also required: brew install ffmpeg.`,
-    };
+  // 2) Spawn — frozen binary if packaged, else dev venv python on app.py.
+  const launcher = sidecarLauncher();
+  if ("error" in launcher) {
+    return { ok: false, error: launcher.error };
   }
 
   try {
     lastStderr = "";
     childExited = false;
     childExitCode = null;
-    child = spawn(py, [APP_PY], {
+    child = spawn(launcher.cmd, launcher.args, {
       cwd: SIDECAR_DIR,
       // Capture stderr so a Python crash (missing dep, ImportError, busy ports)
       // is surfaced to the operator instead of vanishing into a 20s opaque timeout.

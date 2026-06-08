@@ -424,4 +424,11 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # PyInstaller-frozen builds that use multiprocessing (faster-whisper /
+    # ctranslate2 start a resource_tracker) MUST call freeze_support() before
+    # anything else, or spawned children re-exec the frozen binary and misbehave
+    # — orphaned helpers, grabbed ports, flaky/hung startup. No-op when running
+    # as plain Python (dev venv). See docs/plans/distribution-packaging.md.
+    import multiprocessing
+    multiprocessing.freeze_support()
     main()

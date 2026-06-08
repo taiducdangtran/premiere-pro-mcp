@@ -80,13 +80,35 @@ PremierePro-MCP/
 - [ ] **Step 7 (verify)** — On this machine: install fresh, reconnect MCP in Premiere,
       `ping` for `mcpServerVersion`, run a read-only tool end-to-end.
 
+## 6b. Sidecar packaging (DONE for macOS, 2026-06-08)
+
+The Python engine sidecar is frozen with PyInstaller (no Python on the target):
+- `scripts/build-sidecar-macos.sh` → `sidecar-dist/macos-<arch>/premiere-sidecar/`
+  (onedir, ~197 MB: exe + `_internal/`). `build-binary.sh` auto-bundles it into
+  the package's `sidecar/`. `sidecar-bridge.ts` prefers a frozen binary
+  (`FROZEN_BIN`) over the dev venv.
+- `scripts/build-sidecar-windows.ps1` → run ON Windows (PyInstaller can't
+  cross-compile), then `bash scripts/build-binary.sh` bundles it.
+- Verified macOS-arm64: `/health` lists all 5 engines + ffmpeg; transcribe job
+  reaches `running` (faster-whisper/ctranslate2/onnxruntime import in the frozen
+  binary). ffmpeg is NOT bundled — target needs it on PATH.
+
+**Gotcha fixed:** PyInstaller + multiprocessing (faster-whisper starts a
+`resource_tracker`) requires `multiprocessing.freeze_support()` at the top of
+`app.py`'s `__main__`, else spawned children re-exec the frozen binary →
+orphaned helpers, grabbed ports, flaky/hung startup. Added; no-op in dev.
+(SIGALRM-killing the sidecar in tests still orphans a resource_tracker — the
+bridge uses clean SIGTERM, so production is fine.)
+
+Still per-OS: macOS-x64 and Windows sidecars must be built on those machines.
+
 ## 7. Deferred (external-sale phase, not now)
 
 - License/activation server (Fly/Vercel) + client gate — anti-piracy.
 - `.zxp`/`.ccx` signing (`ZXPSignCmd`) + Adobe Exchange distribution.
-- Sidecar as PyInstaller binary + bundled ffmpeg.
-- Cross-compile Windows/Linux targets; auto-update feed.
-- Stronger obfuscation (`javascript-obfuscator`, bytenode) on top of `--minify`.
+- Bundle ffmpeg with the sidecar (currently required on PATH).
+- macOS-x64 + Windows sidecar builds (run build-sidecar on each OS); Linux N/A.
+- Auto-update feed; stronger obfuscation (`javascript-obfuscator`, bytenode).
 
 ## 8. Open questions
 
