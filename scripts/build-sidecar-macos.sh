@@ -43,7 +43,21 @@ mkdir -p "$OUT"
   --hidden-import faster_whisper \
   sidecar/app.py 2>&1 | grep -iE "error|completed successfully|unable to|failed" | tail -8
 
+# Bundle a static, portable ffmpeg next to the frozen sidecar so the target
+# machine needs no system ffmpeg. find_ffmpeg() picks it up automatically.
+FF="vendor-ffmpeg/ffmpeg-darwin-$A"
+if [ ! -f "$FF" ]; then
+  echo "Downloading static ffmpeg (darwin-$A)..."
+  mkdir -p vendor-ffmpeg
+  curl -sL --max-time 180 \
+    "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-$A" \
+    -o "$FF"
+fi
+chmod +x "$FF"
+cp "$FF" "$OUT/premiere-sidecar/ffmpeg"
+
 echo
 echo "Done: $OUT/premiere-sidecar"
 du -sh "$OUT/premiere-sidecar"
-echo "Sanity: $OUT/premiere-sidecar/premiere-sidecar exists?"; ls -lh "$OUT/premiere-sidecar/premiere-sidecar"
+echo "Sanity: exe + bundled ffmpeg present?"
+ls -lh "$OUT/premiere-sidecar/premiere-sidecar" "$OUT/premiere-sidecar/ffmpeg"

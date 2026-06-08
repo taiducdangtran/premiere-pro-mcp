@@ -42,8 +42,29 @@ _FFMPEG_CANDIDATES = (
 )
 
 
+def _bundled_ffmpeg() -> Optional[str]:
+    """A static ffmpeg shipped beside the (frozen) sidecar executable, if present.
+    The packaged distribution puts a portable ffmpeg next to premiere-sidecar so
+    the target machine needs no system ffmpeg. None in the dev/unfrozen layout."""
+    import os
+    import sys
+
+    name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    base = (
+        os.path.dirname(sys.executable)
+        if getattr(sys, "frozen", False)
+        else os.path.dirname(os.path.abspath(__file__))
+    )
+    cand = os.path.join(base, name)
+    return cand if os.path.isfile(cand) else None
+
+
 def find_ffmpeg() -> Optional[str]:
-    """Locate an ffmpeg binary: PATH first, then the common Homebrew/Linux spots."""
+    """Locate ffmpeg: bundled (beside the binary) first so the packaged build is
+    self-contained, then PATH, then the common Homebrew/Linux spots."""
+    bundled = _bundled_ffmpeg()
+    if bundled:
+        return bundled
     on_path = shutil.which("ffmpeg")
     if on_path:
         return on_path

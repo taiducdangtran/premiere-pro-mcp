@@ -47,3 +47,5 @@ sidecar/models/
 # Closed-source distribution output
 release/
 sidecar-dist/
+vendor-ffmpeg/
+sidecar/.venv-x64/

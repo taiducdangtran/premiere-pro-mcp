@@ -100,14 +100,26 @@ orphaned helpers, grabbed ports, flaky/hung startup. Added; no-op in dev.
 (SIGALRM-killing the sidecar in tests still orphans a resource_tracker — the
 bridge uses clean SIGTERM, so production is fine.)
 
-Still per-OS: macOS-x64 and Windows sidecars must be built on those machines.
+**ffmpeg bundled (2026-06-08):** a static, fully-portable ffmpeg (ffmpeg-static
+release b6.1.1, 0 non-system dylib deps) is shipped next to the sidecar exe;
+`audio_cut.find_ffmpeg()` prefers `dirname(sys.executable)/ffmpeg` when frozen,
+so the target needs NO system ffmpeg. Binaries cached under `vendor-ffmpeg/`
+(gitignored); build scripts download on demand.
+
+**macOS Intel (x86_64) — LIGHT build (2026-06-08):** built from Apple Silicon
+via Rosetta (`scripts/build-sidecar-macos-intel.sh`): 4 ffmpeg/Pillow engines +
+bundled x64 ffmpeg, but NO transcribe — faster-whisper's `av` dep has no x86_64
+wheel for host Python 3.14. Verified: x86_64 exe, /health ok, bundled ffmpeg.
+Full Intel (with transcribe) needs a real Intel Mac + older Python.
+
+Still per-OS: the Windows sidecar must be built on Windows.
 
 ## 7. Deferred (external-sale phase, not now)
 
 - License/activation server (Fly/Vercel) + client gate — anti-piracy.
 - `.zxp`/`.ccx` signing (`ZXPSignCmd`) + Adobe Exchange distribution.
-- Bundle ffmpeg with the sidecar (currently required on PATH).
-- macOS-x64 + Windows sidecar builds (run build-sidecar on each OS); Linux N/A.
+- Windows sidecar build (run build-sidecar-windows.ps1 ON Windows); Linux N/A.
+- Full Intel sidecar with transcribe (needs a real Intel Mac + older Python).
 - Auto-update feed; stronger obfuscation (`javascript-obfuscator`, bytenode).
 
 ## 8. Open questions
