@@ -123,7 +123,15 @@ Still per-OS: the Windows sidecar must be built on Windows.
 - `.zxp`/`.ccx` signing (`ZXPSignCmd`) + Adobe Exchange distribution.
 - Windows sidecar build (run build-sidecar-windows.ps1 ON Windows); Linux N/A.
 - Full Intel sidecar with transcribe (needs a real Intel Mac + older Python).
-- Auto-update feed; stronger obfuscation (`javascript-obfuscator`, bytenode).
+- Auto-update feed.
+
+**Obfuscation — DONE (2026-06-08):** `build-binary.sh` now bundles → obfuscates
+(`javascript-obfuscator@5.4.3`, base64 string-array encoding) → compiles. The
+embedded ExtendScript/QE recipes + dev comments no longer appear in `strings`
+(leak count for `app.project.activeSequence` / `Bug #` / `QE DOM`: 187/208/37 →
+0). `SKIP_OBFUSCATE=1` for fast dev builds. Note: still recoverable by a
+determined reverse-engineer — raises the bar, not a cryptographic guarantee.
+The only true hide remains cloud-siding the logic (deferred, external-sale).
 
 ## 8. Open questions
 
