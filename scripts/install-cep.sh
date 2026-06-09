@@ -40,7 +40,11 @@ if [ "$1" == "--copy" ]; then
   cp -r "$PLUGIN_SRC" "$CEP_DIR/$PLUGIN_NAME"
 else
   echo "Creating symlink (development mode)..."
-  ln -s "$PLUGIN_SRC" "$CEP_DIR/$PLUGIN_NAME"
+  # Windows symlinks need admin rights or Developer Mode; fall back to a copy.
+  if ! ln -s "$PLUGIN_SRC" "$CEP_DIR/$PLUGIN_NAME" 2>/dev/null; then
+    echo "  Symlink failed (Windows without Developer Mode?) — copying instead..."
+    cp -r "$PLUGIN_SRC" "$CEP_DIR/$PLUGIN_NAME"
+  fi
 fi
 
 echo ""
@@ -52,6 +56,16 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
     defaults write com.adobe.CSXS.$version PlayerDebugMode 1 2>/dev/null || true
   done
   echo "CEP debug mode enabled for CSXS 8-16"
+elif [[ "$OSTYPE" == "msys" || "$OSTYPE" == "cygwin" || "$OSTYPE" == "win32" ]]; then
+  echo "Enabling CEP debug mode (Windows registry)..."
+  # MSYS_NO_PATHCONV / ARG_CONV_EXCL stop Git Bash from mangling reg.exe args —
+  # otherwise a leading "/v" gets rewritten into a filesystem path and reg fails.
+  # PlayerDebugMode is a REG_SZ "1" under HKCU\Software\Adobe\CSXS.<version>.
+  for version in 8 9 10 11 12 13 14 15 16; do
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' \
+      reg add "HKCU\\Software\\Adobe\\CSXS.$version" /v PlayerDebugMode /t REG_SZ /d 1 /f >/dev/null 2>&1 || true
+  done
+  echo "CEP debug mode enabled for CSXS 8-16 (HKCU\\Software\\Adobe\\CSXS.*)"
 fi
 
 echo ""

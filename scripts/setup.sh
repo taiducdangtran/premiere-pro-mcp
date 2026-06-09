@@ -13,12 +13,33 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_DIR"
 
+# Detect Windows (Git Bash / MSYS / Cygwin) — drives the temp-dir rewrite below.
+case "${OSTYPE:-}" in
+  msys*|cygwin*|win32*) IS_WINDOWS=1 ;;
+  *)                    IS_WINDOWS=0 ;;
+esac
+
+# On Windows there is no /tmp. If .mcp.json still holds the POSIX default, rewrite
+# PREMIERE_TEMP_DIR to a real Windows temp folder so the server + panel can match.
+if [ "$IS_WINDOWS" -eq 1 ] && [ -f "$PROJECT_DIR/.mcp.json" ] \
+   && grep -q '/tmp/premiere-mcp-bridge' "$PROJECT_DIR/.mcp.json"; then
+  raw_temp="${TEMP:-${TMP:-${LOCALAPPDATA:-${APPDATA:-}}/Temp}}"
+  # forward slashes are JSON-safe and understood by Node + Premiere on Windows
+  win_base="$(printf '%s' "$raw_temp" | tr '\\' '/')"
+  WIN_TEMP_DIR="${win_base%/}/premiere-mcp-bridge"
+  sed -i "s|/tmp/premiere-mcp-bridge|$WIN_TEMP_DIR|g" "$PROJECT_DIR/.mcp.json"
+  echo "✓ Windows detected — rewrote PREMIERE_TEMP_DIR in .mcp.json → $WIN_TEMP_DIR"
+  echo ""
+fi
+
 # Temp dir the server is pinned to in .mcp.json — the CEP panel must match it.
 TEMP_DIR="/tmp/premiere-mcp-bridge"
 if [ -f "$PROJECT_DIR/.mcp.json" ]; then
   parsed="$(grep -o '"PREMIERE_TEMP_DIR"[^,}]*' "$PROJECT_DIR/.mcp.json" | sed -E 's/.*:[[:space:]]*"([^"]+)".*/\1/' || true)"
   [ -n "$parsed" ] && TEMP_DIR="$parsed"
 fi
+# Make sure the bridge folder exists so "Start Bridge" doesn't fail on a missing dir.
+mkdir -p "$TEMP_DIR" 2>/dev/null || true
 
 echo "=== premiere-pro-mcp · one-shot setup ==="
 echo "Project: $PROJECT_DIR"
@@ -74,8 +95,8 @@ cat <<EOF
 
   Verify with the ping tool — expect connected:true + premiereVersion.
 
-  Windows note: there is no /tmp — set the panel temp dir AND .mcp.json's
-  PREMIERE_TEMP_DIR to a real folder (e.g. %TEMP%\\premiere-mcp-bridge), and
-  enable PlayerDebugMode via the registry (see README).
+  Windows note: this script already rewrote .mcp.json's PREMIERE_TEMP_DIR to a
+  real Windows temp folder and enabled PlayerDebugMode in the registry for you.
+  Just make sure the panel temp dir in step 3 matches the path shown above.
 ============================================================
 EOF
