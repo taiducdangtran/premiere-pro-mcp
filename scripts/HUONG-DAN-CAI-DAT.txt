@@ -79,6 +79,27 @@ Cài như cài một phần mềm bình thường: bấm đúp file cài đặt 
 
 
 ┌────────────────────────────────────────────────────────────────┐
+│  (TUỲ CHỌN) CÀI THÊM PANEL "UXP EXECUTOR"                        │
+└────────────────────────────────────────────────────────────────┘
+
+Phần trên đã đủ dùng ~516 tính năng chính. Panel UXP chỉ mở thêm một
+NHÓM NHỎ tính năng nâng cao (vài hiệu ứng audio theo tên, v.v.) —
+KHÔNG bắt buộc. Chỉ cài nếu được dặn là cần.
+
+File: PremierePro-MCP-UXP-Executor.ccx  (DÙNG CHUNG cho cả Mac lẫn Windows)
+
+1. Mở sẵn app "Creative Cloud" (biểu tượng Adobe ở thanh menu trên /
+   khay hệ thống) — để nó đang chạy.
+2. BẤM ĐÚP file .ccx.
+3. Creative Cloud bật hộp thoại → bấm "Install" (Cài).
+4. Mở / khởi động lại Premiere → Window → Extensions → "UXP Executor".
+5. Trong panel UXP Executor bấm nút kết nối (tương tự Start Bridge). Xong.
+
+   (Cần có Creative Cloud Desktop. Đây là cài QUA ADOBE, khác với bước
+    cài chính ở trên — nên là một file riêng, bấm đúp thêm.)
+
+
+┌────────────────────────────────────────────────────────────────┐
 │  CÓ THỂ BẠN SẼ THẮC MẮC                                          │
 └────────────────────────────────────────────────────────────────┘
 
