@@ -39,16 +39,32 @@ The AI handles the entire workflow through **479 tools** that cover nearly every
 npm install -g premiere-pro-mcp
 ```
 
-**Option B — Clone from source:**
+**Option B — Clone from source (one command, recommended):**
 
 ```bash
 git clone https://github.com/taiducdangtran/premiere-pro-mcp.git
 cd premiere-pro-mcp
+npm run setup
+```
+
+`npm run setup` installs dependencies, builds, **and** installs the CEP plugin in one
+step, then prints the remaining manual Premiere steps — it covers section 2 below, so
+continue from step 3. Use `npm run setup -- --copy` to copy the
+plugin instead of symlinking it (for production / non-developer machines).
+
+<details>
+<summary>Prefer to run the steps individually?</summary>
+
+```bash
 npm install
 npm run build
 ```
 
+</details>
+
 ### 2. Install the CEP plugin
+
+> Already done if you ran `npm run setup` above — skip to step 3.
 
 **If installed via npm:**
 
