@@ -1,0 +1,96 @@
+; PremierePro-MCP — Windows installer (NSIS, cross-built from macOS via makensis).
+;
+; Per-user install (no admin / UAC): lays the release dir into
+; %LOCALAPPDATA%\Programs\PremierePro-MCP, copies the CEP bridge into
+; %APPDATA%\Adobe\CEP\extensions\MCPBridgeCEP, enables PlayerDebugMode, then runs
+; the in-binary MCP-client registration. Mirrors scripts/dist-install.bat but as
+; a real wizard with an uninstaller + Add/Remove Programs entry.
+;
+; Driven by scripts/build-exe.sh, which passes /D defines:
+;   SRCDIR  = release/PremierePro-MCP-windows-x64   (host path, forward slashes)
+;   VERSION = package.json version
+;   OUTFILE = release/PremierePro-MCP-windows-x64-Setup.exe
+
+!ifndef SRCDIR
+  !error "SRCDIR not defined — run via scripts/build-exe.sh"
+!endif
+!ifndef VERSION
+  !define VERSION "0.0.0"
+!endif
+!ifndef OUTFILE
+  !define OUTFILE "PremierePro-MCP-windows-x64-Setup.exe"
+!endif
+
+!define APPNAME   "PremierePro-MCP"
+!define PUBLISHER "TGLT"
+!define CEPDIR    "$APPDATA\Adobe\CEP\extensions\MCPBridgeCEP"
+!define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
+
+Unicode true
+Name "${APPNAME} ${VERSION}"
+OutFile "${OUTFILE}"
+RequestExecutionLevel user
+InstallDir "$LOCALAPPDATA\Programs\${APPNAME}"
+InstallDirRegKey HKCU "Software\${APPNAME}" "InstallDir"
+ShowInstDetails show
+ShowUninstDetails show
+SetCompressor /SOLID lzma
+
+!include "MUI2.nsh"
+
+!define MUI_ABORTWARNING
+!define MUI_FINISHPAGE_TEXT "Da cai xong.$\r$\n$\r$\n1. Mo lai Premiere Pro > Window > Extensions > MCP Bridge > Start Bridge.$\r$\n2. Mo lai Claude Desktop. Server hien ten 'premiere-pro'."
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+Section "Install"
+  ; --- 1. App files into the per-user programs dir -------------------------
+  ; Source paths use '/' — makensis reads them off the host FS (macOS) at
+  ; compile time, where '\' is not a separator.
+  SetOutPath "$INSTDIR"
+  File /r /x ".DS_Store" "${SRCDIR}/*"
+
+  ; --- 2. CEP bridge plugin into the Adobe extensions dir ------------------
+  RMDir /r "${CEPDIR}"
+  SetOutPath "${CEPDIR}"
+  File /r /x ".DS_Store" "${SRCDIR}/cep-plugin/*"
+
+  ; --- 3. Enable PlayerDebugMode (REG_SZ "1") for CSXS 8..16 ---------------
+  WriteRegStr HKCU "Software\Adobe\CSXS.8"  "PlayerDebugMode" "1"
+  WriteRegStr HKCU "Software\Adobe\CSXS.9"  "PlayerDebugMode" "1"
+  WriteRegStr HKCU "Software\Adobe\CSXS.10" "PlayerDebugMode" "1"
+  WriteRegStr HKCU "Software\Adobe\CSXS.11" "PlayerDebugMode" "1"
+  WriteRegStr HKCU "Software\Adobe\CSXS.12" "PlayerDebugMode" "1"
+  WriteRegStr HKCU "Software\Adobe\CSXS.13" "PlayerDebugMode" "1"
+  WriteRegStr HKCU "Software\Adobe\CSXS.14" "PlayerDebugMode" "1"
+  WriteRegStr HKCU "Software\Adobe\CSXS.15" "PlayerDebugMode" "1"
+  WriteRegStr HKCU "Software\Adobe\CSXS.16" "PlayerDebugMode" "1"
+
+  ; --- 4. Register with the MCP client (node-free, baked into the binary) --
+  DetailPrint "Registering with MCP client..."
+  nsExec::ExecToLog '"$INSTDIR\premiere-pro-mcp.exe" --install --skip-cep'
+  Pop $0
+
+  ; --- 5. Uninstaller + Add/Remove Programs --------------------------------
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  WriteRegStr   HKCU "Software\${APPNAME}" "InstallDir" "$INSTDIR"
+  WriteRegStr   HKCU "${UNINSTKEY}" "DisplayName"     "${APPNAME}"
+  WriteRegStr   HKCU "${UNINSTKEY}" "DisplayVersion"  "${VERSION}"
+  WriteRegStr   HKCU "${UNINSTKEY}" "Publisher"       "${PUBLISHER}"
+  WriteRegStr   HKCU "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
+  WriteRegStr   HKCU "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
+SectionEnd
+
+Section "Uninstall"
+  RMDir /r "${CEPDIR}"
+  RMDir /r "$INSTDIR"
+  DeleteRegKey HKCU "Software\${APPNAME}"
+  DeleteRegKey HKCU "${UNINSTKEY}"
+SectionEnd

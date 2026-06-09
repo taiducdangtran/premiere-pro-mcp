@@ -1,0 +1,124 @@
+==================================================================
+  PremierePro-MCP — Hướng dẫn cài đặt (bản dễ làm)
+==================================================================
+
+Cài như cài một phần mềm bình thường: bấm đúp file cài đặt rồi bấm
+"Tiếp tục / Next" cho tới hết. KHÔNG cần biết gì về lập trình.
+
+
+┌────────────────────────────────────────────────────────────────┐
+│  BƯỚC 0 — CHỌN ĐÚNG FILE CHO MÁY CỦA BẠN                        │
+└────────────────────────────────────────────────────────────────┘
+
+  • Mac chip Apple (M1/M2/M3/M4...) →  PremierePro-MCP-macos-arm64.pkg
+  • Mac chip Intel (Mac đời cũ)     →  PremierePro-MCP-macos-x64.pkg
+  • Máy Windows                     →  PremierePro-MCP-windows-x64-Setup.exe
+
+  Không biết Mac của mình chip gì?
+    Bấm logo  ở góc trên bên trái màn hình → "About This Mac".
+      - Thấy chữ "Apple M1/M2/M3..."  →  lấy file  arm64
+      - Thấy chữ "Intel"              →  lấy file  x64
+
+  CẦN CÓ SẴN TRƯỚC KHI CÀI:
+    • Đã cài Adobe Premiere Pro.
+    • Đã cài Claude Desktop (app chat của Anthropic).
+    • KHÔNG cần cài thêm Node, Python hay ffmpeg — đã gói sẵn bên trong.
+
+
+┌────────────────────────────────────────────────────────────────┐
+│  NẾU BẠN DÙNG MAC                                               │
+└────────────────────────────────────────────────────────────────┘
+
+1. BẤM CHUỘT PHẢI vào file .pkg → chọn "Open" (Mở).
+   (Quan trọng: lần đầu phải chuột phải → Open. Nếu bấm đúp bình
+    thường, máy Mac sẽ báo "không mở được" và chặn lại.)
+
+2. Hiện bảng cảnh báo "unidentified developer" → bấm "Open" lần nữa.
+
+3. Cửa sổ cài đặt mở ra → bấm "Continue / Tiếp tục" → "Install / Cài".
+
+4. Máy hỏi MẬT KHẨU đăng nhập Mac của bạn → gõ vào, bấm OK.
+   (Bình thường, vì phần mềm đang được cài vào máy.)
+
+5. Chờ vài giây tới khi báo "The installation was successful" (Thành công).
+   Bấm "Close". XONG phần cài.
+
+➡ Phần mềm đã tự động: cài cầu nối vào Premiere + kết nối Claude Desktop.
+
+
+┌────────────────────────────────────────────────────────────────┐
+│  NẾU BẠN DÙNG WINDOWS                                           │
+└────────────────────────────────────────────────────────────────┘
+
+1. Bấm đúp vào file ...-Setup.exe.
+
+2. Nếu hiện màn hình xanh "Windows protected your PC":
+   bấm dòng chữ nhỏ "More info" → rồi bấm "Run anyway" (Vẫn chạy).
+   (Hiện vậy vì phần mềm nội bộ chưa mua chứng chỉ — vẫn an toàn.)
+
+3. Cửa sổ cài đặt mở ra → bấm "Next / Tiếp" → "Install / Cài"
+   → tới khi hiện "Finish / Hoàn tất". Bấm Finish. XONG.
+   (Không cần mật khẩu quản trị — cài cho riêng tài khoản của bạn.)
+
+➡ Phần mềm đã tự động: cài cầu nối vào Premiere + bật chế độ cần thiết
+   + kết nối Claude Desktop.
+
+
+┌────────────────────────────────────────────────────────────────┐
+│  SAU KHI CÀI XONG (LÀM CHO CẢ MAC LẪN WINDOWS)                  │
+└────────────────────────────────────────────────────────────────┘
+
+1. ĐÓNG hẳn Premiere Pro rồi mở lại.
+2. Trên thanh menu Premiere: Window → Extensions → "MCP Bridge".
+3. Trong bảng MCP Bridge hiện ra → bấm nút "Start Bridge".
+4. ĐÓNG hẳn Claude Desktop rồi mở lại.
+5. Trong Claude sẽ thấy có "premiere-pro". 🎉 Vậy là dùng được rồi.
+
+   → Từ giờ bạn chỉ cần bảo Claude làm việc với Premiere, ví dụ:
+     "cắt giúp đoạn im lặng", "ghép nhạc nền"...
+
+
+┌────────────────────────────────────────────────────────────────┐
+│  CÓ THỂ BẠN SẼ THẮC MẮC                                          │
+└────────────────────────────────────────────────────────────────┘
+
+• Mac Intel: gần như đủ tính năng. Riêng tính năng "tự gõ phụ đề từ
+  giọng nói" (transcribe) tạm chưa có trên máy Intel — bản chip Apple
+  thì có đầy đủ.
+
+• Windows: chạy được toàn bộ ~516 tính năng chính. Vài tính năng xử lý
+  âm thanh/phụ đề chạy nền (cắt im lặng, ghép nhạc, chuẩn âm lượng, burn
+  phụ đề) tạm chưa có trên Windows — sẽ bổ sung sau.
+
+• Mac báo file "is damaged / không mở được" dù đã chuột phải → Open?
+  Mở app "Terminal" (tìm trong Spotlight), gõ đúng dòng này rồi Enter:
+      xattr -dr com.apple.quarantine ~/Downloads/PremierePro-MCP-macos-arm64.pkg
+  (đổi tên file cho khớp file bạn tải) → xong cài lại từ đầu.
+
+
+┌────────────────────────────────────────────────────────────────┐
+│  GỠ CÀI ĐẶT (nếu muốn xoá)                                       │
+└────────────────────────────────────────────────────────────────┘
+
+• Windows: Settings → Apps → tìm "PremierePro-MCP" → Uninstall.
+• Mac: vào thư mục "Applications", kéo "PremierePro-MCP" vào Thùng rác.
+
+
+┌────────────────────────────────────────────────────────────────┐
+│  DÙNG CURSOR / WINDSURF THAY CHO CLAUDE DESKTOP? (nâng cao)     │
+└────────────────────────────────────────────────────────────────┘
+
+Bản cài mặc định kết nối Claude Desktop. Muốn đổi sang Cursor/Windsurf,
+sau khi cài xong mở Terminal (Mac) hoặc CMD (Windows) và chạy:
+
+  • Mac:
+      "/Applications/PremierePro-MCP/premiere-pro-mcp" --install --skip-cep --client cursor
+
+  • Windows:
+      "%LOCALAPPDATA%\Programs\PremierePro-MCP\premiere-pro-mcp.exe" --install --skip-cep --client cursor
+
+  (thay "cursor" bằng "windsurf" nếu cần)
+
+==================================================================
+  Bí quá nhắn cho người gửi file này cho bạn nhé. Chúc dựng vui!
+==================================================================
