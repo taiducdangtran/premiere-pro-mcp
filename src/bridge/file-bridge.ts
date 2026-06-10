@@ -1,11 +1,28 @@
 import { mkdirSync, writeFileSync, readFileSync, unlinkSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { homedir } from "node:os";
 
-// Use a fixed path so the MCP server and the CEP plugin (running in Adobe's process,
-// outside Claude Code's sandbox) always agree on the same directory.
-// Claude Code overrides $TMPDIR to /tmp/claude-<uid>, which would cause os.tmpdir()
-// to return a different path than what the CEP plugin sees.
-const DEFAULT_TEMP_DIR = "/tmp/premiere-mcp-bridge";
+// The MCP server and the CEP plugin (running in Adobe's process) MUST resolve to
+// the same bridge directory or every command times out. The CEP plugin uses
+// `os.tmpdir()/premiere-mcp-bridge`. We mirror that — but platform-specifically:
+//
+//   - Windows: `os.tmpdir()` = %LOCALAPPDATA%\Temp, which the CEP plugin sees.
+//       We resolve it from %LOCALAPPDATA% directly (not os.tmpdir()) so a TEMP
+//       override in the launching client can't shift the server off the shared
+//       dir. The OLD hardcoded "/tmp/..." resolved to C:\tmp\... here — a path
+//       the CEP plugin never looks at, causing the 30s timeouts. (Bug, Win, 2026.)
+//   - macOS/Linux: keep the fixed "/tmp/premiere-mcp-bridge". Adobe's CEP process
+//       has no $TMPDIR set so its os.tmpdir() falls back to /tmp, and hardcoding
+//       avoids Claude Code's $TMPDIR=/tmp/claude-<uid> override shifting us away.
+function defaultTempDir(): string {
+  if (process.platform === "win32") {
+    const localAppData =
+      process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+    return join(localAppData, "Temp", "premiere-mcp-bridge");
+  }
+  return "/tmp/premiere-mcp-bridge";
+}
+const DEFAULT_TEMP_DIR = defaultTempDir();
 const POLL_INTERVAL_MS = 100;
 const DEFAULT_TIMEOUT_MS = 30000;
 

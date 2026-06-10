@@ -5,7 +5,7 @@ import { createServer } from "./server.js";
 import { createDashboard } from "./dashboard.js";
 import { cleanupTempDir, getTempDir } from "./bridge/file-bridge.js";
 import { ASSET_ROOT } from "./runtime-paths.js";
-import { registerMcpClient, type McpClient } from "./install-client.js";
+import { registerMcpClient, hasClaudeCode, hasAntigravity, type McpClient } from "./install-client.js";
 import { checkLicense } from "./license.js";
 import { execSync } from "child_process";
 import path from "path";
@@ -24,8 +24,9 @@ premiere-pro-mcp — MCP server for Adobe Premiere Pro (465 tools)
 
 Usage:
   premiere-pro-mcp              Start the MCP server (stdio transport)
-  premiere-pro-mcp --install       Install CEP plugin + register with MCP client
-  premiere-pro-mcp --install --client cursor   (claude | cursor | windsurf)
+  premiere-pro-mcp --install       Install CEP plugin + register with MCP client(s)
+                                   (Claude Desktop + Claude Code + Antigravity auto-detected)
+  premiere-pro-mcp --install --client cursor   (claude | claude-code | cursor | windsurf | antigravity)
   premiere-pro-mcp --install-cep   Install only the CEP plugin into Premiere Pro
   premiere-pro-mcp --help          Show this help message
   premiere-pro-mcp --version       Show version
@@ -75,21 +76,43 @@ if (args.includes("--install")) {
     }
   }
 
-  // Step 2 — register this binary with the chosen MCP client.
+  // Step 2 — register this binary with the chosen MCP client(s).
   const ci = args.indexOf("--client");
-  const client = (ci >= 0 ? args[ci + 1] : "claude") as McpClient;
-  if (!["claude", "cursor", "windsurf"].includes(client)) {
-    console.error(`Unknown --client "${client}". Use: claude | cursor | windsurf.`);
+  const explicit = ci >= 0 ? (args[ci + 1] as McpClient) : undefined;
+  if (
+    explicit &&
+    !["claude", "claude-code", "cursor", "windsurf", "antigravity"].includes(explicit)
+  ) {
+    console.error(
+      `Unknown --client "${explicit}". Use: claude | claude-code | cursor | windsurf | antigravity.`,
+    );
     process.exit(1);
   }
-  console.log(`\n→ Registering with ${client}...`);
-  try {
-    const r = registerMcpClient(client, process.execPath);
-    console.log(`  ${r.created ? "Created" : "Updated"} ${r.configPath}`);
-    if (r.backupPath) console.log(`  Backup of previous config: ${r.backupPath}`);
-  } catch (e) {
-    console.error(`  ${e instanceof Error ? e.message : String(e)}`);
-    process.exit(1);
+
+  // No --client given → register every client we can detect: Claude Desktop
+  // always, plus Claude Code (~/.claude.json) and Antigravity (~/.gemini) when
+  // their configs exist. This way one install covers teammates whatever they
+  // use, instead of silently configuring only Desktop. --client targets just one.
+  const clients: McpClient[] = explicit
+    ? [explicit]
+    : ([
+        "claude",
+        ...(hasClaudeCode() ? ["claude-code"] : []),
+        ...(hasAntigravity() ? ["antigravity"] : []),
+      ] as McpClient[]);
+
+  for (const client of clients) {
+    console.log(`\n→ Registering with ${client}...`);
+    try {
+      const results = registerMcpClient(client, process.execPath);
+      for (const r of results) {
+        console.log(`  ${r.created ? "Created" : "Updated"} ${r.configPath}`);
+        if (r.backupPath) console.log(`  Backup of previous config: ${r.backupPath}`);
+      }
+    } catch (e) {
+      console.error(`  ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(1);
+    }
   }
 
   console.log(`
@@ -97,7 +120,10 @@ if (args.includes("--install")) {
 
 Next steps:
   1. Restart Premiere Pro → Window > Extensions > MCP Bridge → Start Bridge.
-  2. Restart ${client}. The server appears as "premiere-pro".
+  2. FULLY QUIT and reopen ${clients.join(" + ")} — don't just close the window;
+     quit from the system tray / menu so it reloads its config (the app rewrites
+     config on exit, so a half-closed app can clobber what was just installed).
+     The server appears as "premiere-pro".
 `);
   process.exit(0);
 }
@@ -135,6 +161,22 @@ async function main() {
 
   const server = createServer(bridgeOptions, dashboard);
   const transport = new StdioServerTransport();
+
+  // Exit when the MCP client disconnects (closes our stdin) instead of lingering
+  // as an orphan. Orphaned servers hold the dashboard port + bridge files, so a
+  // freshly-spawned instance collides and the client's connection times out.
+  // (Hung-duplicate-process bug, Windows, 2026.) Guarded so we exit once.
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    process.exit(0);
+  };
+  transport.onclose = shutdown;
+  process.stdin.on("end", shutdown);
+  process.stdin.on("close", shutdown);
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
 
   await server.connect(transport);
   console.error(`[premiere-pro-mcp] Server connected and ready`);
