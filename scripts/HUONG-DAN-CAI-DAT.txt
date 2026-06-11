@@ -84,6 +84,27 @@ Cài như cài một phần mềm bình thường: bấm đúp file cài đặt 
 
 
 ┌────────────────────────────────────────────────────────────────┐
+│  KÍCH HOẠT LICENSE — CHỈ LÀM 1 LẦN (cần key bản quyền)          │
+└────────────────────────────────────────────────────────────────┘
+
+Bản này cần KEY bản quyền (dạng PPMCP-XXXXX-...). Người bán sẽ gửi key
+cho bạn. Nhập 1 lần duy nhất, sau đó dùng mãi (KHÔNG cần nhập lại mỗi
+lần mở, giống license plugin/theme WordPress).
+
+  • Mac — mở app "Terminal", dán dòng sau, thay KEY của bạn rồi Enter:
+      "/Applications/PremierePro-MCP/premiere-pro-mcp" --activate PPMCP-XXXXX-XXXXX-XXXXX-XXXXX
+
+  • Windows — mở "Command Prompt" (CMD), dán dòng sau, thay KEY rồi Enter:
+      "%LOCALAPPDATA%\Programs\PremierePro-MCP\premiere-pro-mcp.exe" --activate PPMCP-XXXXX-XXXXX-XXXXX-XXXXX
+
+  Thấy dòng "✓ License activated" là xong. (Lần kích hoạt này cần mạng;
+  sau đó chạy offline thoải mái.)
+
+  Chưa kích hoạt mà mở Claude → "premiere-pro" sẽ KHÔNG lên (server tự
+  tắt vì thiếu license). Nhập key xong làm tiếp các bước dưới.
+
+
+┌────────────────────────────────────────────────────────────────┐
 │  SAU KHI CÀI XONG (LÀM CHO CẢ MAC LẪN WINDOWS)                  │
 └────────────────────────────────────────────────────────────────┘
 
