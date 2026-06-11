@@ -4,14 +4,20 @@ compatibility_date = "2024-11-01"
 # account_id intentionally not committed (public repo). If you have >1 CF account,
 # deploy with:  CLOUDFLARE_ACCOUNT_ID=<your id> npx wrangler deploy
 
-# KV namespace holding the license keys.
-# Create it once with:   wrangler kv namespace create LICENSES
-# then paste the printed id below (and a preview id for `wrangler dev --remote`).
-# For local `wrangler dev` the id can stay as the placeholder — local mode uses
-# an on-disk simulated KV and ignores the remote id.
-[[kv_namespaces]]
-binding = "LICENSES"
-id = "d7d7ae4480cf461e8cf5ef3b0b15a586"
+# D1 (SQLite) — primary store for the multi-product license CMS.
+# 1) Create once:   wrangler d1 create ppmcp-license-db
+#    → paste the printed database_id below.
+# 2) Apply schema:  wrangler d1 execute ppmcp-license-db --remote --file schema.sql
+#    (use --local for `wrangler dev`; the id can stay a placeholder in local mode)
+[[d1_databases]]
+binding = "DB"
+database_name = "ppmcp-license-db"
+database_id = "777a2b66-7d57-4be2-b0ca-b35da55d589c"
+
+# Legacy KV removed 2026-06-11: the old namespace was empty (0 keys), so there
+# was nothing to migrate. D1 is now the sole store. /admin/migrate stays as a
+# no-op (env.LICENSES undefined → returns zeros). To re-enable migration from a
+# KV namespace, re-add a [[kv_namespaces]] block binding = "LICENSES".
 
 # ADMIN_TOKEN is a SECRET, never put it here. Set it with:
 #   wrangler secret put ADMIN_TOKEN

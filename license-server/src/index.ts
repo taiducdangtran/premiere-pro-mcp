@@ -1,39 +1,36 @@
-// PremierePro-MCP license server — Cloudflare Worker.
-// Free tier (100k req/day, commercial OK), no always-on machine.
+// Multi-product license CMS — Cloudflare Worker (Premiere MCP + After Effects MCP).
+// Free tier (D1: 5 GB, 5M reads/day; Workers: 100k req/day), no always-on machine.
 //
-// Endpoints:
-//   GET  /health                         → { ok: true }
-//   POST /validate   { key, machineId? }  → { valid, plan?, expiresAt?, reason? }   (public)
-//   POST /admin/issue  (Bearer ADMIN_TOKEN) { email, plan?, days? } → { key, ... }
-//   POST /admin/revoke (Bearer ADMIN_TOKEN) { key }                 → { ok, revoked }
-//   GET  /admin/list   (Bearer ADMIN_TOKEN)                          → { keys: [...] }
+// Public:
+//   GET  /health
+//   POST /validate  { key, machineId?, product? } → { valid, plan?, product?, expiresAt?, reason? }
 //
-// Storage: a single KV namespace (binding LICENSES), key = license string,
-// value = JSON License. ADMIN_TOKEN is a Wrangler secret. See README.md.
+// Admin (Bearer ADMIN_TOKEN):
+//   GET  /admin                                   → CMS web panel (HTML)
+//   GET  /admin/stats                             → dashboard counts
+//   GET  /admin/list?product=&q=&status=          → licenses (filtered)
+//   GET  /admin/customers?q=                      → licenses grouped by email
+//   GET  /admin/devices?key=                      → devices seen for a key
+//   POST /admin/issue   { email, product, plan?, days?, note? } → { ...license }
+//   POST /admin/revoke  { key }                   → { ok }
+//   POST /admin/unrevoke{ key }                   → { ok }
+//   POST /admin/migrate                           → copy legacy KV keys into D1 (product=premiere)
+//
+// Storage: D1 (binding DB). Legacy KV (binding LICENSES) kept only for /admin/migrate.
 
 import { ADMIN_HTML } from "./admin-ui.js";
+import * as db from "./db.js";
+import type { D1Database, KV, Product } from "./db.js";
+import { signSession, verifySession, timingSafeEqual } from "./auth.js";
 
-interface KV {
-  get(key: string): Promise<string | null>;
-  put(key: string, value: string): Promise<void>;
-  list(opts?: { limit?: number; cursor?: string }): Promise<{
-    keys: { name: string }[];
-    list_complete: boolean;
-    cursor?: string;
-  }>;
-}
+const SESSION_TTL_MS = 7 * 86400000; // 7 days
 
 export interface Env {
-  LICENSES: KV;
-  ADMIN_TOKEN: string;
-}
-
-interface License {
-  email: string;
-  plan: string;
-  issuedAt: string;
-  expiresAt: string | null; // null = perpetual
-  revoked: boolean;
+  DB: D1Database;
+  LICENSES?: KV; // legacy KV, optional — only for migration
+  ADMIN_TOKEN: string; // signs sessions + raw fallback for curl/scripts
+  ADMIN_USER?: string; // CMS login account
+  ADMIN_PASS?: string;
 }
 
 function json(data: unknown, status = 200): Response {
@@ -41,19 +38,6 @@ function json(data: unknown, status = 200): Response {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
-}
-
-// PPMCP-XXXXX-XXXXX-XXXXX-XXXXX  (Crockford base32, unambiguous, 20 chars)
-function randomKey(): string {
-  const A = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-  const b = new Uint8Array(20);
-  crypto.getRandomValues(b);
-  let s = "PPMCP-";
-  for (let i = 0; i < b.length; i++) {
-    s += A[b[i] % 32];
-    if (i % 5 === 4 && i < b.length - 1) s += "-";
-  }
-  return s;
 }
 
 async function readBody(req: Request): Promise<Record<string, unknown>> {
@@ -64,19 +48,29 @@ async function readBody(req: Request): Promise<Record<string, unknown>> {
   }
 }
 
-function isAdmin(req: Request, env: Env): boolean {
-  const auth = req.headers.get("authorization") || "";
-  const token = auth.replace(/^Bearer\s+/i, "");
-  return Boolean(env.ADMIN_TOKEN) && token === env.ADMIN_TOKEN;
+// Accept EITHER a valid login session (CMS account) OR the raw ADMIN_TOKEN
+// (curl/scripts/migrate). Both ride in the Authorization: Bearer header.
+async function isAdmin(req: Request, env: Env): Promise<boolean> {
+  const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!token) return false;
+  if (env.ADMIN_TOKEN && timingSafeEqual(token, env.ADMIN_TOKEN)) return true;
+  return (await verifySession(env.ADMIN_TOKEN, token)) !== null;
+}
+
+function str(v: unknown): string {
+  return typeof v === "string" ? v : "";
 }
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    const { pathname } = new URL(req.url);
+    const url = new URL(req.url);
+    const { pathname } = url;
 
-    if (pathname === "/health") return json({ ok: true, service: "ppmcp-license" });
+    if (pathname === "/health") {
+      return json({ ok: true, service: "ppmcp-license", store: "d1" });
+    }
 
-    // Admin web panel (static HTML; the API calls it makes carry ADMIN_TOKEN).
+    // Admin web panel (static HTML; its fetches carry the ADMIN_TOKEN the user pastes).
     if ((pathname === "/admin" || pathname === "/admin/") && req.method === "GET") {
       return new Response(ADMIN_HTML, {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
@@ -86,70 +80,94 @@ export default {
     // ---- public: validate a key -------------------------------------------
     if (pathname === "/validate" && req.method === "POST") {
       const body = await readBody(req);
-      const key = typeof body.key === "string" ? body.key : "";
+      const key = str(body.key);
       if (!key) return json({ valid: false, reason: "missing key" }, 400);
-
-      const raw = await env.LICENSES.get(key);
-      if (!raw) return json({ valid: false, reason: "unknown key" });
-
-      const lic = JSON.parse(raw) as License;
-      if (lic.revoked) return json({ valid: false, reason: "revoked" });
-      if (lic.expiresAt && new Date(lic.expiresAt).getTime() < Date.now()) {
-        return json({ valid: false, reason: "expired", expiresAt: lic.expiresAt });
-      }
-      return json({ valid: true, plan: lic.plan, email: lic.email, expiresAt: lic.expiresAt });
+      const res = await db.validate(env.DB, {
+        key,
+        machineId: str(body.machineId) || undefined,
+        product: str(body.product) || undefined,
+        ip: req.headers.get("cf-connecting-ip") || undefined,
+      });
+      return json(res);
     }
 
-    // ---- admin: issue / revoke / list -------------------------------------
+    // ---- admin login (account → session token), no auth gate --------------
+    if (pathname === "/admin/login" && req.method === "POST") {
+      const body = await readBody(req);
+      const user = str(body.user);
+      const pass = str(body.pass);
+      if (!env.ADMIN_USER || !env.ADMIN_PASS) {
+        return json({ error: "account not configured (set ADMIN_USER/ADMIN_PASS)" }, 503);
+      }
+      const ok =
+        timingSafeEqual(user, env.ADMIN_USER) && timingSafeEqual(pass, env.ADMIN_PASS);
+      if (!ok) return json({ error: "sai tài khoản hoặc mật khẩu" }, 401);
+      const token = await signSession(env.ADMIN_TOKEN, user, SESSION_TTL_MS);
+      return json({ ok: true, token, user, expiresInMs: SESSION_TTL_MS });
+    }
+
+    // ---- admin (session OR raw ADMIN_TOKEN) -------------------------------
     if (pathname.startsWith("/admin/")) {
-      if (!isAdmin(req, env)) return json({ error: "unauthorized" }, 401);
+      if (!(await isAdmin(req, env))) return json({ error: "unauthorized" }, 401);
+
+      if (pathname === "/admin/stats" && req.method === "GET") {
+        return json(await db.stats(env.DB));
+      }
+
+      if (pathname === "/admin/list" && req.method === "GET") {
+        const rows = await db.listLicenses(env.DB, {
+          product: url.searchParams.get("product") || undefined,
+          q: url.searchParams.get("q") || undefined,
+          status: url.searchParams.get("status") || undefined,
+        });
+        return json({ count: rows.length, keys: rows });
+      }
+
+      if (pathname === "/admin/customers" && req.method === "GET") {
+        const rows = await db.customers(env.DB, url.searchParams.get("q") || undefined);
+        return json({ count: rows.length, customers: rows });
+      }
+
+      if (pathname === "/admin/devices" && req.method === "GET") {
+        const key = url.searchParams.get("key") || "";
+        if (!key) return json({ error: "key required" }, 400);
+        const rows = await db.devicesForKey(env.DB, key);
+        return json({ count: rows.length, devices: rows });
+      }
 
       if (pathname === "/admin/issue" && req.method === "POST") {
         const body = await readBody(req);
-        const email = typeof body.email === "string" ? body.email : "";
+        const email = str(body.email);
         if (!email) return json({ error: "email required" }, 400);
-        const plan = typeof body.plan === "string" ? body.plan : "standard";
-        const days = typeof body.days === "number" ? body.days : 0; // 0 = perpetual
-        const now = Date.now();
-        const lic: License = {
+        const product = str(body.product) as Product;
+        if (!db.PRODUCTS.includes(product)) {
+          return json({ error: `product must be one of ${db.PRODUCTS.join(", ")}` }, 400);
+        }
+        const lic = await db.issue(env.DB, {
           email,
-          plan,
-          issuedAt: new Date(now).toISOString(),
-          expiresAt: days > 0 ? new Date(now + days * 86400000).toISOString() : null,
-          revoked: false,
-        };
-        const key = randomKey();
-        await env.LICENSES.put(key, JSON.stringify(lic));
-        return json({ key, ...lic });
+          product,
+          plan: str(body.plan) || undefined,
+          days: typeof body.days === "number" ? body.days : 0,
+          note: str(body.note) || undefined,
+        });
+        return json(lic);
       }
 
       if (pathname === "/admin/revoke" && req.method === "POST") {
         const body = await readBody(req);
-        const key = typeof body.key === "string" ? body.key : "";
-        const raw = key ? await env.LICENSES.get(key) : null;
-        if (!raw) return json({ error: "unknown key" }, 404);
-        const lic = JSON.parse(raw) as License;
-        lic.revoked = true;
-        await env.LICENSES.put(key, JSON.stringify(lic));
-        return json({ ok: true, key, revoked: true });
+        const out = await db.setRevoked(env.DB, str(body.key), true);
+        return out ? json({ ok: true, key: out.key, revoked: true }) : json({ error: "unknown key" }, 404);
       }
 
-      if (pathname === "/admin/list" && req.method === "GET") {
-        const names: string[] = [];
-        let cursor: string | undefined;
-        do {
-          const page = await env.LICENSES.list({ limit: 1000, cursor });
-          names.push(...page.keys.map((k) => k.name));
-          cursor = page.list_complete ? undefined : page.cursor;
-        } while (cursor);
-        const keys = await Promise.all(
-          names.map(async (name) => {
-            const raw = await env.LICENSES.get(name);
-            const lic = raw ? (JSON.parse(raw) as License) : ({} as Partial<License>);
-            return { key: name, ...lic };
-          }),
-        );
-        return json({ count: keys.length, keys });
+      if (pathname === "/admin/unrevoke" && req.method === "POST") {
+        const body = await readBody(req);
+        const out = await db.setRevoked(env.DB, str(body.key), false);
+        return out ? json({ ok: true, key: out.key, revoked: false }) : json({ error: "unknown key" }, 404);
+      }
+
+      if (pathname === "/admin/migrate" && req.method === "POST") {
+        const r = await db.migrateFromKV(env.DB, env.LICENSES);
+        return json({ ok: true, ...r });
       }
     }
 

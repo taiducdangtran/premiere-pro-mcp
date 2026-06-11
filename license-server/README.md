@@ -1,89 +1,132 @@
-# PremierePro-MCP — license server (Cloudflare Worker)
+# MCP License CMS (Cloudflare Worker) — Premiere + After Effects
 
-A tiny, **free** license-validation API. Cloudflare Workers free tier: 100k
-requests/day, commercial use allowed, no always-on machine, no minimum spend.
-You only need this when **selling externally** — internal builds ship with the
-gate OFF (inert).
+A tiny, **free** license-validation API **and** admin CMS for BOTH products
+(Premiere Pro MCP + After Effects MCP) in one place. Cloudflare free tier:
+Workers 100k req/day, D1 5 GB / 5M reads/day, commercial use allowed, no
+always-on machine. You only need this when **selling externally** — internal
+builds ship with the gate OFF (inert).
 
 ## What it does
 
-The shipped binary (when built with enforcement on) POSTs its key to
-`/validate` at startup. You issue/revoke keys via admin endpoints. Keys live in
-a single KV namespace.
+The shipped binary (when built with enforcement on) POSTs its key to `/validate`
+at startup, sending a `product` tag (`premiere` or `ae`). The Worker looks the
+key up in **D1**, checks revoked/expired/product, and records the calling device
+(one row per key+machine) so you can spot key-sharing. You issue/revoke/list/
+search keys from the web CMS at `/admin`.
 
 | Endpoint | Auth | Purpose |
 |---|---|---|
 | `GET /health` | — | liveness |
-| `POST /validate` `{key, machineId?}` | — | `{valid, plan?, expiresAt?, reason?}` |
-| `POST /admin/issue` `{email, plan?, days?}` | `Bearer ADMIN_TOKEN` | create a key (days omitted/0 = perpetual) |
-| `POST /admin/revoke` `{key}` | `Bearer ADMIN_TOKEN` | revoke |
-| `GET /admin/list` | `Bearer ADMIN_TOKEN` | list keys |
+| `POST /validate` `{key, machineId?, product?}` | — | `{valid, plan?, product?, expiresAt?, reason?}` |
+| `GET /admin` | — (HTML) | the CMS web panel (account login) |
+| `POST /admin/login` `{user, pass}` | — | returns a 7-day session token (HMAC-signed) |
+| `GET /admin/stats` | Bearer | dashboard counts (per product, expiring, devices) |
+| `GET /admin/list?product=&q=&status=` | Bearer | filtered licenses |
+| `GET /admin/customers?q=` | Bearer | licenses grouped by email |
+| `GET /admin/devices?key=` | Bearer | devices seen for a key |
+| `POST /admin/issue` `{email, product, plan?, days?, note?}` | Bearer | create a key |
+| `POST /admin/revoke` `{key}` / `POST /admin/unrevoke` `{key}` | Bearer | revoke / restore |
+| `POST /admin/migrate` | Bearer | one-time copy of legacy KV keys → D1 |
+
+`product` is one of `premiere`, `ae`, or `all` (a key that unlocks both).
+A `validate` call with **no** `product` field (old Premiere clients) is treated
+as a wildcard so existing installs keep working.
 
 ## One-time deploy
 
 ```bash
 cd license-server
-npm i           # or: bun install   (installs wrangler)
+npm i                                       # installs wrangler
 npx wrangler login                          # opens browser, your CF account
 
-# create the KV namespace, then paste the printed id into wrangler.toml
-npx wrangler kv namespace create LICENSES
+# 1) create the D1 database, paste the printed database_id into wrangler.toml
+npx wrangler d1 create ppmcp-license-db
 
-# set the admin secret (used for /admin/* — keep it private)
-npx wrangler secret put ADMIN_TOKEN
+# 2) create the tables (remote = production D1)
+npx wrangler d1 execute ppmcp-license-db --remote --file schema.sql
 
+# 3) secrets. ADMIN_TOKEN signs login sessions (and is a raw fallback for curl).
+#    ADMIN_USER / ADMIN_PASS are the CMS login account.
+npx wrangler secret put ADMIN_TOKEN     # random long string
+npx wrangler secret put ADMIN_USER      # e.g. admin
+npx wrangler secret put ADMIN_PASS      # your password (typed privately)
+
+# 4) deploy  (add CLOUDFLARE_ACCOUNT_ID=<id> if you have >1 account)
 npx wrangler deploy
 # → prints the URL, e.g. https://ppmcp-license.<your-acct>.workers.dev
 ```
 
-## Manage from the browser (admin panel)
+## Migrating from the old KV-only server
 
-`GET /admin` serves a self-contained web panel —
-`https://ppmcp-license.<acct>.workers.dev/admin`. Paste your `ADMIN_TOKEN`
-(kept in the tab's sessionStorage only), then list / issue / revoke keys with
-buttons. No curl needed. The page is public HTML; nothing happens without the
-token, which is sent with each API call.
+The previous version stored keys in a KV namespace. The new Worker keeps that KV
+bound (see `wrangler.toml`) only to copy those keys into D1 once:
 
-## Issue a key for a customer (curl alternative)
+```bash
+curl -s -X POST https://ppmcp-license.<acct>.workers.dev/admin/migrate \
+  -H "authorization: Bearer $ADMIN_TOKEN"
+# → { ok:true, migrated:N, skipped:M, total:T }   (idempotent; product defaults to 'premiere')
+```
+
+After you confirm the keys show up in `/admin`, **delete the `[[kv_namespaces]]`
+block from `wrangler.toml` and redeploy** (D1 is now the source of truth).
+
+## Manage from the browser (CMS)
+
+`GET /admin` serves a self-contained 3-tab panel —
+`https://ppmcp-license.<acct>.workers.dev/admin`:
+
+- **Dashboard** — active/expired/revoked per product, expiring-in-7-days, device count.
+- **Licenses** — issue keys (pick product), filter by product/status, search email,
+  revoke/restore. Shows device count per key.
+- **Customers** — every email and the keys they hold across both products.
+
+Log in with your **account** (`ADMIN_USER` / `ADMIN_PASS`). Login returns a 7-day
+HMAC session token kept in the tab's sessionStorage; every API call sends it as
+`Authorization: Bearer`. No raw token to paste. Scripts/curl can still use the raw
+`ADMIN_TOKEN` directly as the Bearer value (it bypasses login).
+
+## Issue a key (curl alternative)
 
 ```bash
 curl -s -X POST https://ppmcp-license.<acct>.workers.dev/admin/issue \
   -H "authorization: Bearer $ADMIN_TOKEN" -H "content-type: application/json" \
-  -d '{"email":"customer@x.com","plan":"pro","days":365}'
-# → { "key": "PPMCP-XXXXX-XXXXX-XXXXX-XXXXX", ... }
+  -d '{"email":"customer@x.com","product":"ae","plan":"pro","days":365}'
+# → { "key":"AEMCP-XXXXX-XXXXX-XXXXX-XXXXX", "product":"ae", ... }
 ```
 
-Give that `key` to the customer. They set it one of:
-- `PPMCP_LICENSE_KEY=PPMCP-...` env var, or
-- a `license.key` file next to the binary, or `~/.premiere-mcp/license.key`.
+Key prefixes are product-readable: `PPMCP-` (premiere), `AEMCP-` (ae), `XMCP-` (all).
+Give the `key` to the customer. They set it one of:
+- Premiere: `PPMCP_LICENSE_KEY=...` env, `license.key` beside the binary, or `~/.premiere-mcp/license.key`.
+- After Effects: `AEMCP_LICENSE_KEY=...` env, `license.key` beside the binary, or `~/.ae-mcp/license.key`.
 
-## Build the product WITH enforcement
+## Build the products WITH enforcement
 
 ```bash
+# Premiere
+LICENSE_URL=https://ppmcp-license.<acct>.workers.dev LICENSE_ENFORCE=1 \
+  bash scripts/build-binary.sh
+# After Effects (in the after-effects-mcp repo) — same URL, same CMS
 LICENSE_URL=https://ppmcp-license.<acct>.workers.dev LICENSE_ENFORCE=1 \
   bash scripts/build-binary.sh
 ```
 
-Without these env vars the gate is inert (the internal default). The client
-caches a good validation for 14 days, so customers can work offline; the server
-being down does not brick them within that window.
+Without these env vars the gate is inert (the internal default). The client caches
+a good validation for 14 days, so customers work offline and a server outage does
+not brick them within that window.
 
-## Revoke
+## Local test (no CF account, no production touch)
 
 ```bash
-curl -s -X POST https://ppmcp-license.<acct>.workers.dev/admin/revoke \
-  -H "authorization: Bearer $ADMIN_TOKEN" -d '{"key":"PPMCP-..."}'
+# create tables in the LOCAL simulated D1, then run the worker locally
+npx wrangler d1 execute ppmcp-license-db --local --file schema.sql
+npx wrangler dev            # reads ADMIN_TOKEN from .dev.vars
+# in another shell: curl http://127.0.0.1:8787/health , POST /admin/issue, etc.
 ```
-
-## Local test (no CF account)
-
-The worker logic is unit-tested by mocking KV — see the bun harness in the
-commit that added this. `npx wrangler dev` also runs it locally (reads
-`ADMIN_TOKEN` from `.dev.vars`).
 
 ## Honest limits
 
-This gates **activation**, not a determined cracker — the check runs in the
-client binary and can be patched out (same caveat as obfuscation). It stops
-casual sharing/piracy, which is the 80/20. True protection = run the logic
-server-side (deferred). Cost stays ~$0 on the free tier at normal volume.
+This gates **activation**, not a determined cracker — the check runs in the client
+binary and can be patched out (same caveat as obfuscation). It stops casual
+sharing/piracy, which is the 80/20; the `devices` table surfaces a key showing up
+on many machines. True protection = run the logic server-side (deferred). Cost
+stays ~$0 on the free tier at normal volume.

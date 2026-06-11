@@ -1,140 +1,340 @@
-// Self-contained admin panel (single HTML string) served at GET /admin.
+// Self-contained admin CMS (single HTML string) served at GET /admin.
 // No auth to load the page; every API call sends the ADMIN_TOKEN the user pastes
 // (kept in sessionStorage). Same-origin fetch → no CORS. See src/index.ts.
+// 3 tabs: Dashboard / Licenses / Customers. Vanilla JS, zero deps.
 
 export const ADMIN_HTML = `<!doctype html>
 <html lang="vi">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PremierePro-MCP — License Admin</title>
+<title>MCP License Admin — Premiere + After Effects</title>
 <style>
-  :root { --bg:#f6f7fb; --card:#fff; --line:#e6e8ef; --ink:#1c2030; --muted:#6b7280; --accent:#6d5efc; }
-  * { box-sizing:border-box; }
-  body { margin:0; font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
-  .wrap { max-width:960px; margin:0 auto; padding:28px 20px 60px; }
-  h1 { font-size:20px; margin:0 0 4px; }
-  .sub { color:var(--muted); margin:0 0 22px; font-size:13px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:18px; }
-  label { display:block; font-size:12px; color:var(--muted); margin:0 0 4px; }
-  input, select { width:100%; padding:9px 11px; border:1px solid var(--line); border-radius:8px; font:inherit; background:#fff; }
-  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; }
-  .row > div { flex:1; min-width:120px; }
-  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:9px 16px; font:inherit; font-weight:600; cursor:pointer; }
-  button.ghost { background:#fff; color:var(--ink); border:1px solid var(--line); font-weight:500; padding:6px 12px; }
-  button.danger { background:#fff; color:#d33; border:1px solid #f3c5c5; font-weight:500; padding:5px 11px; }
-  button:active { transform:translateY(1px); }
-  table { width:100%; border-collapse:collapse; font-size:14px; }
-  th, td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); }
-  th { font-size:12px; color:var(--muted); font-weight:600; }
-  td.key { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; }
-  .b { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:600; }
-  .green { background:#e7f6ec; color:#137a3a; } .red { background:#fdecec; color:#c62828; } .gray { background:#eef0f4; color:#6b7280; }
-  .status { font-size:13px; color:var(--muted); min-height:18px; }
-  .status.err { color:#c62828; }
-  .newkey { margin-top:12px; padding:12px; background:#f2f0ff; border:1px solid #ddd7ff; border-radius:8px; display:none; }
-  .newkey code { font-family:ui-monospace,Menlo,monospace; font-size:14px; font-weight:600; }
-  .tokenbar { display:flex; gap:10px; align-items:flex-end; }
-  .tokenbar > div { flex:1; }
-  .muted { color:var(--muted); font-size:12px; }
+  :root{ --ink:#1b1f24; --muted:#6b7280; --line:#e5e7eb; --bg:#f5f6f8; --card:#fff;
+         --accent:#5b5bd6; --green:#0a7d33; --red:#d33; --gray:#9aa0a6; --amber:#b45309; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:var(--bg); color:var(--ink);
+        font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  .wrap{ max-width:1080px; margin:0 auto; padding:24px 20px 60px; }
+  h1{ font-size:20px; margin:0 0 2px; }
+  .sub{ color:var(--muted); font-size:12px; margin:0 0 16px; }
+  .card{ background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin:0 0 16px; }
+  label{ display:block; font-size:12px; color:var(--muted); margin:0 0 4px; }
+  input,select{ font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); }
+  input:focus,select:focus{ outline:2px solid var(--accent); outline-offset:-1px; }
+  button{ background:var(--accent); color:#fff; border:0; border-radius:8px; padding:9px 16px; font:inherit; font-weight:600; cursor:pointer; }
+  button.ghost{ background:#fff; color:var(--ink); border:1px solid var(--line); font-weight:500; padding:6px 12px; }
+  button.danger{ background:#fff; color:var(--red); border:1px solid #f3c5c5; font-weight:500; padding:5px 11px; }
+  button:active{ transform:translateY(1px); }
+  .row{ display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; }
+  .tabs{ display:flex; gap:4px; margin:0 0 16px; border-bottom:1px solid var(--line); }
+  .tabs button{ background:none; color:var(--muted); border:0; border-bottom:2px solid transparent; border-radius:0; padding:8px 14px; font-weight:600; }
+  .tabs button.active{ color:var(--accent); border-bottom-color:var(--accent); }
+  table{ width:100%; border-collapse:collapse; font-size:13px; }
+  th{ text-align:left; color:var(--muted); font-weight:600; padding:8px 8px; border-bottom:1px solid var(--line); }
+  td{ padding:8px 8px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  tr:last-child td{ border-bottom:0; }
+  .mono{ font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; }
+  .badge{ display:inline-block; padding:1px 8px; border-radius:999px; font-size:11px; font-weight:600; }
+  .b-prem{ background:#eef0ff; color:#4040c0; }
+  .b-ae{ background:#e7f3ff; color:#1a6fb0; }
+  .b-all{ background:#f0e7ff; color:#7a3fb0; }
+  .s-active{ color:var(--green); } .s-expired{ color:var(--gray); } .s-revoked{ color:var(--red); }
+  .stat{ display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .stat .box{ border:1px solid var(--line); border-radius:10px; padding:12px 14px; background:#fff; }
+  .stat .box h3{ margin:0 0 6px; font-size:12px; color:var(--muted); font-weight:600; }
+  .stat .n{ font-size:22px; font-weight:700; }
+  .stat .meta{ font-size:11px; color:var(--muted); margin-top:4px; }
+  .status{ font-size:12px; color:var(--muted); margin-left:8px; }
+  .status.err{ color:var(--red); }
+  .keybox{ background:#f0fff4; border:1px solid #b7e2c4; border-radius:8px; padding:10px 12px; margin-top:10px; display:none; }
+  .keybox .mono{ font-size:14px; font-weight:700; }
+  .hidden{ display:none; }
+  .muted{ color:var(--muted); }
+  .right{ text-align:right; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>PremierePro-MCP — License Admin</h1>
-  <p class="sub">Quản lý license key. Token chỉ lưu trong tab này (sessionStorage).</p>
+  <h1>MCP License Admin</h1>
+  <p class="sub">Quản lý license cho <b>Premiere Pro MCP</b> + <b>After Effects MCP</b>. Đăng nhập bằng tài khoản; phiên chỉ lưu trong tab này.</p>
+  <p class="status" id="gstatus" style="min-height:18px"></p>
 
-  <div class="card">
-    <div class="tokenbar">
-      <div>
-        <label>ADMIN_TOKEN</label>
-        <input id="token" type="password" placeholder="ppmcp_…" autocomplete="off">
-      </div>
-      <button id="loadBtn">Tải danh sách</button>
+  <!-- LOGIN (account) -->
+  <div class="card" id="loginCard">
+    <div class="row">
+      <div style="flex:1 1 200px"><label>Tài khoản</label><input id="user" autocomplete="username" placeholder="admin" style="width:100%"></div>
+      <div style="flex:1 1 200px"><label>Mật khẩu</label><input id="pass" type="password" autocomplete="current-password" placeholder="••••••" style="width:100%"></div>
+      <div><button id="loginBtn">Đăng nhập</button></div>
     </div>
-    <p class="status" id="status"></p>
   </div>
 
-  <div class="card">
-    <form id="issueForm" class="row">
-      <div><label>Email khách</label><input id="email" type="email" placeholder="khach@x.com" required></div>
-      <div><label>Plan</label><input id="plan" value="pro"></div>
-      <div><label>Số ngày (trống = vĩnh viễn)</label><input id="days" type="number" min="1" placeholder="365"></div>
-      <div style="flex:0 0 auto"><button type="submit">Cấp key</button></div>
-    </form>
-    <div class="newkey" id="newkey"></div>
+  <!-- SESSION BAR (after login) -->
+  <div class="card hidden" id="sessCard">
+    <div class="row" style="justify-content:space-between; align-items:center">
+      <div>Đã đăng nhập: <b id="who"></b></div>
+      <div><button id="logoutBtn" class="ghost">Đăng xuất</button></div>
+    </div>
   </div>
 
-  <div class="card">
-    <table>
-      <thead><tr><th>Key</th><th>Email</th><th>Plan</th><th>Hết hạn</th><th>Trạng thái</th><th></th></tr></thead>
-      <tbody id="rows"><tr><td colspan="6" class="muted">Nhập token rồi bấm “Tải danh sách”.</td></tr></tbody>
-    </table>
+  <div class="tabs hidden" id="tabs">
+    <button data-tab="dash" class="active">Dashboard</button>
+    <button data-tab="lic">Licenses</button>
+    <button data-tab="cust">Customers</button>
+  </div>
+
+  <!-- DASHBOARD -->
+  <div id="tab-dash" class="hidden">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <b>Tổng quan</b>
+        <button id="dashReload" class="ghost">Làm mới</button>
+      </div>
+      <div class="stat" id="statCards" style="margin-top:12px"><span class="muted">Nhập token rồi bấm "Làm mới".</span></div>
+    </div>
+  </div>
+
+  <!-- LICENSES -->
+  <div id="tab-lic" class="hidden">
+    <div class="card">
+      <b>Cấp key mới</b>
+      <div class="row" style="margin-top:10px">
+        <div><label>Email khách</label><input id="iEmail" type="email" placeholder="khach@x.com"></div>
+        <div><label>Sản phẩm</label>
+          <select id="iProduct">
+            <option value="premiere">Premiere Pro</option>
+            <option value="ae">After Effects</option>
+            <option value="all">Cả hai (all)</option>
+          </select>
+        </div>
+        <div><label>Plan</label><input id="iPlan" value="pro" style="width:90px"></div>
+        <div><label>Số ngày (trống=∞)</label><input id="iDays" type="number" min="1" placeholder="365" style="width:120px"></div>
+        <div style="flex:1 1 140px"><label>Ghi chú (tuỳ chọn)</label><input id="iNote" placeholder="vd: bản dùng thử" style="width:100%"></div>
+        <div><button id="issueBtn">Cấp key</button></div>
+      </div>
+      <div class="keybox" id="keybox"></div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <div class="row">
+          <div><label>Sản phẩm</label>
+            <select id="fProduct"><option value="">Tất cả</option><option value="premiere">Premiere</option><option value="ae">After Effects</option><option value="all">Cả hai</option></select>
+          </div>
+          <div><label>Trạng thái</label>
+            <select id="fStatus"><option value="">Tất cả</option><option value="active">Hoạt động</option><option value="expired">Hết hạn</option><option value="revoked">Đã thu hồi</option></select>
+          </div>
+          <div><label>Tìm email</label><input id="fQ" placeholder="khach@..."></div>
+          <div><button id="listBtn" class="ghost">Tải danh sách</button></div>
+        </div>
+        <div class="muted" id="licCount"></div>
+      </div>
+      <div style="overflow:auto; margin-top:12px">
+        <table id="licTable">
+          <thead><tr><th>Key</th><th>SP</th><th>Email</th><th>Plan</th><th>Hết hạn</th><th class="right">Máy</th><th>Trạng thái</th><th></th></tr></thead>
+          <tbody><tr><td colspan="8" class="muted">Nhập token rồi bấm "Tải danh sách".</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- CUSTOMERS -->
+  <div id="tab-cust" class="hidden">
+    <div class="card">
+      <div class="row">
+        <div style="flex:1 1 260px"><label>Tìm khách (email)</label><input id="cQ" placeholder="khach@..." style="width:100%"></div>
+        <div><button id="custBtn" class="ghost">Tải</button></div>
+        <div class="muted" id="custCount"></div>
+      </div>
+      <div style="overflow:auto; margin-top:12px">
+        <table id="custTable">
+          <thead><tr><th>Email</th><th class="right">Key</th><th class="right">Hoạt động</th><th class="right">Thu hồi</th><th>Sản phẩm</th><th></th></tr></thead>
+          <tbody><tr><td colspan="6" class="muted">Nhập token rồi bấm "Tải".</td></tr></tbody>
+        </table>
+      </div>
+    </div>
   </div>
 </div>
 
 <script>
-  const $ = s => document.querySelector(s);
-  let TOKEN = sessionStorage.getItem('ppmcp_admin') || '';
-  if (TOKEN) $('#token').value = TOKEN;
+const $ = (s)=>document.querySelector(s);
+const PRODUCT_LABEL = { premiere:'Premiere', ae:'After Effects', all:'Cả hai' };
+const PRODUCT_CLASS = { premiere:'b-prem', ae:'b-ae', all:'b-all' };
+let TOKEN = sessionStorage.getItem('admses') || '';
 
-  function setStatus(msg, err){ const e=$('#status'); e.textContent=msg||''; e.className='status'+(err?' err':''); }
-  async function api(path, opts){
-    opts = opts||{};
-    return fetch(path, Object.assign({}, opts, { headers: Object.assign({'authorization':'Bearer '+TOKEN,'content-type':'application/json'}, opts.headers||{}) }));
-  }
-  function fmtDate(s){ if(!s) return '∞'; try { return new Date(s).toISOString().slice(0,10); } catch(e){ return s; } }
-  function badge(k){
-    if (k.revoked) return '<span class="b red">revoked</span>';
-    if (k.expiresAt && new Date(k.expiresAt) < new Date()) return '<span class="b gray">expired</span>';
-    return '<span class="b green">active</span>';
-  }
-  function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function setStatus(msg, err){ const el=$('#gstatus'); el.textContent=msg||''; el.className='status'+(err?' err':''); }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function fmtDate(iso){ if(!iso) return '∞'; try{ return new Date(iso).toISOString().slice(0,10); }catch{ return esc(iso); } }
+function badge(p){ return '<span class="badge '+(PRODUCT_CLASS[p]||'b-all')+'">'+(PRODUCT_LABEL[p]||esc(p))+'</span>'; }
+function statusOf(l){
+  if(l.revoked) return ['revoked','Đã thu hồi'];
+  if(l.expires_at && new Date(l.expires_at).getTime() < Date.now()) return ['expired','Hết hạn'];
+  return ['active','Hoạt động'];
+}
 
-  async function load(){
-    TOKEN = $('#token').value.trim();
-    if(!TOKEN){ setStatus('Nhập ADMIN_TOKEN', true); return; }
-    sessionStorage.setItem('ppmcp_admin', TOKEN);
-    setStatus('Đang tải…');
-    const r = await api('/admin/list');
-    if(r.status===401){ setStatus('Sai ADMIN_TOKEN', true); return; }
-    const d = await r.json();
-    const keys = (d.keys||[]).sort((a,b)=> (b.issuedAt||'').localeCompare(a.issuedAt||''));
-    $('#rows').innerHTML = keys.length ? keys.map(k =>
-      '<tr><td class="key">'+esc(k.key)+'</td><td>'+esc(k.email)+'</td><td>'+esc(k.plan)+'</td><td>'+fmtDate(k.expiresAt)+'</td><td>'+badge(k)+'</td>'+
-      '<td>'+(k.revoked?'':'<button class="danger" data-revoke="'+esc(k.key)+'">Thu hồi</button>')+'</td></tr>'
-    ).join('') : '<tr><td colspan="6" class="muted">Chưa có key nào.</td></tr>';
-    setStatus(d.count+' key');
-  }
+async function api(path, opts){
+  opts = opts || {};
+  if(!TOKEN){ showLogin(); throw new Error('no session'); }
+  opts.headers = Object.assign({ 'authorization':'Bearer '+TOKEN, 'content-type':'application/json' }, opts.headers||{});
+  const r = await fetch(path, opts);
+  if(r.status===401){ logout('Phiên hết hạn, đăng nhập lại.'); throw new Error('401'); }
+  const data = await r.json().catch(()=>({}));
+  if(!r.ok){ setStatus(data.error||('HTTP '+r.status), true); throw new Error(data.error||r.status); }
+  return data;
+}
 
-  async function issue(e){
-    e.preventDefault();
-    TOKEN = $('#token').value.trim();
-    if(!TOKEN){ setStatus('Nhập ADMIN_TOKEN trước', true); return; }
-    const body = { email: $('#email').value.trim(), plan: $('#plan').value.trim()||'pro' };
-    const days = parseInt($('#days').value,10); if(days>0) body.days = days;
-    const r = await api('/admin/issue',{ method:'POST', body: JSON.stringify(body) });
-    const d = await r.json();
-    if(d.key){
-      const box=$('#newkey'); box.style.display='block';
-      box.innerHTML = 'Key mới cho <b>'+esc(d.email)+'</b>: <code>'+esc(d.key)+'</code> '+
-        '<button class="ghost" id="copyBtn">Copy</button>';
-      $('#copyBtn').onclick = ()=>{ navigator.clipboard.writeText(d.key); $('#copyBtn').textContent='Đã copy'; };
-      $('#email').value=''; $('#days').value='';
-      load();
-    } else setStatus(d.error||'Lỗi cấp key', true);
-  }
+// ---- tabs ----
+document.querySelectorAll('.tabs button').forEach(b=>{
+  b.onclick = ()=>{
+    document.querySelectorAll('.tabs button').forEach(x=>x.classList.remove('active'));
+    b.classList.add('active');
+    for(const t of ['dash','lic','cust']) $('#tab-'+t).classList.toggle('hidden', t!==b.dataset.tab);
+    if(b.dataset.tab==='dash') loadDash();
+    if(b.dataset.tab==='lic') loadList();
+    if(b.dataset.tab==='cust') loadCust();
+  };
+});
 
-  async function revoke(key){
-    if(!confirm('Thu hồi '+key+' ?')) return;
-    await api('/admin/revoke',{ method:'POST', body: JSON.stringify({key}) });
-    load();
-  }
+// ---- account login / session ----
+function showLogin(){
+  $('#loginCard').classList.remove('hidden');
+  $('#sessCard').classList.add('hidden');
+  $('#tabs').classList.add('hidden');
+  for(const t of ['dash','lic','cust']) $('#tab-'+t).classList.add('hidden');
+}
+function showApp(){
+  $('#loginCard').classList.add('hidden');
+  $('#sessCard').classList.remove('hidden');
+  $('#who').textContent = sessionStorage.getItem('admuser')||'';
+  $('#tabs').classList.remove('hidden');
+  document.querySelectorAll('.tabs button').forEach(x=>x.classList.remove('active'));
+  document.querySelector('.tabs button[data-tab="dash"]').classList.add('active');
+  for(const t of ['dash','lic','cust']) $('#tab-'+t).classList.toggle('hidden', t!=='dash');
+}
+function logout(msg){
+  TOKEN=''; sessionStorage.removeItem('admses'); sessionStorage.removeItem('admuser');
+  showLogin(); setStatus(msg||'Đã đăng xuất.');
+}
+async function login(){
+  const user=$('#user').value.trim(), pass=$('#pass').value;
+  if(!user||!pass){ setStatus('Nhập tài khoản và mật khẩu', true); return; }
+  try{
+    const r = await fetch('/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({user,pass})});
+    const d = await r.json().catch(()=>({}));
+    if(!r.ok){ setStatus(d.error||('HTTP '+r.status), true); return; }
+    TOKEN=d.token; sessionStorage.setItem('admses',TOKEN); sessionStorage.setItem('admuser', d.user||user);
+    $('#pass').value=''; setStatus(''); showApp(); loadDash();
+  }catch(e){ setStatus('Lỗi kết nối', true); }
+}
+$('#loginBtn').onclick = login;
+$('#user').addEventListener('keydown', e=>{ if(e.key==='Enter') login(); });
+$('#pass').addEventListener('keydown', e=>{ if(e.key==='Enter') login(); });
+$('#logoutBtn').onclick = ()=> logout();
 
-  $('#loadBtn').onclick = load;
-  $('#issueForm').addEventListener('submit', issue);
-  $('#rows').addEventListener('click', e => { const b=e.target.closest('[data-revoke]'); if(b) revoke(b.getAttribute('data-revoke')); });
-  if (TOKEN) load();
+// ---- dashboard ----
+async function loadDash(){
+  try{
+    const s = await api('/admin/stats');
+    setStatus('');
+    const order = ['premiere','ae','all'];
+    let html = '';
+    for(const p of order){
+      const v = s.byProduct[p] || {active:0,expired:0,revoked:0,total:0};
+      html += '<div class="box"><h3>'+badge(p)+'</h3>'+
+        '<div class="n">'+v.active+' <span class="muted" style="font-size:12px;font-weight:500">đang hoạt động</span></div>'+
+        '<div class="meta">Hết hạn '+v.expired+' · Thu hồi '+v.revoked+' · Tổng '+v.total+'</div></div>';
+    }
+    html += '<div class="box"><h3>Sắp hết hạn (7 ngày)</h3><div class="n" style="color:var(--amber)">'+s.expiringSoon+'</div></div>';
+    html += '<div class="box"><h3>Thiết bị đã kích hoạt</h3><div class="n">'+s.devices+'</div><div class="meta">Tổng license '+s.totalLicenses+'</div></div>';
+    $('#statCards').innerHTML = html;
+  }catch(e){}
+}
+$('#dashReload').onclick = loadDash;
+
+// ---- licenses ----
+async function loadList(){
+  try{
+    const p = encodeURIComponent($('#fProduct').value);
+    const st = encodeURIComponent($('#fStatus').value);
+    const q = encodeURIComponent($('#fQ').value.trim());
+    const d = await api('/admin/list?product='+p+'&status='+st+'&q='+q);
+    setStatus('');
+    $('#licCount').textContent = d.count+' key';
+    const tb = $('#licTable').querySelector('tbody');
+    if(!d.keys.length){ tb.innerHTML='<tr><td colspan="8" class="muted">Không có key nào.</td></tr>'; return; }
+    tb.innerHTML = d.keys.map(l=>{
+      const [cls,label] = statusOf(l);
+      const act = l.revoked
+        ? '<button class="ghost" data-unrevoke="'+esc(l.key)+'">Khôi phục</button>'
+        : '<button class="danger" data-revoke="'+esc(l.key)+'">Thu hồi</button>';
+      return '<tr>'+
+        '<td class="mono">'+esc(l.key)+'</td>'+
+        '<td>'+badge(l.product)+'</td>'+
+        '<td>'+esc(l.email)+'</td>'+
+        '<td>'+esc(l.plan)+'</td>'+
+        '<td>'+fmtDate(l.expires_at)+'</td>'+
+        '<td class="right">'+(l.devices||0)+'</td>'+
+        '<td class="s-'+cls+'">'+label+'</td>'+
+        '<td class="right">'+act+'</td></tr>';
+    }).join('');
+  }catch(e){}
+}
+$('#listBtn').onclick = loadList;
+$('#fQ').addEventListener('keydown', e=>{ if(e.key==='Enter') loadList(); });
+
+$('#licTable').addEventListener('click', async (e)=>{
+  const rev = e.target.getAttribute('data-revoke');
+  const unrev = e.target.getAttribute('data-unrevoke');
+  if(rev){ if(!confirm('Thu hồi key này?')) return; await api('/admin/revoke',{method:'POST',body:JSON.stringify({key:rev})}); loadList(); }
+  if(unrev){ await api('/admin/unrevoke',{method:'POST',body:JSON.stringify({key:unrev})}); loadList(); }
+});
+
+$('#issueBtn').onclick = async ()=>{
+  const email = $('#iEmail').value.trim();
+  if(!email){ setStatus('Nhập email khách', true); return; }
+  const body = { email, product:$('#iProduct').value, plan:$('#iPlan').value.trim()||'standard' };
+  const days = parseInt($('#iDays').value,10); if(days>0) body.days=days;
+  const note = $('#iNote').value.trim(); if(note) body.note=note;
+  try{
+    const lic = await api('/admin/issue',{method:'POST',body:JSON.stringify(body)});
+    setStatus('Đã cấp key.');
+    const kb = $('#keybox'); kb.style.display='block';
+    kb.innerHTML = 'Key cho <b>'+esc(lic.email)+'</b> ('+badge(lic.product)+'): <span class="mono">'+esc(lic.key)+'</span> '+
+      '<button class="ghost" id="copyKey">Copy</button>';
+    $('#copyKey').onclick=()=>{ navigator.clipboard.writeText(lic.key); $('#copyKey').textContent='Đã copy'; };
+    $('#iEmail').value=''; $('#iNote').value='';
+    loadList();
+  }catch(e){}
+};
+
+// ---- customers ----
+async function loadCust(){
+  try{
+    const q = encodeURIComponent($('#cQ').value.trim());
+    const d = await api('/admin/customers?q='+q);
+    setStatus('');
+    $('#custCount').textContent = d.count+' khách';
+    const tb = $('#custTable').querySelector('tbody');
+    if(!d.customers.length){ tb.innerHTML='<tr><td colspan="6" class="muted">Không có khách nào.</td></tr>'; return; }
+    tb.innerHTML = d.customers.map(c=>{
+      const prods = String(c.products||'').split(',').filter(Boolean).map(badge).join(' ');
+      return '<tr><td>'+esc(c.email)+'</td><td class="right">'+c.licenses+'</td>'+
+        '<td class="right s-active">'+c.active+'</td><td class="right s-revoked">'+(c.revoked||0)+'</td>'+
+        '<td>'+prods+'</td>'+
+        '<td class="right"><button class="ghost" data-keys="'+esc(c.email)+'">Xem key</button></td></tr>';
+    }).join('');
+  }catch(e){}
+}
+$('#custBtn').onclick = loadCust;
+$('#cQ').addEventListener('keydown', e=>{ if(e.key==='Enter') loadCust(); });
+$('#custTable').addEventListener('click',(e)=>{
+  const email = e.target.getAttribute('data-keys');
+  if(email){ $('#fQ').value=email; $('#fProduct').value=''; $('#fStatus').value='';
+    document.querySelector('.tabs button[data-tab="lic"]').click(); }
+});
+
+// initial
+if(TOKEN){ showApp(); loadDash(); } else { showLogin(); }
 </script>
 </body>
 </html>`;
