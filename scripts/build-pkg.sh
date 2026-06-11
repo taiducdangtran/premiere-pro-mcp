@@ -138,5 +138,9 @@ cp scripts/HUONG-DAN-CAI-DAT.txt release/HUONG-DAN-CAI-DAT.txt 2>/dev/null || tr
 echo "=== Done. .pkg files: ==="
 ls -lh release/*.pkg 2>/dev/null || true
 echo
-echo "NOTE: unsigned build → first launch needs right-click → Open on the .pkg"
-echo "      (or:  xattr -dr com.apple.quarantine <file>.pkg )."
+echo "NOTE: unsigned build. On macOS 15 (Sequoia) / 26 (Tahoe) the old"
+echo "      'right-click → Open' trick does NOT work for .pkg files. End users must:"
+echo "        • try to open → System Settings → Privacy & Security → 'Open Anyway', OR"
+echo "        • xattr -dr com.apple.quarantine <file>.pkg   (then double-click), OR"
+echo "        • sudo installer -pkg <file>.pkg -target /    (CLI bypasses Gatekeeper)."
+echo "      Teammate-facing steps live in release/HUONG-DAN-CAI-DAT.txt."

@@ -29,11 +29,30 @@ Cài như cài một phần mềm bình thường: bấm đúp file cài đặt 
 │  NẾU BẠN DÙNG MAC                                               │
 └────────────────────────────────────────────────────────────────┘
 
-1. BẤM CHUỘT PHẢI vào file .pkg → chọn "Open" (Mở).
-   (Quan trọng: lần đầu phải chuột phải → Open. Nếu bấm đúp bình
-    thường, máy Mac sẽ báo "không mở được" và chặn lại.)
+⚠ Đây là bản nội bộ (chưa mua chứng chỉ Apple) nên LẦN ĐẦU macOS sẽ
+  chặn, báo: "Apple không thể xác minh... / Apple cannot verify...".
+  ĐÂY LÀ BÌNH THƯỜNG, KHÔNG phải file hỏng. Mở khoá bằng 1 trong 2 cách:
 
-2. Hiện bảng cảnh báo "unidentified developer" → bấm "Open" lần nữa.
+  ‼ macOS mới (Sequoia 15 / Tahoe 26): mẹo CŨ "chuột phải → Open" KHÔNG
+    còn tác dụng với file .pkg nữa. Phải dùng Cách 1 hoặc Cách 2 dưới đây.
+
+  ── CÁCH 1 — KHÔNG cần Terminal (dễ nhất) ──────────────────────────
+   a. Bấm đúp file .pkg → hiện cảnh báo → bấm "Done / Xong".
+      (ĐỪNG bấm "Move to Trash / Chuyển vào Thùng rác".)
+   b. Mở "System Settings" (Cài đặt hệ thống)  →  "Privacy & Security"
+      (Quyền riêng tư & Bảo mật)  →  kéo xuống gần cuối.
+   c. Thấy dòng «"PremierePro-MCP-...pkg" đã bị chặn...» → bấm nút
+      "Open Anyway" (Vẫn mở) ngay bên cạnh → gõ mật khẩu Mac.
+   d. Hiện lại cảnh báo, lần này có thêm nút "Open" → bấm "Open".
+   → Cửa sổ cài đặt mở ra. Sang bước 3.
+
+  ── CÁCH 2 — Dùng Terminal (chắc ăn nhất, máy nào cũng được) ────────
+   a. Mở app "Terminal" (gõ "Terminal" vào Spotlight 🔍 góc phải trên).
+   b. Gõ đúng đoạn sau, NHỚ gõ thêm 1 DẤU CÁCH ở cuối:
+         xattr -dr com.apple.quarantine
+   c. KÉO–THẢ file .pkg từ Finder vào cửa sổ Terminal (đường dẫn tự
+      điền vào) → bấm Enter.
+   d. Quay lại Finder, bấm đúp file .pkg như bình thường. Sang bước 3.
 
 3. Cửa sổ cài đặt mở ra → bấm "Continue / Tiếp tục" → "Install / Cài".
 
@@ -111,10 +130,13 @@ File: PremierePro-MCP-UXP-Executor.ccx  (DÙNG CHUNG cho cả Mac lẫn Windows)
   âm thanh/phụ đề chạy nền (cắt im lặng, ghép nhạc, chuẩn âm lượng, burn
   phụ đề) tạm chưa có trên Windows — sẽ bổ sung sau.
 
-• Mac báo file "is damaged / không mở được" dù đã chuột phải → Open?
-  Mở app "Terminal" (tìm trong Spotlight), gõ đúng dòng này rồi Enter:
-      xattr -dr com.apple.quarantine ~/Downloads/PremierePro-MCP-macos-arm64.pkg
-  (đổi tên file cho khớp file bạn tải) → xong cài lại từ đầu.
+• Mac vẫn báo "không mở được / is damaged / Apple cannot verify"?
+  Đây chính là Gatekeeper chặn — làm CÁCH 2 (Terminal) ở mục cài Mac
+  phía trên. Hoặc cài THẲNG bằng 1 lệnh (bỏ qua kiểm tra, hỏi mật khẩu):
+      sudo installer -pkg <kéo–thả file .pkg vào đây> -target /
+  (gõ "sudo installer -pkg " rồi kéo file .pkg vào Terminal, gõ tiếp
+   " -target /" → Enter → nhập mật khẩu Mac. Lệnh này tự cài luôn,
+   không cần mở cửa sổ cài.)
 
 
 ┌────────────────────────────────────────────────────────────────┐
