@@ -22,7 +22,12 @@ import { ASSET_ROOT } from "./runtime-paths.js";
 declare const __LICENSE_URL__: string | undefined;
 declare const __LICENSE_ENFORCE__: string | undefined;
 
-const GRACE_MS = 14 * 24 * 60 * 60 * 1000; // offline tolerance after a good check
+// Activate-once model (like a WordPress license key): once a key validates, the
+// server is NOT contacted again on every startup. We only re-check silently at
+// most once per REVALIDATE_MS (so a revoked key eventually stops working), and
+// tolerate the server being unreachable for up to GRACE_MS after that.
+const REVALIDATE_MS = 30 * 24 * 60 * 60 * 1000; // 30d: within this, startup never phones home
+const GRACE_MS = 90 * 24 * 60 * 60 * 1000; // 90d offline tolerance after the last good check
 const TIMEOUT_MS = 4000;
 
 const CACHE_DIR = join(homedir(), ".premiere-mcp");
@@ -109,11 +114,17 @@ export async function checkLicense(): Promise<void> {
     return; // warn-only build with no server → proceed
   }
   if (!key) {
-    if (on) fail("no license key found");
+    if (on) fail("no license key — activate once with: premiere-pro-mcp --activate <KEY>");
     warn("no license key found (running unlicensed)");
     return;
   }
 
+  // Activate-once: a key already validated recently boots WITHOUT any network.
+  const cache = readCache();
+  const activated = !!cache && cache.key === key;
+  if (activated && Date.now() - cache.validatedAt < REVALIDATE_MS) return;
+
+  // First run for this key, or the periodic silent re-check → validate online.
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
@@ -129,17 +140,13 @@ export async function checkLicense(): Promise<void> {
       writeCache(key);
       return;
     }
-    // Definitive negative answer from the server.
+    // Server gave a definitive negative (revoked / expired / product mismatch).
     if (on) fail(`license ${data.reason || "invalid"}`);
     warn(`license ${data.reason || "invalid"} (running unlicensed)`);
   } catch {
-    // Network/server unreachable → fall back to a recent successful check.
-    const cache = readCache();
-    if (cache && cache.key === key && Date.now() - cache.validatedAt < GRACE_MS) {
-      warn("license server unreachable — using cached validation");
-      return;
-    }
-    if (on) fail("cannot reach the license server and no recent cached validation");
+    // Server unreachable → keep trusting a prior activation within the grace window.
+    if (activated && Date.now() - cache!.validatedAt < GRACE_MS) return;
+    if (on) fail("cannot reach the license server and no recent activation — run --activate while online");
     // warn-only: tolerate offline
   }
 }
