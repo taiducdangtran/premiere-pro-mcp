@@ -120,7 +120,7 @@ export async function checkLicense(): Promise<void> {
     const res = await fetch(`${url}/validate`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ key, machineId: machineId() }),
+      body: JSON.stringify({ key, machineId: machineId(), product: "premiere" }),
       signal: ctrl.signal,
     }).finally(() => clearTimeout(t));
 
@@ -141,5 +141,60 @@ export async function checkLicense(): Promise<void> {
     }
     if (on) fail("cannot reach the license server and no recent cached validation");
     // warn-only: tolerate offline
+  }
+}
+
+/**
+ * One-time activation: save a customer key to ~/.premiere-mcp/license.key and
+ * validate it once against the server. Invoked by `premiere-pro-mcp --activate <KEY>`.
+ * The key is written FIRST (so it persists even if the server is briefly down),
+ * then validated; a good check seeds the 14-day offline cache. Exits the process.
+ */
+export async function activateLicense(rawKey: string): Promise<never> {
+  const key = (rawKey || "").trim();
+  if (!key) {
+    console.error("Usage: premiere-pro-mcp --activate <LICENSE-KEY>");
+    process.exit(1);
+  }
+  const url = serverUrl();
+  if (!url) {
+    console.error("[premiere-pro-mcp] This build has no license server configured — activation not applicable.");
+    process.exit(1);
+  }
+
+  const keyPath = join(CACHE_DIR, "license.key");
+  try {
+    if (!existsSync(CACHE_DIR)) mkdirSync(CACHE_DIR, { recursive: true, mode: 0o700 });
+    writeFileSync(keyPath, key + "\n", { mode: 0o600 });
+    console.error(`[premiere-pro-mcp] Saved key to ${keyPath}`);
+  } catch (e) {
+    console.error(`[premiere-pro-mcp] Could not write ${keyPath}: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
+
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+    const res = await fetch(`${url}/validate`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key, machineId: machineId(), product: "premiere" }),
+      signal: ctrl.signal,
+    }).finally(() => clearTimeout(t));
+    const data = (await res.json().catch(() => ({}))) as {
+      valid?: boolean; reason?: string; plan?: string; email?: string; expiresAt?: string | null;
+    };
+    if (data.valid) {
+      writeCache(key);
+      const exp = data.expiresAt ? `expires ${data.expiresAt}` : "perpetual";
+      console.error(`[premiere-pro-mcp] ✓ License activated — plan=${data.plan || "?"}, ${exp}.`);
+      console.error("[premiere-pro-mcp] Restart Premiere + the MCP client to use it.");
+      process.exit(0);
+    }
+    console.error(`[premiere-pro-mcp] ✗ Key NOT valid: ${data.reason || "unknown"}. (Saved anyway; fix it in the license CMS.)`);
+    process.exit(1);
+  } catch {
+    console.error("[premiere-pro-mcp] Could not reach the license server. Key saved; it will be validated next time the server is reachable.");
+    process.exit(1);
   }
 }

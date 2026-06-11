@@ -6,7 +6,7 @@ import { createDashboard } from "./dashboard.js";
 import { cleanupTempDir, getTempDir } from "./bridge/file-bridge.js";
 import { ASSET_ROOT } from "./runtime-paths.js";
 import { registerMcpClient, hasClaudeCode, hasAntigravity, type McpClient } from "./install-client.js";
-import { checkLicense } from "./license.js";
+import { checkLicense, activateLicense } from "./license.js";
 import { execSync } from "child_process";
 import path from "path";
 
@@ -28,6 +28,7 @@ Usage:
                                    (Claude Desktop + Claude Code + Antigravity auto-detected)
   premiere-pro-mcp --install --client cursor   (claude | claude-code | cursor | windsurf | antigravity)
   premiere-pro-mcp --install-cep   Install only the CEP plugin into Premiere Pro
+  premiere-pro-mcp --activate KEY  Save + validate a license key (one time)
   premiere-pro-mcp --help          Show this help message
   premiere-pro-mcp --version       Show version
 
@@ -46,6 +47,11 @@ if (args.includes("--version") || args.includes("-v")) {
   );
   console.log(pkg.default.version);
   process.exit(0);
+}
+
+if (args.includes("--activate")) {
+  const ai = args.indexOf("--activate");
+  await activateLicense(args[ai + 1] || ""); // writes the key, validates, then exits
 }
 
 if (args.includes("--install-cep")) {
