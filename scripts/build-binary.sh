@@ -52,9 +52,13 @@ TARGET_ARG=()
 # LICENSE_CACHE_SECRET signs the local activation cache so it can't be hand-edited
 # to forge a fresh timestamp. It MUST stay stable across releases (changing it
 # only forces existing activations to re-validate online — harmless but avoid it).
-# Resolution order: explicit env var → persisted .license-cache-secret file →
-# (for enforced builds) auto-generate once and persist. The file is gitignored;
-# back it up. Internal/non-enforced builds with no secret use the dev fallback.
+# Resolution order: explicit env var → committed .license-cache-secret file →
+# (for enforced builds) auto-generate once and persist. The file is committed to
+# this PRIVATE repo on purpose so git history IS the backup — no manual backup,
+# and every release reuses the same secret. (Safe: this secret only blocks
+# hand-editing the local cache JSON; anyone with the binary can extract it
+# anyway. If this repo ever goes public, rotate the secret out of source.)
+# Internal/non-enforced builds with no secret use the in-source dev fallback.
 SECRET_FILE="$REPO_ROOT/.license-cache-secret"
 if [ -z "${LICENSE_CACHE_SECRET:-}" ] && [ -f "$SECRET_FILE" ]; then
   LICENSE_CACHE_SECRET="$(cat "$SECRET_FILE")"
