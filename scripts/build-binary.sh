@@ -50,9 +50,23 @@ TARGET_ARG=()
 #   LICENSE_URL=https://ppmcp-license.<acct>.workers.dev LICENSE_ENFORCE=1 build-binary.sh
 # Defaults: no URL, enforcement OFF → the gate is inert (internal builds).
 # LICENSE_CACHE_SECRET signs the local activation cache so it can't be hand-edited
-# to forge a fresh timestamp. For distribution, pass a long random value, e.g.
-#   LICENSE_CACHE_SECRET="$(openssl rand -hex 32)" LICENSE_ENFORCE=1 build-binary.sh
-# (keep it stable across releases, else existing activations re-validate online).
+# to forge a fresh timestamp. It MUST stay stable across releases (changing it
+# only forces existing activations to re-validate online — harmless but avoid it).
+# Resolution order: explicit env var → persisted .license-cache-secret file →
+# (for enforced builds) auto-generate once and persist. The file is gitignored;
+# back it up. Internal/non-enforced builds with no secret use the dev fallback.
+SECRET_FILE="$REPO_ROOT/.license-cache-secret"
+if [ -z "${LICENSE_CACHE_SECRET:-}" ] && [ -f "$SECRET_FILE" ]; then
+  LICENSE_CACHE_SECRET="$(cat "$SECRET_FILE")"
+  echo "Using license cache secret from $SECRET_FILE"
+fi
+if [ -z "${LICENSE_CACHE_SECRET:-}" ] && [ "${LICENSE_ENFORCE:-0}" = "1" ]; then
+  command -v openssl >/dev/null || { echo "ERROR: openssl needed to generate a cache secret"; exit 1; }
+  LICENSE_CACHE_SECRET="$(openssl rand -hex 32)"
+  printf '%s' "$LICENSE_CACHE_SECRET" > "$SECRET_FILE"
+  chmod 600 "$SECRET_FILE"
+  echo "Generated a new license cache secret → $SECRET_FILE (KEEP + BACK IT UP; reuse for all releases)."
+fi
 LIC_DEFINE=(
   --define "__LICENSE_URL__=\"${LICENSE_URL:-}\""
   --define "__LICENSE_ENFORCE__=\"${LICENSE_ENFORCE:-0}\""

@@ -25,6 +25,10 @@ Thumbs.db
 .env.local
 .chatgpt-connector.env
 
+# License cache signing secret — baked into distribution builds; MUST stay
+# stable across releases and out of version control. Back it up securely.
+.license-cache-secret
+
 # Logs
 *.log
 npm-debug.log*
