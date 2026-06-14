@@ -8,6 +8,7 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
       description:
         "Create a new sequence in the project. " +
         "Bug #53 fix (v1.2.10): Premiere 25.4 removed the 1-arg `createNewSequence(name)` overload — `preset_path` is now effectively required. " +
+        "v1.2.105 fix: on Premiere 26.2.2 `createNewSequenceFromPreset` is gone (undefined); the live-verified 2-arg call is `createNewSequence(name, presetPath)`. " +
         "Tool now pre-validates and returns an actionable error if preset_path is missing, with hints for common presets.",
       parameters: {
         type: "object" as const,
@@ -32,7 +33,8 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
               "Workarounds: (1) Pass an explicit preset_path to a .sqpreset file; (2) Use create_sequence_from_clips(...) which derives settings from a source clip; (3) Use create_sequence_from_preset(...) for built-in presets.",
           };
         }
-        const presetCode = `app.project.createNewSequenceFromPreset("${escapeForExtendScript(args.name)}", "${escapeForExtendScript(args.preset_path)}");`;
+        // Premiere 26.2.2: createNewSequenceFromPreset is undefined; createNewSequence(name, presetPath) is the live-verified call.
+        const presetCode = `app.project.createNewSequence("${escapeForExtendScript(args.name)}", "${escapeForExtendScript(args.preset_path)}");`;
 
         const script = buildToolScript(`
           ${presetCode}
@@ -961,7 +963,8 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { name: string; preset_path: string }) => {
         const script = buildToolScript(`
-          app.project.createNewSequenceFromPreset("${escapeForExtendScript(args.name)}", "${escapeForExtendScript(args.preset_path)}");
+          // Premiere 26.2.2: createNewSequenceFromPreset is undefined; createNewSequence(name, presetPath) is the live-verified call.
+          app.project.createNewSequence("${escapeForExtendScript(args.name)}", "${escapeForExtendScript(args.preset_path)}");
           var seq = app.project.activeSequence;
           if (!seq) return __error("Failed to create sequence from preset");
           return __result({ created: true, name: seq.name, id: seq.sequenceID });

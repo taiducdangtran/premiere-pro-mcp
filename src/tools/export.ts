@@ -895,7 +895,11 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
     },
 
     manage_proxies: {
-      description: "Create or attach proxies for a project item",
+      description:
+        "Attach (or detach/inspect) a proxy for a project item. " +
+        "IMPORTANT (Premiere 26.x reality, live-probed on 26.2.2): the AME-driven `item.createProxy` and the `app.project.setProxyEnabled`/`isProxyEnabled` toggle were REMOVED in 25.4+. " +
+        "`item.attachProxy` IS still present and works — so the supported automated workflow is: generate the proxy externally (e.g. ffmpeg hardware encoder) then `action='attach'` with its path. " +
+        "Proxy display is then toggled with the Program-monitor 'Toggle Proxies' button in the UI (no API). action='create' is kept only to return a clear 'unavailable' so callers fail fast.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -906,11 +910,12 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
           action: {
             type: "string",
             enum: ["create", "attach", "toggle"],
-            description: "Action to perform on proxies",
+            description:
+              "Action to perform. 'attach' = link an already-generated proxy file (the working path on 26.x). 'create'/'toggle' report unavailable on 26.x (APIs removed).",
           },
           proxy_path: {
             type: "string",
-            description: "Path to proxy file (required for 'attach' action)",
+            description: "Absolute path to the (already-generated) proxy file. Required for 'attach' action.",
           },
         },
         required: ["item_id", "action"],
@@ -923,27 +928,41 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
           var action = "${args.action}";
 
           if (action === "create") {
+            // Live-probed on 26.2.2: item.createProxy is undefined. There is no ExtendScript path
+            // to drive AME proxy generation on 26.x. Generate externally (ffmpeg) then use action='attach'.
             if (typeof item.createProxy !== "function") {
-              return __result({ action: "create", available: false, note: "item.createProxy removed in 25.4. Workaround: use Project Manager UI > Create Proxies." });
+              return __result({
+                action: "create",
+                available: false,
+                note: "item.createProxy was removed in Premiere 25.4+ (undefined on 26.x). Generate the proxy externally (e.g. ffmpeg) and call action='attach' with proxy_path, or use Project panel > Proxy > Create Proxies in the UI."
+              });
             }
             item.createProxy("", 0);
             return __result({ action: "create", item: item.name, status: "Proxy creation started" });
           } else if (action === "attach") {
             ${args.proxy_path
               ? `if (typeof item.attachProxy !== "function") {
-                   return __result({ action: "attach", available: false, note: "item.attachProxy removed in 25.4." });
+                   return __result({ action: "attach", available: false, note: "item.attachProxy unavailable on this Premiere build." });
                  }
-                 item.attachProxy("${escapeForExtendScript(args.proxy_path)}", 0);
-                 return __result({ action: "attach", item: item.name, proxyPath: "${escapeForExtendScript(args.proxy_path)}" });`
+                 var proxyPath = "${escapeForExtendScript(args.proxy_path)}";
+                 var pf = new File(proxyPath);
+                 if (!pf.exists) return __error("Proxy file does not exist: " + proxyPath);
+                 // attachProxy(mediaPath, isHiRes): isHiRes=0 means we are attaching a LOW-res proxy.
+                 item.attachProxy(proxyPath, 0);
+                 var attached = false;
+                 try { attached = item.hasProxy(); } catch (eHp) {}
+                 var resolvedPath = "";
+                 try { resolvedPath = item.getProxyPath(); } catch (eGp) {}
+                 return __result({ action: "attach", item: item.name, proxyPath: proxyPath, hasProxy: attached, resolvedProxyPath: resolvedPath });`
               : `return __error("proxy_path is required for attach action");`
             }
           } else if (action === "toggle") {
-            // 25.4 (Bug #63): app.project.setProxyEnabled removed.
+            // Live-probed on 26.2.2: app.project.setProxyEnabled / isProxyEnabled are undefined (removed in 25.4+).
             if (typeof app.project.setProxyEnabled !== "function" || typeof app.project.isProxyEnabled !== "function") {
               return __result({
                 action: "toggle",
                 available: false,
-                note: "app.project.setProxyEnabled / isProxyEnabled removed in 25.4. Workaround: toggle proxies via Project menu in UI."
+                note: "app.project.setProxyEnabled / isProxyEnabled were removed in 25.4+ (undefined on 26.x). Toggle proxy display via the Program-monitor 'Toggle Proxies' button in the UI."
               });
             }
             app.project.setProxyEnabled(!app.project.isProxyEnabled());
@@ -1132,11 +1151,12 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
 
     auto_create_proxies: {
       description:
-        "Compose tool (v1.2.63 B5-B): scan project items in a bin (or all items) and create proxies for those that need them. " +
-        "Identifies items that are 4K+ resolution or large files. Calls manage_proxies action='create' on each candidate. " +
-        "Deduplicates by media path (same source file in multiple bins is counted/proxied once); `duplicatesSkipped` reports how many repeats were collapsed. " +
-        "Note: item.createProxy API was removed in Premiere 25.4+ — on affected builds, returns a list of items that need proxies with a UI workaround instruction. " +
-        "Useful for getting a report of what needs proxying even when the API is unavailable.",
+        "Compose tool: scan project items in a bin (or all items) and ATTACH proxies to those that need them. " +
+        "Identifies items at/above `min_width` (4K+ by default). " +
+        "Premiere 26.x reality (live-probed 26.2.2): `item.createProxy` (AME-driven generation) was removed in 25.4+, but `item.attachProxy` still works. " +
+        "So this tool does NOT generate proxies — generate them externally first (e.g. ffmpeg hardware encoder, one per source), drop them in `proxy_dir` named `<sourceBasename><proxy_suffix><proxy_ext>`, and this tool auto-attaches each match. " +
+        "Without `proxy_dir` it is a pure scan/report (lists what needs proxying). " +
+        "Deduplicates by media path (same source in multiple bins is attached once); `duplicatesSkipped` reports collapsed repeats.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -1148,21 +1168,47 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
             type: "number",
             description: "Minimum width in pixels to consider as needing a proxy (default 3840 for 4K). Items narrower than this are skipped.",
           },
+          proxy_dir: {
+            type: "string",
+            description:
+              "Folder containing pre-generated proxy files (e.g. ffmpeg output). When provided, each candidate whose proxy file exists is attached via attachProxy. Omit to run as a scan/report only.",
+          },
+          proxy_suffix: {
+            type: "string",
+            description: "Suffix inserted between the source basename and the proxy extension (default '_proxy'). Set '' for none.",
+          },
+          proxy_ext: {
+            type: "string",
+            description: "Proxy file extension including the dot (default '.mov').",
+          },
           dry_run: {
             type: "boolean",
-            description: "If true (default false), report candidates without actually creating proxies.",
+            description: "If true (default false), report candidates and the proxy path that WOULD be attached, without attaching.",
           },
         },
         required: [],
       },
-      handler: async (args: { bin_id?: string; min_width?: number; dry_run?: boolean }) => {
+      handler: async (args: {
+        bin_id?: string;
+        min_width?: number;
+        proxy_dir?: string;
+        proxy_suffix?: string;
+        proxy_ext?: string;
+        dry_run?: boolean;
+      }) => {
         const minWidth = args.min_width ?? 3840;
         const dryRun = args.dry_run === true;
         const binIdArg = args.bin_id ?? "";
+        const proxyDirArg = args.proxy_dir ?? "";
+        const proxySuffix = args.proxy_suffix ?? "_proxy";
+        const proxyExt = args.proxy_ext ?? ".mov";
         const script = buildToolScript(`
           var binId = "${escapeForExtendScript(binIdArg)}";
           var minWidth = ${minWidth};
           var dryRun = ${dryRun};
+          var proxyDir = "${escapeForExtendScript(proxyDirArg)}";
+          var proxySuffix = "${escapeForExtendScript(proxySuffix)}";
+          var proxyExt = "${escapeForExtendScript(proxyExt)}";
 
           var root = app.project.rootItem;
           var startItem = root;
@@ -1200,6 +1246,21 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
             return { w: w, h: h };
           }
 
+          // Derive "<basename without extension>" from a media path (handles / and \\ separators).
+          function baseNameNoExt(p) {
+            var s = String(p).replace(/\\\\/g, "/");
+            var parts = s.split("/");
+            var fn = parts[parts.length - 1];
+            var dot = fn.lastIndexOf(".");
+            return (dot > 0) ? fn.substring(0, dot) : fn;
+          }
+
+          function expectedProxyPath(mp) {
+            if (!proxyDir || !mp) return "";
+            var dir = String(proxyDir).replace(/[\\/\\\\]+$/, "");
+            return dir + "/" + baseNameNoExt(mp) + proxySuffix + proxyExt;
+          }
+
           function scanItem(item) {
             if (!item) return;
             if (item.type === ProjectItemType.CLIP) {
@@ -1213,13 +1274,32 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
                   duplicatesSkipped++;
                 } else {
                   seenPaths[dedupKey] = true;
-                  candidates.push({ name: item.name, width: w, height: h, path: mp });
-                  if (!dryRun) {
-                    if (typeof item.createProxy === "function") {
-                      try { item.createProxy("", 0); processed.push({ name: item.name, status: "proxy_started" }); }
-                      catch(e) { processed.push({ name: item.name, status: "error", error: e.toString() }); }
+                  var proxyPath = expectedProxyPath(mp);
+                  candidates.push({ name: item.name, width: w, height: h, path: mp, expectedProxy: proxyPath });
+
+                  if (!proxyDir) {
+                    // Pure scan/report mode — createProxy is gone on 26.x, so we cannot generate here.
+                    if (!dryRun) {
+                      processed.push({ name: item.name, status: "needs_proxy", note: "Supply proxy_dir (with ffmpeg-generated proxies) to auto-attach, or generate + attach via manage_proxies action='attach'." });
+                    }
+                  } else {
+                    var alreadyHas = false;
+                    try { alreadyHas = item.hasProxy(); } catch (eHas) {}
+                    if (alreadyHas) {
+                      if (!dryRun) processed.push({ name: item.name, status: "already_has_proxy", proxyPath: proxyPath });
                     } else {
-                      processed.push({ name: item.name, status: "api_removed", note: "createProxy removed in 25.4. Use Project menu > Proxies > Create Proxies in UI." });
+                      var pf = new File(proxyPath);
+                      if (!pf.exists) {
+                        if (!dryRun) processed.push({ name: item.name, status: "proxy_missing", expectedProxy: proxyPath });
+                      } else if (!dryRun) {
+                        try {
+                          item.attachProxy(proxyPath, 0); // isHiRes=0 → attaching a low-res proxy
+                          var ok = false; try { ok = item.hasProxy(); } catch (eVer) {}
+                          processed.push({ name: item.name, status: ok ? "attached" : "attach_unverified", proxyPath: proxyPath });
+                        } catch (eAtt) {
+                          processed.push({ name: item.name, status: "attach_error", proxyPath: proxyPath, error: eAtt.toString() });
+                        }
+                      }
                     }
                   }
                 }
@@ -1233,9 +1313,12 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
           scanItem(startItem);
           return __result({
             dryRun: dryRun,
+            mode: proxyDir ? "attach" : "scan",
             candidateCount: candidates.length,
             duplicatesSkipped: duplicatesSkipped,
             minWidthFilter: minWidth,
+            proxyDir: proxyDir,
+            proxyNaming: proxyDir ? ("<basename>" + proxySuffix + proxyExt) : "",
             candidates: candidates,
             processed: dryRun ? [] : processed
           });
