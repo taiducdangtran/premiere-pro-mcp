@@ -397,6 +397,22 @@
 
         <section class="panel">
             <div class="panel-title">
+                <h2>License</h2>
+                <span id="licenseState">Checking…</span>
+            </div>
+            <div class="config-copy">
+                Paste your license key and click Activate. It is saved to
+                <code>~/.premiere-mcp/license.key</code> — reconnect the MCP client (or restart Premiere) to apply it.
+            </div>
+            <label for="licenseKey">License Key</label>
+            <input type="text" id="licenseKey" placeholder="PPMCP-XXXXX-XXXXX-XXXXX-XXXXX" value="" autocomplete="off" spellcheck="false">
+            <div class="button-row">
+                <button class="primary" id="btnActivate">Activate License</button>
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-title">
                 <h2>Status</h2>
                 <span>Live bridge + host checks</span>
             </div>

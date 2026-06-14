@@ -26,6 +26,15 @@
     <h1>TGLT UXP Executor — MCP bridge</h1>
     <div class="row"><span id="bridgeDot" class="dot wait"></span><span id="bridgeText">Idle</span></div>
     <div class="row"><span id="hostDot" class="dot wait"></span><span id="hostText">Checking host…</span></div>
+
+    <div class="row"><span class="muted" id="licState">License: …</span></div>
+    <div class="row">
+      <input id="licKey" type="text" placeholder="PPMCP-XXXXX-XXXXX-XXXXX-XXXXX (shared with CEP)" />
+    </div>
+    <div class="row">
+      <button id="btnActivate">Activate License</button>
+    </div>
+
     <div class="row">
       <input id="dir" type="text" value="/tmp/premiere-mcp-uxp-bridge" />
     </div>

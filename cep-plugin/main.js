@@ -230,6 +230,67 @@ function saveTempDir() {
   try { localStorage.setItem("mcp_bridge_temp_dir", tempDir); } catch (e) {}
 }
 
+// ---- License activation ----
+// Writes the key to ~/.premiere-mcp/license.key — the same file the MCP server
+// reads on startup (see src/license.ts). Mirrors the offline part of
+// `premiere-pro-mcp --activate`; the server validates online itself on next start
+// using the URL baked into the build.
+function licenseDir() { return path.join(os.homedir(), ".premiere-mcp"); }
+function licenseKeyPath() { return path.join(licenseDir(), "license.key"); }
+
+function maskKey(k) {
+  if (!k) return "";
+  return k.length <= 8 ? k : k.slice(0, 4) + "…" + k.slice(-4);
+}
+
+function setLicenseState(text, color) {
+  var el = document.getElementById("licenseState");
+  if (!el) return;
+  el.textContent = text;
+  if (color) el.style.color = color;
+}
+
+function refreshLicenseState() {
+  try {
+    var p = licenseKeyPath();
+    if (fs.existsSync(p)) {
+      var key = (readFile(p) || "").trim();
+      if (key) {
+        setLicenseState("Active · " + maskKey(key), "var(--success)");
+        var input = document.getElementById("licenseKey");
+        if (input && !input.value) input.value = key;
+        return;
+      }
+    }
+    setLicenseState("Not activated", "var(--warn)");
+  } catch (e) {
+    setLicenseState("Unknown", null);
+  }
+}
+
+function saveKeyFile(key) {
+  var dir = licenseDir();
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(licenseKeyPath(), key + "\n", { mode: 0o600 });
+}
+
+function activateLicense() {
+  var input = document.getElementById("licenseKey");
+  var key = input ? input.value.trim() : "";
+  if (!key) {
+    log("Enter a license key first", "err");
+    return;
+  }
+  try {
+    saveKeyFile(key);
+    log("License key saved to " + licenseKeyPath(), "ok");
+    log("Reconnect the MCP client (or restart Premiere) to apply it.", "ok");
+    refreshLicenseState();
+  } catch (e) {
+    log("Could not save license key: " + e.message, "err");
+  }
+}
+
 // ---- Wire UI events (avoids inline-onclick CSP issues in CEP) ----
 function wireEvents() {
   var startBtn = document.getElementById("btnStart");
@@ -237,12 +298,14 @@ function wireEvents() {
   var saveBtn = document.getElementById("btnSave");
   var diagBtn = document.getElementById("btnDiag");
   var clearBtn = document.getElementById("btnClear");
+  var activateBtn = document.getElementById("btnActivate");
 
   if (startBtn) startBtn.addEventListener("click", startBridge);
   if (stopBtn) stopBtn.addEventListener("click", stopBridge);
   if (saveBtn) saveBtn.addEventListener("click", saveTempDir);
   if (diagBtn) diagBtn.addEventListener("click", runDiagnostics);
   if (clearBtn) clearBtn.addEventListener("click", clearLog);
+  if (activateBtn) activateBtn.addEventListener("click", activateLicense);
 }
 
 // ---- Init ----
@@ -260,6 +323,7 @@ function init() {
   } catch (e) {}
 
   wireEvents();
+  refreshLicenseState();
 
   log("MCP Bridge CEP plugin loaded");
   setStatus("waiting", "Ready — click Start Bridge");

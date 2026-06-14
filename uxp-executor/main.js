@@ -116,6 +116,94 @@ async function poll() {
   for (const e of cmds) processOne(folder, e); // fire async; processing-set guards overlap
 }
 
+// ---- License (shared with CEP: writes ~/.premiere-mcp/license.key) ----
+// Same key/file as the CEP bridge and the MCP server (see src/license.ts).
+// Saves the key offline; the server validates online itself on next start.
+// UXP is sandboxed, so we resolve files via localFileSystem (fullAccess).
+async function resolveHomeDir() {
+  // Node-style os module if this UXP build exposes it…
+  try {
+    const os = require("os");
+    if (os && typeof os.homedir === "function") {
+      const h = os.homedir();
+      if (h) return h;
+    }
+  } catch (e) {}
+  // …otherwise derive home from the plugin data folder's native path.
+  try {
+    const data = await lfs.getDataFolder();
+    const p = data && data.nativePath ? data.nativePath : "";
+    let idx = p.indexOf("/Library/"); // macOS: /Users/<u>/Library/…
+    if (idx > 0) return p.slice(0, idx);
+    idx = p.indexOf("\\AppData\\"); // Windows: C:\Users\<u>\AppData\…
+    if (idx > 0) return p.slice(0, idx);
+  } catch (e) {}
+  return null;
+}
+
+function fileUrl(nativePath) {
+  return "file://" + String(nativePath).replace(/\\/g, "/");
+}
+
+async function getLicenseFolder(create) {
+  const home = await resolveHomeDir();
+  if (!home) throw new Error("could not resolve home directory");
+  const homeFolder = await lfs.getEntryWithUrl(fileUrl(home));
+  try {
+    return await homeFolder.getEntry(".premiere-mcp");
+  } catch (e) {
+    if (!create) throw e;
+    return await homeFolder.createFolder(".premiere-mcp");
+  }
+}
+
+function maskKey(k) {
+  if (!k) return "";
+  return k.length <= 8 ? k : k.slice(0, 4) + "…" + k.slice(-4);
+}
+
+function setLicState(text) {
+  const el = document.getElementById("licState");
+  if (el) el.textContent = text;
+}
+
+async function refreshLicenseState() {
+  try {
+    const dir = await getLicenseFolder(false);
+    const file = await dir.getEntry("license.key");
+    const key = (await file.read()).trim();
+    if (key) {
+      setLicState("License: " + maskKey(key));
+      const input = document.getElementById("licKey");
+      if (input && !input.value) input.value = key;
+      return;
+    }
+    setLicState("License: not activated");
+  } catch (e) {
+    setLicState("License: not activated");
+  }
+}
+
+async function saveKeyFile(key) {
+  const dir = await getLicenseFolder(true);
+  const file = await dir.createFile("license.key", { overwrite: true });
+  await file.write(key + "\n");
+}
+
+async function activateLicense() {
+  const input = document.getElementById("licKey");
+  const key = input ? input.value.trim() : "";
+  if (!key) { log("enter a license key first", "err"); return; }
+  try {
+    await saveKeyFile(key);
+    log("license key saved to ~/.premiere-mcp/license.key", "ok");
+    log("reconnect the MCP client (or restart Premiere) to apply it.", "ok");
+    refreshLicenseState();
+  } catch (e) {
+    log("could not save license key: " + (e && e.message ? e.message : e), "err");
+  }
+}
+
 // ---- Controls ----
 function start() {
   if (running) return;
@@ -168,6 +256,8 @@ function init() {
   document.getElementById("btnStart").addEventListener("click", start);
   document.getElementById("btnStop").addEventListener("click", stop);
   document.getElementById("btnClear").addEventListener("click", clearLog);
+  document.getElementById("btnActivate").addEventListener("click", activateLicense);
+  refreshLicenseState();
 
   checkHost();
   setBridge("Ready — click Start", "wait");

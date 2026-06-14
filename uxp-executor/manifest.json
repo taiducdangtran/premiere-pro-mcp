@@ -1,8 +1,8 @@
 {
   "manifestVersion": 5,
   "id": "com.tglt.uxp.executor",
-  "name": "TGLT UXP Executor (MCP bridge)",
-  "version": "1.0.0",
+  "name": "UXP Executor",
+  "version": "1.0.3",
   "main": "index.html",
   "host": [
     { "app": "premierepro", "minVersion": "25.1.0" }
