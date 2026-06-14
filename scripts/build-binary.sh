@@ -49,9 +49,14 @@ TARGET_ARG=()
 # Optional license gate baked at build time (see src/license.ts).
 #   LICENSE_URL=https://ppmcp-license.<acct>.workers.dev LICENSE_ENFORCE=1 build-binary.sh
 # Defaults: no URL, enforcement OFF → the gate is inert (internal builds).
+# LICENSE_CACHE_SECRET signs the local activation cache so it can't be hand-edited
+# to forge a fresh timestamp. For distribution, pass a long random value, e.g.
+#   LICENSE_CACHE_SECRET="$(openssl rand -hex 32)" LICENSE_ENFORCE=1 build-binary.sh
+# (keep it stable across releases, else existing activations re-validate online).
 LIC_DEFINE=(
   --define "__LICENSE_URL__=\"${LICENSE_URL:-}\""
   --define "__LICENSE_ENFORCE__=\"${LICENSE_ENFORCE:-0}\""
+  --define "__LICENSE_CACHE_SECRET__=\"${LICENSE_CACHE_SECRET:-}\""
 )
 
 if [ "${SKIP_OBFUSCATE:-0}" = "1" ]; then

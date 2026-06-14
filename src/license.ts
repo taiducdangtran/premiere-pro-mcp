@@ -16,11 +16,16 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir, hostname, platform, arch } from "node:os";
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { ASSET_ROOT } from "./runtime-paths.js";
 
 declare const __LICENSE_URL__: string | undefined;
 declare const __LICENSE_ENFORCE__: string | undefined;
+// Secret used to HMAC-sign the local activation cache so it can't be hand-edited
+// to forge a fresh `validatedAt`. Baked at build time by scripts/build-binary.sh
+// (`bun --define`); a determined reverse-engineer can still recover it from the
+// binary, but it stops the trivial JSON edit, which is the common bypass.
+declare const __LICENSE_CACHE_SECRET__: string | undefined;
 
 // Activate-once model (like a WordPress license key): once a key validates, the
 // server is NOT contacted again on every startup. We only re-check silently at
@@ -40,6 +45,13 @@ function enforce(): boolean {
 function serverUrl(): string {
   const baked = typeof __LICENSE_URL__ !== "undefined" ? __LICENSE_URL__ : "";
   return (baked || process.env.PPMCP_LICENSE_URL || "").replace(/\/$/, "");
+}
+
+function cacheSecret(): string {
+  const baked = typeof __LICENSE_CACHE_SECRET__ !== "undefined" ? __LICENSE_CACHE_SECRET__ : "";
+  // Fallback keeps internal/dev builds working; distribution builds bake a real
+  // secret. (Enforcement is OFF for internal builds, so cache integrity is moot.)
+  return baked || "ppmcp-cache-secret-dev-default";
 }
 
 function readKeyFile(p: string): string | null {
@@ -69,10 +81,38 @@ function machineId(): string {
     .slice(0, 16);
 }
 
+// The cache is signed over (key, validatedAt, machineId): editing any field by
+// hand invalidates the HMAC, and a cache copied from another machine fails the
+// machineId check. A rejected cache simply forces a fresh online validation
+// (the safe fallback) rather than granting indefinite offline use.
+function signCache(key: string, validatedAt: number, mid: string): string {
+  return createHmac("sha256", cacheSecret()).update(`${key}|${validatedAt}|${mid}`).digest("hex");
+}
+
 function readCache(): { key: string; validatedAt: number } | null {
   try {
     if (!existsSync(CACHE_FILE)) return null;
-    return JSON.parse(readFileSync(CACHE_FILE, "utf8"));
+    const raw = JSON.parse(readFileSync(CACHE_FILE, "utf8")) as {
+      key?: unknown;
+      validatedAt?: unknown;
+      machineId?: unknown;
+      sig?: unknown;
+    };
+    if (
+      typeof raw.key !== "string" ||
+      typeof raw.validatedAt !== "number" ||
+      typeof raw.machineId !== "string" ||
+      typeof raw.sig !== "string"
+    ) {
+      return null; // legacy/unsigned/garbage cache → force re-validation
+    }
+    const mid = machineId();
+    if (raw.machineId !== mid) return null; // bound to this machine
+    const expected = signCache(raw.key, raw.validatedAt, mid);
+    const a = Buffer.from(raw.sig, "hex");
+    const b = Buffer.from(expected, "hex");
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null; // tampered
+    return { key: raw.key, validatedAt: raw.validatedAt };
   } catch {
     return null;
   }
@@ -81,7 +121,10 @@ function readCache(): { key: string; validatedAt: number } | null {
 function writeCache(key: string): void {
   try {
     if (!existsSync(CACHE_DIR)) mkdirSync(CACHE_DIR, { recursive: true, mode: 0o700 });
-    writeFileSync(CACHE_FILE, JSON.stringify({ key, validatedAt: Date.now() }), "utf8");
+    const mid = machineId();
+    const validatedAt = Date.now();
+    const sig = signCache(key, validatedAt, mid);
+    writeFileSync(CACHE_FILE, JSON.stringify({ key, validatedAt, machineId: mid, sig }), { mode: 0o600 });
   } catch {
     /* cache is best-effort */
   }
