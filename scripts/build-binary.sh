@@ -179,6 +179,9 @@ EOF
 
 echo
 echo "=== Done. Contents: ==="
-ls -lhR "$OUT" | head -40
+# `|| true`: head -40 closes the pipe early; on a big tree (e.g. the bundled
+# sidecar's _internal/) ls then dies with SIGPIPE (141), which `set -o pipefail`
+# would turn into a build failure. This listing is cosmetic — never fail on it.
+ls -lhR "$OUT" | head -40 || true
 echo
 echo "Binary size: $(du -h "$OUT/$BIN" | cut -f1)"
