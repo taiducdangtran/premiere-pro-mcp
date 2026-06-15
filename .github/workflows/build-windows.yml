@@ -51,6 +51,10 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
+      - name: Install JS dependencies
+        run: npm ci
+        shell: bash
+
       - name: Install NSIS
         shell: pwsh
         run: |
