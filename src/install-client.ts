@@ -237,33 +237,51 @@ export function registerMcpClient(
 
 export interface SkillInstallResult {
   installed: string[];
-  skillsDir: string;
+  targets: string[];
   sourceDir: string;
 }
 
 /**
+ * Skill dirs to install into. Claude Code (`~/.claude/skills`) always; Antigravity
+ * / Gemini use the SAME SKILL.md format but read `~/.gemini/skills` and (post-
+ * migration) `~/.gemini/config/skills` — so when ~/.gemini exists we target those
+ * too, making the skills auto-available to ANY model run inside Antigravity.
+ */
+function skillTargetDirs(): string[] {
+  const home = homedir();
+  const targets = [join(home, ".claude", "skills")];
+  const gem = join(home, ".gemini");
+  if (existsSync(gem)) {
+    targets.push(join(gem, "skills"));
+    if (existsSync(join(gem, "config"))) targets.push(join(gem, "config", "skills"));
+  }
+  return targets;
+}
+
+/**
  * Copy the video-editing skills bundled beside the binary (`<assetRoot>/skills/`)
- * into the user's Claude skills dir (`~/.claude/skills/<name>/`), so they're ready
- * to use right after install. Only real skill folders (a dir containing SKILL.md)
- * are copied — loose docs and symlinks are skipped. Each bundled skill is replaced
- * on every install (so updates land); any OTHER skills already in the dir are left
- * untouched. No-op when the build shipped no `skills/` folder.
+ * into every skill dir (Claude Code + Antigravity/Gemini if present), so they're
+ * ready to use right after install. Only real skill folders (a dir containing
+ * SKILL.md) are copied — loose docs and symlinks are skipped. Each bundled skill
+ * is replaced on every install (so updates land); any OTHER skills already there
+ * are left untouched. No-op when the build shipped no `skills/` folder.
  */
 export function installSkills(assetRoot: string): SkillInstallResult {
   const sourceDir = join(assetRoot, "skills");
-  const skillsDir = join(homedir(), ".claude", "skills");
-  const installed: string[] = [];
-  if (!existsSync(sourceDir)) return { installed, skillsDir, sourceDir };
+  const targets = skillTargetDirs();
+  const installed = new Set<string>();
+  if (!existsSync(sourceDir)) return { installed: [], targets, sourceDir };
 
   let entries: string[] = [];
   try {
     entries = readdirSync(sourceDir);
   } catch {
-    return { installed, skillsDir, sourceDir };
+    return { installed: [], targets, sourceDir };
   }
 
-  if (!existsSync(skillsDir)) mkdirSync(skillsDir, { recursive: true });
-
+  // Collect valid skill folders once (a dir containing SKILL.md; lstat means a
+  // symlink reports isDirectory()=false, so a self-referential link is skipped).
+  const skills: string[] = [];
   for (const name of entries) {
     const src = join(sourceDir, name);
     let st;
@@ -272,22 +290,29 @@ export function installSkills(assetRoot: string): SkillInstallResult {
     } catch {
       continue;
     }
-    // Real directories only — lstat means a symlink reports isDirectory()=false,
-    // so a stray self-referential symlink can never be followed/copied.
     if (!st.isDirectory()) continue;
     if (!existsSync(join(src, "SKILL.md"))) continue;
+    skills.push(name);
+  }
 
-    const dest = join(skillsDir, name);
+  for (const dir of targets) {
     try {
-      // rm -rf on the dest first: if it's an old copy it's replaced cleanly; if
-      // it's a symlink (e.g. a dev checkout) only the link is removed, never its
-      // target. Then copy the bundled skill in.
-      rmSync(dest, { recursive: true, force: true });
-      cpSync(src, dest, { recursive: true });
-      installed.push(name);
+      if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     } catch {
-      /* best-effort per skill — one bad skill must not abort install */
+      continue;
+    }
+    for (const name of skills) {
+      const dest = join(dir, name);
+      try {
+        // rm -rf the dest first: an old copy is replaced cleanly; a symlink (dev
+        // checkout) loses only the link, never its target. Then copy the skill in.
+        rmSync(dest, { recursive: true, force: true });
+        cpSync(join(sourceDir, name), dest, { recursive: true });
+        installed.add(name);
+      } catch {
+        /* best-effort per skill — one bad skill must not abort install */
+      }
     }
   }
-  return { installed, skillsDir, sourceDir };
+  return { installed: [...installed], targets, sourceDir };
 }

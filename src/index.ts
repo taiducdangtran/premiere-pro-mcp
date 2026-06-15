@@ -125,10 +125,10 @@ if (args.includes("--install")) {
   // they're ready in Claude Code immediately. Best-effort: never fail install.
   let skillsInstalled = 0;
   try {
-    const { installed, skillsDir } = installSkills(projectRoot);
+    const { installed, targets } = installSkills(projectRoot);
     skillsInstalled = installed.length;
     if (installed.length) {
-      console.log(`\n→ Installed ${installed.length} video-editing skills → ${skillsDir}`);
+      console.log(`\n→ Installed ${installed.length} video-editing skills → ${targets.join(", ")}`);
     }
   } catch (e) {
     console.error(`  Skill install skipped: ${e instanceof Error ? e.message : String(e)}`);
