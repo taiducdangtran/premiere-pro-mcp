@@ -5,7 +5,7 @@ import { createServer } from "./server.js";
 import { createDashboard } from "./dashboard.js";
 import { cleanupTempDir, getTempDir } from "./bridge/file-bridge.js";
 import { ASSET_ROOT } from "./runtime-paths.js";
-import { registerMcpClient, hasClaudeCode, hasAntigravity, type McpClient } from "./install-client.js";
+import { registerMcpClient, installSkills, hasClaudeCode, hasAntigravity, type McpClient } from "./install-client.js";
 import { checkLicense, activateLicense } from "./license.js";
 import { execSync } from "child_process";
 import path from "path";
@@ -121,6 +121,19 @@ if (args.includes("--install")) {
     }
   }
 
+  // Step 3 — install the bundled video-editing skills into ~/.claude/skills so
+  // they're ready in Claude Code immediately. Best-effort: never fail install.
+  let skillsInstalled = 0;
+  try {
+    const { installed, skillsDir } = installSkills(projectRoot);
+    skillsInstalled = installed.length;
+    if (installed.length) {
+      console.log(`\n→ Installed ${installed.length} video-editing skills → ${skillsDir}`);
+    }
+  } catch (e) {
+    console.error(`  Skill install skipped: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
   console.log(`
 ✓ Install complete.
 
@@ -129,7 +142,9 @@ Next steps:
   2. FULLY QUIT and reopen ${clients.join(" + ")} — don't just close the window;
      quit from the system tray / menu so it reloads its config (the app rewrites
      config on exit, so a half-closed app can clobber what was just installed).
-     The server appears as "premiere-pro".
+     The server appears as "premiere-pro".${skillsInstalled ? `
+  3. ${skillsInstalled} video-editing skills are installed — in Claude Code type
+     /tglt-video-editing to start.` : ""}
 `);
   process.exit(0);
 }

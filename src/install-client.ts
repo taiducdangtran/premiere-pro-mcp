@@ -12,6 +12,9 @@ import {
   mkdirSync,
   copyFileSync,
   readdirSync,
+  cpSync,
+  rmSync,
+  lstatSync,
 } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
@@ -230,4 +233,61 @@ export function registerMcpClient(
 ): RegisterResult[] {
   const entry = serverEntry(client, binPath);
   return clientConfigPaths(client).map((p) => registerOne(p, entry));
+}
+
+export interface SkillInstallResult {
+  installed: string[];
+  skillsDir: string;
+  sourceDir: string;
+}
+
+/**
+ * Copy the video-editing skills bundled beside the binary (`<assetRoot>/skills/`)
+ * into the user's Claude skills dir (`~/.claude/skills/<name>/`), so they're ready
+ * to use right after install. Only real skill folders (a dir containing SKILL.md)
+ * are copied — loose docs and symlinks are skipped. Each bundled skill is replaced
+ * on every install (so updates land); any OTHER skills already in the dir are left
+ * untouched. No-op when the build shipped no `skills/` folder.
+ */
+export function installSkills(assetRoot: string): SkillInstallResult {
+  const sourceDir = join(assetRoot, "skills");
+  const skillsDir = join(homedir(), ".claude", "skills");
+  const installed: string[] = [];
+  if (!existsSync(sourceDir)) return { installed, skillsDir, sourceDir };
+
+  let entries: string[] = [];
+  try {
+    entries = readdirSync(sourceDir);
+  } catch {
+    return { installed, skillsDir, sourceDir };
+  }
+
+  if (!existsSync(skillsDir)) mkdirSync(skillsDir, { recursive: true });
+
+  for (const name of entries) {
+    const src = join(sourceDir, name);
+    let st;
+    try {
+      st = lstatSync(src);
+    } catch {
+      continue;
+    }
+    // Real directories only — lstat means a symlink reports isDirectory()=false,
+    // so a stray self-referential symlink can never be followed/copied.
+    if (!st.isDirectory()) continue;
+    if (!existsSync(join(src, "SKILL.md"))) continue;
+
+    const dest = join(skillsDir, name);
+    try {
+      // rm -rf on the dest first: if it's an old copy it's replaced cleanly; if
+      // it's a symlink (e.g. a dev checkout) only the link is removed, never its
+      // target. Then copy the bundled skill in.
+      rmSync(dest, { recursive: true, force: true });
+      cpSync(src, dest, { recursive: true });
+      installed.push(name);
+    } catch {
+      /* best-effort per skill — one bad skill must not abort install */
+    }
+  }
+  return { installed, skillsDir, sourceDir };
 }
