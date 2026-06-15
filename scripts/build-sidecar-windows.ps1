@@ -28,12 +28,16 @@ Write-Host "=== Freezing sidecar -> $Out\premiere-sidecar (windows-x64) ==="
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 
+# work/spec dirs MUST sit on the same drive as the repo. On GitHub's Windows
+# runner the checkout is on D: but $env:TEMP is on C:, and PyInstaller's relpath
+# across drives throws "path is on mount 'D:', start on mount 'C:'". Keep them
+# under $RepoRoot\build\ (gitignored) so it works on CI and local builds alike.
 & "$Venv\Scripts\pyinstaller.exe" `
     --onedir --noconfirm --clean `
     --name premiere-sidecar `
     --distpath $Out `
-    --workpath "$env:TEMP\sidecar-build\work" `
-    --specpath "$env:TEMP\sidecar-build" `
+    --workpath "$RepoRoot\build\sidecar-work" `
+    --specpath "$RepoRoot\build\sidecar-spec" `
     --paths sidecar `
     --collect-all faster_whisper `
     --collect-all ctranslate2 `
