@@ -20,6 +20,14 @@
 !ifndef OUTFILE
   !define OUTFILE "PremierePro-MCP-windows-x64-Setup.exe"
 !endif
+; Fully-formed File globs with the host-native separator (set by build-exe.sh).
+; Fallback to forward slashes for a direct macOS makensis invocation.
+!ifndef SRCALL
+  !define SRCALL "${SRCDIR}/*"
+!endif
+!ifndef SRCCEP
+  !define SRCCEP "${SRCDIR}/cep-plugin/*"
+!endif
 
 !define APPNAME   "PremierePro-MCP"
 !define PUBLISHER "TGLT"
@@ -50,15 +58,15 @@ SetCompressor /SOLID lzma
 
 Section "Install"
   ; --- 1. App files into the per-user programs dir -------------------------
-  ; Source paths use '/' — makensis reads them off the host FS (macOS) at
-  ; compile time, where '\' is not a separator.
+  ; Globs are pre-built by build-exe.sh with the host-native separator (see
+  ; SRCALL/SRCCEP) so this works under both Windows and macOS makensis.
   SetOutPath "$INSTDIR"
-  File /r /x ".DS_Store" "${SRCDIR}/*"
+  File /r /x ".DS_Store" "${SRCALL}"
 
   ; --- 2. CEP bridge plugin into the Adobe extensions dir ------------------
   RMDir /r "${CEPDIR}"
   SetOutPath "${CEPDIR}"
-  File /r /x ".DS_Store" "${SRCDIR}/cep-plugin/*"
+  File /r /x ".DS_Store" "${SRCCEP}"
 
   ; --- 3. Enable PlayerDebugMode (REG_SZ "1") for CSXS 8..16 ---------------
   WriteRegStr HKCU "Software\Adobe\CSXS.8"  "PlayerDebugMode" "1"
