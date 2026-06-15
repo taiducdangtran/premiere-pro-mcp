@@ -58,6 +58,10 @@ SetCompressor /SOLID lzma
 
 Section "Install"
   ; --- 1. App files into the per-user programs dir -------------------------
+  ; Wipe any previous install in this dir first so the new version fully
+  ; replaces it (no stale files from older versions). User data lives in
+  ; ~/.premiere-mcp, not here, so this is safe.
+  RMDir /r "$INSTDIR"
   ; Globs are pre-built by build-exe.sh with the host-native separator (see
   ; SRCALL/SRCCEP) so this works under both Windows and macOS makensis.
   SetOutPath "$INSTDIR"

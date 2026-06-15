@@ -5,7 +5,7 @@ import { createServer } from "./server.js";
 import { createDashboard } from "./dashboard.js";
 import { cleanupTempDir, getTempDir } from "./bridge/file-bridge.js";
 import { ASSET_ROOT } from "./runtime-paths.js";
-import { registerMcpClient, installSkills, hasClaudeCode, hasAntigravity, type McpClient } from "./install-client.js";
+import { registerMcpClient, installSkills, cleanStaleUxpPanels, hasClaudeCode, hasAntigravity, type McpClient } from "./install-client.js";
 import { checkLicense, activateLicense } from "./license.js";
 import { execSync } from "child_process";
 import path from "path";
@@ -132,6 +132,17 @@ if (args.includes("--install")) {
     }
   } catch (e) {
     console.error(`  Skill install skipped: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  // Step 4 — remove stale UXP panel version folders so Premiere shows only the
+  // newest (leftover ..._<ver> dirs appear as duplicate panels). Best-effort.
+  try {
+    const removed = cleanStaleUxpPanels();
+    if (removed.length) {
+      console.log(`\n→ Removed ${removed.length} stale UXP panel version(s): ${removed.join(", ")}`);
+    }
+  } catch {
+    /* best-effort */
   }
 
   console.log(`

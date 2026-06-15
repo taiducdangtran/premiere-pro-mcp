@@ -94,6 +94,17 @@ exit 0
 POSTINSTALL
   chmod +x "$scripts/postinstall"
 
+  # preinstall: wipe any previous install so the new version fully replaces it
+  # (removes stale files from older versions). Fixed path; user data lives in
+  # ~/.premiere-mcp (untouched). Runs as root before the payload is laid down.
+  cat > "$scripts/preinstall" <<'PREINSTALL'
+#!/bin/bash
+APP="/Applications/PremierePro-MCP"
+[ -d "$APP" ] && /bin/rm -rf "$APP"
+exit 0
+PREINSTALL
+  chmod +x "$scripts/preinstall"
+
   local component="$work/component.pkg"
   pkgbuild \
     --root "$root" \

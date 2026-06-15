@@ -316,3 +316,49 @@ export function installSkills(assetRoot: string): SkillInstallResult {
   }
   return { installed: [...installed], targets, sourceDir };
 }
+
+/**
+ * Remove stale UXP Executor panel folders so only the newest stays — Premiere
+ * loads EVERY version folder under UXP/.../External, so leftover `..._<ver>`
+ * dirs from older installs show up as DUPLICATE panels. We keep the highest
+ * version and delete the rest. Best-effort; returns the folders removed.
+ */
+export function cleanStaleUxpPanels(): string[] {
+  const home = homedir();
+  const base =
+    process.platform === "win32"
+      ? join(process.env.APPDATA || join(home, "AppData", "Roaming"), "Adobe", "UXP", "Plugins", "External")
+      : join(home, "Library", "Application Support", "Adobe", "UXP", "Plugins", "External");
+  const removed: string[] = [];
+  if (!existsSync(base)) return removed;
+
+  let entries: string[] = [];
+  try {
+    entries = readdirSync(base);
+  } catch {
+    return removed;
+  }
+  const ours = entries.filter((e) => e.startsWith("com.tglt.uxp.executor"));
+  if (ours.length <= 1) return removed;
+
+  // Sort by the trailing _X.Y.Z version; keep the highest, drop the rest.
+  const ver = (s: string): [number, number, number] => {
+    const m = s.match(/_(\d+)\.(\d+)\.(\d+)$/);
+    return m ? [+m[1], +m[2], +m[3]] : [0, 0, 0];
+  };
+  const sorted = ours.slice().sort((a, b) => {
+    const A = ver(a), B = ver(b);
+    return A[0] - B[0] || A[1] - B[1] || A[2] - B[2];
+  });
+  const keep = sorted[sorted.length - 1];
+  for (const e of ours) {
+    if (e === keep) continue;
+    try {
+      rmSync(join(base, e), { recursive: true, force: true });
+      removed.push(e);
+    } catch {
+      /* best-effort */
+    }
+  }
+  return removed;
+}
