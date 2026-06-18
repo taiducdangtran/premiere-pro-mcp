@@ -115,6 +115,28 @@ export async function setExpiry(
   return { ...found, expires_at: expiresAt };
 }
 
+// Patch any subset of mutable license fields. `key` (primary id) and
+// `issued_at` are never editable; `revoked` has its own set/unset path.
+export async function updateLicense(
+  db: D1Database,
+  key: string,
+  fields: { email?: string; product?: Product; plan?: string; note?: string | null; expiresAt?: string | null },
+): Promise<LicenseRow | null> {
+  const found = await getLicense(db, key);
+  if (!found) return null;
+  const sets: string[] = [];
+  const binds: unknown[] = [];
+  if (fields.email !== undefined) { sets.push("email = ?"); binds.push(fields.email); }
+  if (fields.product !== undefined) { sets.push("product = ?"); binds.push(fields.product); }
+  if (fields.plan !== undefined) { sets.push("plan = ?"); binds.push(fields.plan); }
+  if (fields.note !== undefined) { sets.push("note = ?"); binds.push(fields.note); }
+  if (fields.expiresAt !== undefined) { sets.push("expires_at = ?"); binds.push(fields.expiresAt); }
+  if (!sets.length) return found;
+  binds.push(key);
+  await db.prepare(`UPDATE licenses SET ${sets.join(", ")} WHERE key = ?`).bind(...binds).run();
+  return (await getLicense(db, key)) ?? found;
+}
+
 export async function getLicense(db: D1Database, key: string): Promise<LicenseRow | null> {
   return db.prepare(`SELECT * FROM licenses WHERE key = ?`).bind(key).first<LicenseRow>();
 }

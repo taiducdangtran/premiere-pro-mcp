@@ -17,6 +17,8 @@
 //   POST /admin/set-expiry { key, expiresAt|days } → { ok, key, expiresAt }
 //        expiresAt: ISO8601/date string, or null/"" = ∞ (perpetual)
 //        days: number → expiry = now + days (days<=0 → ∞); takes priority over expiresAt
+//   POST /admin/update  { key, email?, product?, plan?, note?, expiresAt?|days? } → { ok, license }
+//        patches any subset of mutable fields (key/issued_at immutable)
 //   POST /admin/migrate                           → copy legacy KV keys into D1 (product=premiere)
 //
 // Storage: D1 (binding DB). Legacy KV (binding LICENSES) kept only for /admin/migrate.
@@ -187,6 +189,44 @@ export default {
         }
         const out = await db.setExpiry(env.DB, key, expiresAt);
         return out ? json({ ok: true, key: out.key, expiresAt }) : json({ error: "unknown key" }, 404);
+      }
+
+      if (pathname === "/admin/update" && req.method === "POST") {
+        const body = await readBody(req);
+        const key = str(body.key);
+        if (!key) return json({ error: "key required" }, 400);
+        const fields: {
+          email?: string; product?: Product; plan?: string;
+          note?: string | null; expiresAt?: string | null;
+        } = {};
+        if (body.email !== undefined) {
+          const email = str(body.email).trim();
+          if (!email) return json({ error: "email cannot be empty" }, 400);
+          fields.email = email;
+        }
+        if (body.product !== undefined) {
+          const p = str(body.product) as Product;
+          if (!db.PRODUCTS.includes(p)) {
+            return json({ error: `product must be one of ${db.PRODUCTS.join(", ")}` }, 400);
+          }
+          fields.product = p;
+        }
+        if (body.plan !== undefined) fields.plan = str(body.plan).trim() || "standard";
+        if (body.note !== undefined) fields.note = str(body.note).trim() || null;
+        // Expiry: same resolution as /admin/set-expiry (days wins over expiresAt).
+        if (typeof body.days === "number") {
+          fields.expiresAt = body.days > 0 ? new Date(Date.now() + body.days * 86400000).toISOString() : null;
+        } else if (body.expiresAt !== undefined) {
+          if (body.expiresAt === null || str(body.expiresAt) === "") {
+            fields.expiresAt = null;
+          } else {
+            const t = Date.parse(str(body.expiresAt));
+            if (Number.isNaN(t)) return json({ error: "invalid expiresAt (need ISO date or null)" }, 400);
+            fields.expiresAt = new Date(t).toISOString();
+          }
+        }
+        const out = await db.updateLicense(env.DB, key, fields);
+        return out ? json({ ok: true, license: out }) : json({ error: "unknown key" }, 404);
       }
 
       if (pathname === "/admin/migrate" && req.method === "POST") {

@@ -52,11 +52,12 @@ export const ADMIN_HTML = `<!doctype html>
   .hidden{ display:none; }
   .muted{ color:var(--muted); }
   .right{ text-align:right; }
-  .lnk{ background:none; border:0; color:var(--accent); padding:0 0 0 6px; font-weight:600; font-size:12px; cursor:pointer; }
-  .expedit{ display:inline-flex; flex-direction:column; gap:4px; min-width:160px; }
-  .exprow{ display:flex; gap:4px; flex-wrap:wrap; }
-  .expinput{ padding:4px 6px; }
   button.mini{ padding:3px 8px; font-size:11px; font-weight:500; }
+  .modal{ position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; z-index:50; padding:16px; }
+  .modal.hidden{ display:none; }
+  .modal-card{ background:var(--card); border-radius:12px; padding:20px 22px; width:min(480px,94vw); max-height:92vh; overflow:auto; box-shadow:0 12px 48px rgba(0,0,0,.25); }
+  .modal-card h3{ margin:0 0 10px; font-size:16px; }
+  .modal-card label{ margin-top:8px; }
   td.note{ max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); }
   /* Balanced licenses table: short columns never wrap; identity columns ellipsis. */
   #licTable th{ white-space:nowrap; }
@@ -167,6 +168,40 @@ export const ADMIN_HTML = `<!doctype html>
       </div>
     </div>
   </div>
+  <!-- EDIT MODAL (sửa toàn bộ thông tin key) -->
+  <div id="editModal" class="modal hidden">
+    <div class="modal-card">
+      <h3>Sửa license</h3>
+      <div class="mono muted" id="eKey" style="margin-bottom:10px; font-size:12px"></div>
+      <label>Email khách</label>
+      <input id="eEmail" type="email" placeholder="khach@x.com" style="width:100%">
+      <div class="row" style="margin-top:8px">
+        <div style="flex:1 1 180px"><label>Sản phẩm</label>
+          <select id="eProduct" style="width:100%">
+            <option value="premiere">Premiere Pro</option>
+            <option value="ae">After Effects</option>
+            <option value="all">Cả hai (all)</option>
+          </select>
+        </div>
+        <div><label>Plan</label><input id="ePlan" style="width:110px"></div>
+      </div>
+      <label style="margin-top:8px">Hết hạn</label>
+      <div class="row" style="align-items:center; gap:6px">
+        <input id="eExp" type="date" style="width:auto">
+        <button class="ghost mini" data-eqadd="30">+30n</button>
+        <button class="ghost mini" data-eqadd="90">+90n</button>
+        <button class="ghost mini" data-eqadd="365">+1 năm</button>
+        <button class="ghost mini" id="eInf">∞ vĩnh viễn</button>
+      </div>
+      <div class="muted" id="eExpHint" style="font-size:11px; margin-top:4px"></div>
+      <label style="margin-top:8px">Ghi chú</label>
+      <input id="eNote" placeholder="vd: tên khách / mục đích" style="width:100%">
+      <div class="row" style="justify-content:flex-end; margin-top:16px; gap:8px">
+        <button class="ghost" id="eCancel">Huỷ</button>
+        <button id="eSave">Lưu thay đổi</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -272,6 +307,7 @@ async function loadList(){
     const q = encodeURIComponent($('#fQ').value.trim());
     const d = await api('/admin/list?product='+p+'&status='+st+'&q='+q);
     setStatus('');
+    LAST_KEYS = d.keys || [];
     $('#licCount').textContent = d.count+' key';
     const tb = $('#licTable').querySelector('tbody');
     if(!d.keys.length){ tb.innerHTML='<tr><td colspan="9" class="muted">Không có key nào.</td></tr>'; return; }
@@ -286,75 +322,76 @@ async function loadList(){
         '<td class="email" title="'+esc(l.email)+'">'+esc(l.email)+'</td>'+
         '<td class="note" title="'+esc(l.note||'')+'">'+esc(l.note||'')+'</td>'+
         '<td>'+esc(l.plan)+'</td>'+
-        '<td class="exp">'+fmtDate(l.expires_at)+'<button class="lnk" data-editexp="'+esc(l.key)+'" data-exp="'+esc(l.expires_at||'')+'">Sửa</button></td>'+
+        '<td class="exp">'+fmtDate(l.expires_at)+'</td>'+
         '<td class="right">'+(l.devices||0)+'</td>'+
         '<td class="s-'+cls+'">'+label+'</td>'+
-        '<td class="right">'+act+'</td></tr>';
+        '<td class="right" style="white-space:nowrap"><button class="ghost mini" data-edit="'+esc(l.key)+'">Sửa</button> '+act+'</td></tr>';
     }).join('');
   }catch(e){}
 }
 $('#listBtn').onclick = loadList;
 $('#fQ').addEventListener('keydown', e=>{ if(e.key==='Enter') loadList(); });
 
-// ---- inline expiry editor ----
-let CUR_EXP = ''; // ISO of the row currently being edited (for relative quick-add)
-function expEditorHTML(key, iso){
-  const d = iso ? new Date(iso).toISOString().slice(0,10) : '';
-  return '<div class="expedit">'+
-    '<input type="date" class="expinput" value="'+esc(d)+'">'+
-    '<div class="exprow">'+
-      '<button class="ghost mini" data-quick="30" data-k="'+esc(key)+'">+30n</button>'+
-      '<button class="ghost mini" data-quick="90" data-k="'+esc(key)+'">+90n</button>'+
-      '<button class="ghost mini" data-quick="365" data-k="'+esc(key)+'">+1 năm</button>'+
-    '</div>'+
-    '<div class="exprow">'+
-      '<button class="mini" data-saveexp="'+esc(key)+'">Lưu</button>'+
-      '<button class="ghost mini" data-infexp="'+esc(key)+'">∞ vĩnh viễn</button>'+
-      '<button class="ghost mini" data-cancelexp="1">Huỷ</button>'+
-    '</div></div>';
+// ---- full edit modal (email / product / plan / note / expiry) ----
+let LAST_KEYS = [];      // last loaded rows, so the modal can prefill from the key
+let EDIT_INF = false;    // current expiry choice in the modal is "∞ perpetual"
+function expHint(){ $('#eExpHint').textContent = EDIT_INF ? 'Vĩnh viễn (∞) — không hết hạn' : ''; }
+function openEdit(key){
+  const l = LAST_KEYS.find(x=>x.key===key);
+  if(!l){ setStatus('Không tìm thấy key, tải lại danh sách.', true); return; }
+  $('#eKey').textContent = l.key;
+  $('#eEmail').value = l.email||'';
+  $('#eProduct').value = l.product||'all';
+  $('#ePlan').value = l.plan||'';
+  $('#eNote').value = l.note||'';
+  EDIT_INF = !l.expires_at;
+  $('#eExp').value = l.expires_at ? new Date(l.expires_at).toISOString().slice(0,10) : '';
+  expHint();
+  $('#editModal').classList.remove('hidden');
+  $('#eEmail').focus();
 }
-async function saveExpiry(key, expiresAt){
+function closeEdit(){ $('#editModal').classList.add('hidden'); }
+$('#eInf').onclick = ()=>{ EDIT_INF=true; $('#eExp').value=''; expHint(); };
+$('#eExp').addEventListener('input', ()=>{ EDIT_INF=false; expHint(); });
+document.querySelectorAll('[data-eqadd]').forEach(b=>{
+  b.onclick = ()=>{
+    EDIT_INF=false;
+    const cur = $('#eExp').value ? new Date($('#eExp').value+'T00:00:00Z').getTime() : 0;
+    const base = cur && cur > Date.now() ? cur : Date.now();
+    $('#eExp').value = new Date(base + parseInt(b.dataset.eqadd,10)*86400000).toISOString().slice(0,10);
+    expHint();
+  };
+});
+$('#eCancel').onclick = closeEdit;
+$('#editModal').addEventListener('click', (e)=>{ if(e.target.id==='editModal') closeEdit(); });
+document.addEventListener('keydown', (e)=>{ if(e.key==='Escape' && !$('#editModal').classList.contains('hidden')) closeEdit(); });
+$('#eSave').onclick = async ()=>{
+  const email = $('#eEmail').value.trim();
+  if(!email){ setStatus('Email không được để trống', true); return; }
+  const body = {
+    key: $('#eKey').textContent,
+    email,
+    product: $('#eProduct').value,
+    plan: $('#ePlan').value.trim()||'standard',
+    note: $('#eNote').value.trim(),
+    // End-of-day UTC so the key stays valid through the whole chosen date.
+    expiresAt: EDIT_INF ? null : ($('#eExp').value ? $('#eExp').value+'T23:59:59.999Z' : null)
+  };
   try{
-    await api('/admin/set-expiry',{method:'POST',body:JSON.stringify({key, expiresAt})});
-    setStatus('Đã cập nhật hạn dùng.');
-    loadList();
+    await api('/admin/update',{method:'POST',body:JSON.stringify(body)});
+    setStatus('Đã lưu thay đổi cho '+body.key+'.');
+    closeEdit(); loadList();
   }catch(e){}
-}
+};
 
 $('#licTable').addEventListener('click', async (e)=>{
   const t = e.target;
+  const edit = t.getAttribute('data-edit');
+  if(edit){ openEdit(edit); return; }
   const rev = t.getAttribute('data-revoke');
-  const unrev = t.getAttribute('data-unrevoke');
   if(rev){ if(!confirm('Thu hồi key này?')) return; await api('/admin/revoke',{method:'POST',body:JSON.stringify({key:rev})}); loadList(); return; }
+  const unrev = t.getAttribute('data-unrevoke');
   if(unrev){ await api('/admin/unrevoke',{method:'POST',body:JSON.stringify({key:unrev})}); loadList(); return; }
-
-  const editk = t.getAttribute('data-editexp');
-  if(editk!=null){
-    CUR_EXP = t.getAttribute('data-exp') || '';
-    const cell = t.closest('td');
-    cell.innerHTML = expEditorHTML(editk, CUR_EXP);
-    const inp = cell.querySelector('.expinput'); if(inp) inp.focus();
-    return;
-  }
-  if(t.getAttribute('data-cancelexp')!=null){ loadList(); return; }
-  const quick = t.getAttribute('data-quick');
-  if(quick!=null){
-    const inp = t.closest('td').querySelector('.expinput');
-    const base = CUR_EXP && new Date(CUR_EXP).getTime() > Date.now() ? new Date(CUR_EXP).getTime() : Date.now();
-    inp.value = new Date(base + parseInt(quick,10)*86400000).toISOString().slice(0,10);
-    return;
-  }
-  const infk = t.getAttribute('data-infexp');
-  if(infk!=null){ if(!confirm('Đặt key này thành VĨNH VIỄN (không hết hạn)?')) return; await saveExpiry(infk, null); return; }
-  const savek = t.getAttribute('data-saveexp');
-  if(savek!=null){
-    const inp = t.closest('td').querySelector('.expinput');
-    const v = inp && inp.value;
-    if(!v){ setStatus('Chọn ngày, hoặc bấm "∞ vĩnh viễn".', true); return; }
-    // End-of-day UTC so the key stays valid through the whole chosen date.
-    await saveExpiry(savek, v+'T23:59:59.999Z');
-    return;
-  }
 });
 
 $('#issueBtn').onclick = async ()=>{
