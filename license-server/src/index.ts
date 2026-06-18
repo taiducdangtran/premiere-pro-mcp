@@ -14,6 +14,9 @@
 //   POST /admin/issue   { email, product, plan?, days?, note? } → { ...license }
 //   POST /admin/revoke  { key }                   → { ok }
 //   POST /admin/unrevoke{ key }                   → { ok }
+//   POST /admin/set-expiry { key, expiresAt|days } → { ok, key, expiresAt }
+//        expiresAt: ISO8601/date string, or null/"" = ∞ (perpetual)
+//        days: number → expiry = now + days (days<=0 → ∞); takes priority over expiresAt
 //   POST /admin/migrate                           → copy legacy KV keys into D1 (product=premiere)
 //
 // Storage: D1 (binding DB). Legacy KV (binding LICENSES) kept only for /admin/migrate.
@@ -163,6 +166,27 @@ export default {
         const body = await readBody(req);
         const out = await db.setRevoked(env.DB, str(body.key), false);
         return out ? json({ ok: true, key: out.key, revoked: false }) : json({ error: "unknown key" }, 404);
+      }
+
+      if (pathname === "/admin/set-expiry" && req.method === "POST") {
+        const body = await readBody(req);
+        const key = str(body.key);
+        if (!key) return json({ error: "key required" }, 400);
+        // Resolve the new expiry from several convenient inputs:
+        //   days (number) → relative to now (days<=0 means ∞)
+        //   expiresAt: null/"" → ∞; otherwise a parseable ISO/date string
+        let expiresAt: string | null;
+        if (typeof body.days === "number") {
+          expiresAt = body.days > 0 ? new Date(Date.now() + body.days * 86400000).toISOString() : null;
+        } else if (body.expiresAt === null || str(body.expiresAt) === "") {
+          expiresAt = null;
+        } else {
+          const t = Date.parse(str(body.expiresAt));
+          if (Number.isNaN(t)) return json({ error: "invalid expiresAt (need ISO date or null)" }, 400);
+          expiresAt = new Date(t).toISOString();
+        }
+        const out = await db.setExpiry(env.DB, key, expiresAt);
+        return out ? json({ ok: true, key: out.key, expiresAt }) : json({ error: "unknown key" }, 404);
       }
 
       if (pathname === "/admin/migrate" && req.method === "POST") {

@@ -103,6 +103,18 @@ export async function setRevoked(
   return { ...found, revoked: revoked ? 1 : 0 };
 }
 
+// Set the absolute expiry (ISO8601 UTC string) or NULL for perpetual (∞).
+export async function setExpiry(
+  db: D1Database,
+  key: string,
+  expiresAt: string | null,
+): Promise<LicenseRow | null> {
+  const found = await getLicense(db, key);
+  if (!found) return null;
+  await db.prepare(`UPDATE licenses SET expires_at = ? WHERE key = ?`).bind(expiresAt, key).run();
+  return { ...found, expires_at: expiresAt };
+}
+
 export async function getLicense(db: D1Database, key: string): Promise<LicenseRow | null> {
   return db.prepare(`SELECT * FROM licenses WHERE key = ?`).bind(key).first<LicenseRow>();
 }

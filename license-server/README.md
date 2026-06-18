@@ -26,6 +26,7 @@ search keys from the web CMS at `/admin`.
 | `GET /admin/devices?key=` | Bearer | devices seen for a key |
 | `POST /admin/issue` `{email, product, plan?, days?, note?}` | Bearer | create a key |
 | `POST /admin/revoke` `{key}` / `POST /admin/unrevoke` `{key}` | Bearer | revoke / restore |
+| `POST /admin/set-expiry` `{key, expiresAt\|days}` | Bearer | edit expiry — ISO date / `null`=∞, or `days` from now |
 | `POST /admin/migrate` | Bearer | one-time copy of legacy KV keys → D1 |
 
 `product` is one of `premiere`, `ae`, or `all` (a key that unlocks both).
