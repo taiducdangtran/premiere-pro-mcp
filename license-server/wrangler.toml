@@ -1,4 +1,4 @@
-name = "ppmcp-license"
+name = "license"
 main = "src/index.ts"
 compatibility_date = "2024-11-01"
 # account_id intentionally not committed (public repo). If you have >1 CF account,
@@ -19,6 +19,8 @@ database_id = "777a2b66-7d57-4be2-b0ca-b35da55d589c"
 # no-op (env.LICENSES undefined → returns zeros). To re-enable migration from a
 # KV namespace, re-add a [[kv_namespaces]] block binding = "LICENSES".
 
-# ADMIN_TOKEN is a SECRET, never put it here. Set it with:
-#   wrangler secret put ADMIN_TOKEN
-# For local dev it is read from .dev.vars (gitignored).
+# ADMIN_USER / ADMIN_PASS are SECRETS (the only admin credential — login at "/").
+# Never put them here. Set them with:
+#   wrangler secret put ADMIN_USER
+#   wrangler secret put ADMIN_PASS
+# For local dev they are read from .dev.vars (gitignored).

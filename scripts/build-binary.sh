@@ -47,7 +47,7 @@ TARGET_ARG=()
 [ -n "${BUN_TARGET:-}" ] && TARGET_ARG=(--target "$BUN_TARGET")
 
 # Optional license gate baked at build time (see src/license.ts).
-#   LICENSE_URL=https://ppmcp-license.<acct>.workers.dev LICENSE_ENFORCE=1 build-binary.sh
+#   LICENSE_URL=https://license.<acct>.workers.dev LICENSE_ENFORCE=1 build-binary.sh
 # Defaults: no URL, enforcement OFF → the gate is inert (internal builds).
 # LICENSE_CACHE_SECRET signs the local activation cache so it can't be hand-edited
 # to forge a fresh timestamp. It MUST stay stable across releases (changing it

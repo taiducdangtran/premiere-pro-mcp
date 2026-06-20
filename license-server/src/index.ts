@@ -5,7 +5,7 @@
 //   GET  /health
 //   POST /validate  { key, machineId?, product? } → { valid, plan?, product?, expiresAt?, reason? }
 //
-// Admin (Bearer ADMIN_TOKEN):
+// Admin (Bearer session token from POST /admin/login):
 //   GET  /admin                                   → CMS web panel (HTML)
 //   GET  /admin/stats                             → dashboard counts
 //   GET  /admin/list?product=&q=&status=          → licenses (filtered)
@@ -33,9 +33,16 @@ const SESSION_TTL_MS = 7 * 86400000; // 7 days
 export interface Env {
   DB: D1Database;
   LICENSES?: KV; // legacy KV, optional — only for migration
-  ADMIN_TOKEN: string; // signs sessions + raw fallback for curl/scripts
-  ADMIN_USER?: string; // CMS login account
+  ADMIN_USER?: string; // CMS login account — the ONLY admin credential
   ADMIN_PASS?: string;
+}
+
+// Session-signing key, derived from the account secrets (no separate ADMIN_TOKEN).
+// Only someone who knows ADMIN_PASS can forge a token — and they could just log
+// in anyway, so this is no weaker than the login itself. Changing the password
+// invalidates all outstanding sessions, which is the desired behaviour.
+function sessionSecret(env: Env): string {
+  return `${env.ADMIN_USER || ""}:${env.ADMIN_PASS || ""}`;
 }
 
 function json(data: unknown, status = 200): Response {
@@ -53,13 +60,13 @@ async function readBody(req: Request): Promise<Record<string, unknown>> {
   }
 }
 
-// Accept EITHER a valid login session (CMS account) OR the raw ADMIN_TOKEN
-// (curl/scripts/migrate). Both ride in the Authorization: Bearer header.
+// Admin auth = a valid login session only (from POST /admin/login). The session
+// token rides in the Authorization: Bearer header. With no account configured
+// (ADMIN_USER/ADMIN_PASS unset) no token can verify → admin is locked (fail-closed).
 async function isAdmin(req: Request, env: Env): Promise<boolean> {
   const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-  if (!token) return false;
-  if (env.ADMIN_TOKEN && timingSafeEqual(token, env.ADMIN_TOKEN)) return true;
-  return (await verifySession(env.ADMIN_TOKEN, token)) !== null;
+  if (!token || !env.ADMIN_USER || !env.ADMIN_PASS) return false;
+  return (await verifySession(sessionSecret(env), token)) !== null;
 }
 
 function str(v: unknown): string {
@@ -72,11 +79,14 @@ export default {
     const { pathname } = url;
 
     if (pathname === "/health") {
-      return json({ ok: true, service: "ppmcp-license", store: "d1" });
+      return json({ ok: true, service: "license", store: "d1" });
     }
 
-    // Admin web panel (static HTML; its fetches carry the ADMIN_TOKEN the user pastes).
-    if ((pathname === "/admin" || pathname === "/admin/") && req.method === "GET") {
+    // Admin web panel (static HTML; it logs in for a session token, then its
+    // fetches carry that token as Authorization: Bearer).
+    // Served at root "/" now; "/admin" kept as a back-compat alias. The panel's
+    // own fetches use absolute /admin/* paths, so its location doesn't matter.
+    if ((pathname === "/" || pathname === "/admin" || pathname === "/admin/") && req.method === "GET") {
       return new Response(ADMIN_HTML, {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
       });
@@ -107,11 +117,11 @@ export default {
       const ok =
         timingSafeEqual(user, env.ADMIN_USER) && timingSafeEqual(pass, env.ADMIN_PASS);
       if (!ok) return json({ error: "sai tài khoản hoặc mật khẩu" }, 401);
-      const token = await signSession(env.ADMIN_TOKEN, user, SESSION_TTL_MS);
+      const token = await signSession(sessionSecret(env), user, SESSION_TTL_MS);
       return json({ ok: true, token, user, expiresInMs: SESSION_TTL_MS });
     }
 
-    // ---- admin (session OR raw ADMIN_TOKEN) -------------------------------
+    // ---- admin (valid login session required) -----------------------------
     if (pathname.startsWith("/admin/")) {
       if (!(await isAdmin(req, env))) return json({ error: "unauthorized" }, 401);
 

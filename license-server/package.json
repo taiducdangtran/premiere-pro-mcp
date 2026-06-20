@@ -1,5 +1,5 @@
 {
-  "name": "ppmcp-license",
+  "name": "license",
   "private": true,
   "version": "0.1.0",
   "description": "PremierePro-MCP license validation server (Cloudflare Worker)",

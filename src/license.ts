@@ -5,7 +5,7 @@
 // time for paid/external distribution.
 //
 // Build-time config (injected by scripts/build-binary.sh via `bun --define`):
-//   __LICENSE_URL__      base URL of the deployed Worker (e.g. https://ppmcp-license.<acct>.workers.dev)
+//   __LICENSE_URL__      base URL of the deployed Worker (e.g. https://license.<acct>.workers.dev)
 //   __LICENSE_ENFORCE__  "1" = refuse to start without a valid license; else warn-only
 //
 // Runtime key sources (first hit wins):

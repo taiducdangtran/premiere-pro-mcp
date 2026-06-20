@@ -47,15 +47,15 @@ npx wrangler d1 create ppmcp-license-db
 # 2) create the tables (remote = production D1)
 npx wrangler d1 execute ppmcp-license-db --remote --file schema.sql
 
-# 3) secrets. ADMIN_TOKEN signs login sessions (and is a raw fallback for curl).
-#    ADMIN_USER / ADMIN_PASS are the CMS login account.
-npx wrangler secret put ADMIN_TOKEN     # random long string
+# 3) secrets. ADMIN_USER / ADMIN_PASS are the ONLY admin credential — you log in
+#    with them at "/" and the server hands back a 7-day session token. They also
+#    derive the key that signs those sessions, so keep ADMIN_PASS strong.
 npx wrangler secret put ADMIN_USER      # e.g. admin
 npx wrangler secret put ADMIN_PASS      # your password (typed privately)
 
 # 4) deploy  (add CLOUDFLARE_ACCOUNT_ID=<id> if you have >1 account)
 npx wrangler deploy
-# → prints the URL, e.g. https://ppmcp-license.<your-acct>.workers.dev
+# → prints the URL, e.g. https://license.<your-acct>.workers.dev
 ```
 
 ## Migrating from the old KV-only server
@@ -64,8 +64,9 @@ The previous version stored keys in a KV namespace. The new Worker keeps that KV
 bound (see `wrangler.toml`) only to copy those keys into D1 once:
 
 ```bash
-curl -s -X POST https://ppmcp-license.<acct>.workers.dev/admin/migrate \
-  -H "authorization: Bearer $ADMIN_TOKEN"
+# $TOKEN from POST /admin/login (see "Manage from the browser" below)
+curl -s -X POST https://license.<acct>.workers.dev/admin/migrate \
+  -H "authorization: Bearer $TOKEN"
 # → { ok:true, migrated:N, skipped:M, total:T }   (idempotent; product defaults to 'premiere')
 ```
 
@@ -74,8 +75,8 @@ block from `wrangler.toml` and redeploy** (D1 is now the source of truth).
 
 ## Manage from the browser (CMS)
 
-`GET /admin` serves a self-contained 3-tab panel —
-`https://ppmcp-license.<acct>.workers.dev/admin`:
+`GET /` serves a self-contained 3-tab panel (also at `/admin` for back-compat) —
+`https://license.<acct>.workers.dev/`:
 
 - **Dashboard** — active/expired/revoked per product, expiring-in-7-days, device count.
 - **Licenses** — issue keys (pick product), filter by product/status, search email,
@@ -84,14 +85,22 @@ block from `wrangler.toml` and redeploy** (D1 is now the source of truth).
 
 Log in with your **account** (`ADMIN_USER` / `ADMIN_PASS`). Login returns a 7-day
 HMAC session token kept in the tab's sessionStorage; every API call sends it as
-`Authorization: Bearer`. No raw token to paste. Scripts/curl can still use the raw
-`ADMIN_TOKEN` directly as the Bearer value (it bypasses login).
+`Authorization: Bearer`. There is **no raw admin token** — scripts/curl get a
+session token the same way, by POSTing to `/admin/login`:
+
+```bash
+TOKEN=$(curl -s -X POST https://license.<acct>.workers.dev/admin/login \
+  -H "content-type: application/json" \
+  -d '{"user":"admin","pass":"YOUR_PASS"}' | jq -r .token)
+# then use:  -H "authorization: Bearer $TOKEN"
+```
 
 ## Issue a key (curl alternative)
 
 ```bash
-curl -s -X POST https://ppmcp-license.<acct>.workers.dev/admin/issue \
-  -H "authorization: Bearer $ADMIN_TOKEN" -H "content-type: application/json" \
+# $TOKEN from POST /admin/login (see "Manage from the browser" above)
+curl -s -X POST https://license.<acct>.workers.dev/admin/issue \
+  -H "authorization: Bearer $TOKEN" -H "content-type: application/json" \
   -d '{"email":"customer@x.com","product":"ae","plan":"pro","days":365}'
 # → { "key":"AEMCP-XXXXX-XXXXX-XXXXX-XXXXX", "product":"ae", ... }
 ```
@@ -105,10 +114,10 @@ Give the `key` to the customer. They set it one of:
 
 ```bash
 # Premiere
-LICENSE_URL=https://ppmcp-license.<acct>.workers.dev LICENSE_ENFORCE=1 \
+LICENSE_URL=https://license.<acct>.workers.dev LICENSE_ENFORCE=1 \
   bash scripts/build-binary.sh
 # After Effects (in the after-effects-mcp repo) — same URL, same CMS
-LICENSE_URL=https://ppmcp-license.<acct>.workers.dev LICENSE_ENFORCE=1 \
+LICENSE_URL=https://license.<acct>.workers.dev LICENSE_ENFORCE=1 \
   bash scripts/build-binary.sh
 ```
 
@@ -121,7 +130,7 @@ not brick them within that window.
 ```bash
 # create tables in the LOCAL simulated D1, then run the worker locally
 npx wrangler d1 execute ppmcp-license-db --local --file schema.sql
-npx wrangler dev            # reads ADMIN_TOKEN from .dev.vars
+npx wrangler dev            # reads ADMIN_USER/ADMIN_PASS from .dev.vars
 # in another shell: curl http://127.0.0.1:8787/health , POST /admin/issue, etc.
 ```
 

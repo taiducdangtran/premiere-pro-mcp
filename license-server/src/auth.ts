@@ -1,7 +1,8 @@
 // Stateless admin sessions for the CMS login.
 // A session token is  base64url(JSON{u,exp}) + "." + base64url(HMAC-SHA256).
-// Signed with the existing ADMIN_TOKEN secret → no session store needed; any
-// colo can verify. Expires after TTL. Web Crypto (available in Workers).
+// Signed with a key derived from the account secrets (ADMIN_USER:ADMIN_PASS) →
+// no session store needed; any colo can verify. Expires after TTL. Web Crypto
+// (available in Workers).
 
 const enc = new TextEncoder();
 

@@ -1,6 +1,7 @@
-// Self-contained admin CMS (single HTML string) served at GET /admin.
-// No auth to load the page; every API call sends the ADMIN_TOKEN the user pastes
-// (kept in sessionStorage). Same-origin fetch → no CORS. See src/index.ts.
+// Self-contained admin CMS (single HTML string) served at GET / (and /admin).
+// No auth to load the page; you log in with ADMIN_USER/ADMIN_PASS and every API
+// call sends the returned session token (kept in sessionStorage) as Bearer.
+// Same-origin fetch → no CORS. See src/index.ts.
 // 3 tabs: Dashboard / Licenses / Customers. Vanilla JS, zero deps.
 
 export const ADMIN_HTML = `<!doctype html>

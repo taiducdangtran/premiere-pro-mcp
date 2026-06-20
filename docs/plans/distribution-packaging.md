@@ -144,8 +144,8 @@ Still per-OS: the Windows sidecar must be built on Windows.
 ## 7. Deferred (external-sale phase, not now)
 
 - License/activation: **BUILT + DEPLOYED LIVE (2026-06-09)** — Cloudflare Worker
-  `license-server/` at `https://ppmcp-license.taiducdangtran.workers.dev` (free
-  tier $0; KV-backed; issue/validate/revoke; web admin panel at `/admin`).
+  `license-server/` at `https://license.taiducdangtran.workers.dev` (free
+  tier $0; D1-backed; issue/validate/revoke; web admin panel at `/`).
   Client gate `src/license.ts` wired into startup, INERT by default; enable for
   sale with `LICENSE_URL=… LICENSE_ENFORCE=1 bash scripts/build-binary.sh`.
   Verified end-to-end live (valid key boots, wrong/no key refused). 14-day
