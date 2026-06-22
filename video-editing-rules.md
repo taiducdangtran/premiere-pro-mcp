@@ -23,11 +23,13 @@ Khi gặp bất kỳ trường hợp nào dưới đây, AI phải **flag ngay �
 
 ### Format phản hồi bắt buộc
 
+AI phải báo cho người dùng biết — không tự ý build hay document. Người dùng là người quyết định.
+
 ```
 ⚡ [LOẠI]: [tên kỹ thuật / thao tác]
 → Trạng thái: KỸ THUẬT MỚI | THIẾU TOOL | BLOCKED | CẦN AUTOMATION
 → Chi tiết: [mô tả cụ thể vấn đề]
-→ Hành động: BUILD TOOL [tên tool + params] | DOCUMENT SKILL [tên skill] | WORKAROUND [mô tả]
+→ Đề xuất cho bạn: [build MCP tool tên X | document thành skill | workaround tạm thời]
 ```
 
 ### Ví dụ
@@ -35,17 +37,17 @@ Khi gặp bất kỳ trường hợp nào dưới đây, AI phải **flag ngay �
 ```
 ⚡ THIẾU TOOL: export clip theo marker
 → Trạng thái: THIẾU TOOL
-→ Chi tiết: User muốn export từng segment theo marker thành file riêng.
-            Phải làm thủ công từng clip — không có tool tự động.
-→ Hành động: BUILD TOOL batch_export_from_markers(sequence_id, output_dir, format)
+→ Chi tiết: Bạn muốn export từng segment theo marker thành file riêng.
+            Hiện tại phải làm thủ công từng clip, không tự động được.
+→ Đề xuất cho bạn: Build MCP tool batch_export_from_markers — muốn tôi làm không?
 ```
 
 ```
 ⚡ KỸ THUẬT MỚI: ken burns effect trên still image
 → Trạng thái: KỸ THUẬT MỚI
 → Chi tiết: Animate scale + position keyframe trên ảnh để tạo hiệu ứng pan/zoom.
-            Chưa có skill nào document workflow này.
-→ Hành động: DOCUMENT SKILL ken-burns — keyframe scale 100%→115%, position animate
+            Workflow này chưa được document thành skill.
+→ Đề xuất cho bạn: Document thành skill để dùng lại sau — muốn tôi viết không?
 ```
 
 ---
