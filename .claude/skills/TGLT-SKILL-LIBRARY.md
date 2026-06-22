@@ -43,7 +43,7 @@ một bộ năng lực dựng video hoàn chỉnh — và dễ bổ sung mảnh 
    └────────────────┘
 ```
 
-## Danh mục skill (22)
+## Danh mục skill (24)
 
 ### Lớp 1 — Hub + Style + Khâu chính (15 skill)
 
@@ -77,6 +77,13 @@ một bộ năng lực dựng video hoàn chỉnh — và dễ bổ sung mảnh 
 | `tglt-decision-support` | Reference | Threshold matrix (warp/lumetri/audio/LUFS/denoise) |
 | `tglt-quality-gates` | QC | Checklist 8-gate verify trước render |
 
+### Lớp 3 — Công cụ mở rộng (2 skill, ship 2026-06-21)
+
+| Skill | App | Nhiệm vụ |
+|---|---|---|
+| `speech-to-text` | Premiere + AE | Transcribe sequence, export SRT/captions, cut filler words; AE: import SRT thành text layers |
+| `background-removal` | After Effects | Tách nền: Keylight (green/blue screen), Rotobrush mask, Content-Aware Fill, Mocha Pro, Set Matte |
+
 ## Cách hoạt động
 
 - Người dùng nói chung ("dựng video này") → `tglt-video-editing` (hub) chọn
@@ -87,9 +94,9 @@ một bộ năng lực dựng video hoàn chỉnh — và dễ bổ sung mảnh 
 
 ## Vị trí & cài đặt
 
-- Skill thật: `premiere-pro-mcp/.claude/skills/tglt-*` (versioned bằng git).
-- Symlink global: `~/.claude/skills/tglt-*` → dùng được ở mọi workspace.
-- `tglt-asset-library` — SKILL.md trong repo; symlink global trỏ vào repo (không còn phụ thuộc /Volumes/Hi).
+- Skill thật: `premiere-pro-mcp/.claude/skills/tglt-*` + `speech-to-text` + `background-removal` (versioned bằng git).
+- Symlink global: `~/.claude/skills/tglt-*` + `speech-to-text` + `background-removal` → dùng được ở mọi workspace.
+- Build binary (`scripts/build-binary.sh`) tự copy `.claude/skills/` vào binary → người cài MCP nhận luôn toàn bộ skill.
 
 ## Mở rộng — thêm mảnh ghép mới
 
