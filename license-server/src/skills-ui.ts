@@ -107,10 +107,77 @@ function buildSkillsJson(): string {
   return JSON.stringify(data);
 }
 
+// Thứ tự theo quy trình dựng video thực tế
+const PREMIERE_ORDER = [
+  // --- Setup ---
+  "premiere-project-setup",
+  "premiere-asset-library",
+  "premiere-stock-fetch",
+  "premiere-offline-proxy-workflow",
+  // --- Style & Hub ---
+  "premiere-video-editing",
+  "premiere-style-showcase",
+  "premiere-style-presenter",
+  "premiere-style-tvc",
+  // --- Dựng thô ---
+  "premiere-cut-rhythm",
+  "premiere-multicam",
+  "premiere-speed-ramp",
+  "premiere-transitions",
+  // --- Hiệu ứng & Motion ---
+  "premiere-motion-effects",
+  "premiere-effects-palette",
+  "premiere-captions",
+  // --- Color ---
+  "premiere-color-grading",
+  "premiere-exposure-rescue",
+  "premiere-shot-matching-advanced",
+  // --- Audio ---
+  "premiere-audio-post",
+  "premiere-sound-design",
+  // --- Graphics ---
+  "premiere-graphics-mogrt",
+  // --- QC & Xuất ---
+  "premiere-stabilization-qc",
+  "premiere-quality-gates",
+  "premiere-export-delivery",
+  // --- Rescue & Reference ---
+  "premiere-rescue-footage",
+  "premiere-decision-support",
+];
+
+const AE_ORDER = [
+  "ae-hub",
+  "ae-onboarding",
+  "ae-from-idea",
+  "ae-motion",
+  "ae-expressions",
+  "ae-compositing",
+  "ae-3d",
+  "ae-color",
+  "ae-render",
+  "ae-troubleshoot",
+  "ae-glossary",
+];
+
+const CROSS_ORDER = [
+  "speech-to-text",
+  "background-removal",
+];
+
+function sortByOrder(skills: typeof SKILLS, order: string[]): typeof SKILLS {
+  const map = new Map(skills.map(s => [s.name, s]));
+  const sorted = order.map(n => map.get(n)).filter((s): s is typeof SKILLS[0] => !!s);
+  // Append bất kỳ skill nào chưa có trong order list
+  const inOrder = new Set(order);
+  skills.filter(s => !inOrder.has(s.name)).forEach(s => sorted.push(s));
+  return sorted;
+}
+
 export function buildSkillsPage(): string {
-  const premiere = SKILLS.filter(s => s.category === "premiere");
-  const ae = SKILLS.filter(s => s.category === "ae");
-  const cross = SKILLS.filter(s => s.category === "cross-app");
+  const premiere = sortByOrder(SKILLS.filter(s => s.category === "premiere"), PREMIERE_ORDER);
+  const ae = sortByOrder(SKILLS.filter(s => s.category === "ae"), AE_ORDER);
+  const cross = sortByOrder(SKILLS.filter(s => s.category === "cross-app"), CROSS_ORDER);
 
   function skillItem(s: typeof SKILLS[0]): string {
     return `<div class="skill-item" data-name="${escHtml(s.name)}" onclick="selectSkill('${escHtml(s.name)}')">${escHtml(s.name)}</div>`;
