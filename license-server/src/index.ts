@@ -24,6 +24,7 @@
 // Storage: D1 (binding DB). Legacy KV (binding LICENSES) kept only for /admin/migrate.
 
 import { ADMIN_HTML } from "./admin-ui.js";
+import { buildSkillsPage } from "./skills-ui.js";
 import * as db from "./db.js";
 import type { D1Database, KV, Product } from "./db.js";
 import { signSession, verifySession, timingSafeEqual } from "./auth.js";
@@ -80,6 +81,12 @@ export default {
 
     if (pathname === "/health") {
       return json({ ok: true, service: "license", store: "d1" });
+    }
+
+    if (pathname === "/skills" && req.method === "GET") {
+      return new Response(buildSkillsPage(), {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=3600" },
+      });
     }
 
     // Admin web panel (static HTML; it logs in for a session token, then its
