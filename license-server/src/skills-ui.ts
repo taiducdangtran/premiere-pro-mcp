@@ -11,28 +11,33 @@ function mdToHtml(md: string): string {
   const lines = md.split("\n");
   const out: string[] = [];
   let inCode = false;
+  let codeLines: string[] = [];
   let inTable = false;
   let inUl = false;
+  let codeIdx = 0;
 
   for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i];
-    const line = raw;
+    const line = lines[i];
 
-    // Code fences
+    // Code fences — thu gọn thành <details> để không choáng màn hình
     if (line.startsWith("```")) {
       if (!inCode) {
         if (inUl) { out.push("</ul>"); inUl = false; }
         if (inTable) { out.push("</tbody></table>"); inTable = false; }
-        const lang = line.slice(3).trim();
-        out.push(`<pre><code class="lang-${escHtml(lang)}">`);
         inCode = true;
+        codeLines = [];
       } else {
-        out.push("</code></pre>");
+        const id = `code-${codeIdx++}`;
+        const preview = codeLines[0]?.trim().slice(0, 60) || "xem code";
+        out.push(
+          `<details class="code-block"><summary>🔧 ${escHtml(preview)}…</summary>` +
+          `<pre><code>${escHtml(codeLines.join("\n"))}</code></pre></details>`
+        );
         inCode = false;
       }
       continue;
     }
-    if (inCode) { out.push(escHtml(line)); continue; }
+    if (inCode) { codeLines.push(line); continue; }
 
     // Tables
     if (line.startsWith("|")) {
@@ -62,7 +67,15 @@ function mdToHtml(md: string): string {
     if (h2) { if (inUl) { out.push("</ul>"); inUl = false; } out.push(`<h2>${inlineHtml(h2[1])}</h2>`); continue; }
     if (h1) { if (inUl) { out.push("</ul>"); inUl = false; } out.push(`<h1>${inlineHtml(h1[1])}</h1>`); continue; }
 
-    // Lists
+    // Numbered list (1. 2. 3.)
+    const oli = line.match(/^\d+\.\s+(.+)/);
+    if (oli) {
+      if (inUl) { out.push("</ul>"); inUl = false; }
+      out.push(`<li class="step">${inlineHtml(oli[1])}</li>`);
+      continue;
+    }
+
+    // Bullet list
     const li = line.match(/^[-*] (.+)/);
     if (li) {
       if (!inUl) { out.push("<ul>"); inUl = true; }
@@ -74,8 +87,11 @@ function mdToHtml(md: string): string {
       out.push("</ul>"); inUl = false;
     }
 
+    // Horizontal rule
+    if (line.match(/^---+$/)) { out.push("<hr>"); continue; }
+
     // Blank line
-    if (line.trim() === "") { out.push("<br>"); continue; }
+    if (line.trim() === "") { out.push(""); continue; }
 
     // Paragraph
     out.push(`<p>${inlineHtml(line)}</p>`);
@@ -179,8 +195,52 @@ export function buildSkillsPage(): string {
   const ae = sortByOrder(SKILLS.filter(s => s.category === "ae"), AE_ORDER);
   const cross = sortByOrder(SKILLS.filter(s => s.category === "cross-app"), CROSS_ORDER);
 
+  // Tên hiển thị tiếng Việt cho từng skill
+  const DISPLAY_NAMES: Record<string, string> = {
+    "premiere-project-setup":          "1. Tạo project",
+    "premiere-asset-library":          "2. Kho tài nguyên",
+    "premiere-stock-fetch":            "3. Tìm stock footage",
+    "premiere-offline-proxy-workflow": "4. Proxy & offline media",
+    "premiere-video-editing":          "5. Hub dựng video",
+    "premiere-style-showcase":         "6. Style A — Showcase/Unboxing",
+    "premiere-style-presenter":        "7. Style B — Review có MC",
+    "premiere-style-tvc":              "8. Style C — TVC/Branding",
+    "premiere-cut-rhythm":             "9. Cắt ghép theo nhịp",
+    "premiere-multicam":               "10. Multicam — nhiều camera",
+    "premiere-speed-ramp":             "11. Speed ramp & slow-motion",
+    "premiere-transitions":            "12. Hiệu ứng chuyển cảnh",
+    "premiere-motion-effects":         "13. Motion & hiệu ứng hình ảnh",
+    "premiere-effects-palette":        "14. Bảng hiệu ứng nâng cao",
+    "premiere-captions":               "15. Phụ đề & caption",
+    "premiere-color-grading":          "16. Chỉnh màu",
+    "premiere-exposure-rescue":        "17. Cứu footage cháy/tối",
+    "premiere-shot-matching-advanced": "18. Đồng bộ màu giữa camera",
+    "premiere-audio-post":             "19. Xử lý âm thanh",
+    "premiere-sound-design":           "20. Sound design & mix",
+    "premiere-graphics-mogrt":         "21. Đồ hoạ & MOGRT",
+    "premiere-stabilization-qc":       "22. Chống rung & QC",
+    "premiere-quality-gates":          "23. Kiểm tra trước xuất",
+    "premiere-export-delivery":        "24. Xuất file & giao hàng",
+    "premiere-rescue-footage":         "⚠ Cứu footage hỏng",
+    "premiere-decision-support":       "📋 Bảng tham chiếu",
+    "ae-hub":                          "1. Hub After Effects",
+    "ae-onboarding":                   "2. Bắt đầu với AE",
+    "ae-from-idea":                    "3. Từ ý tưởng → MOGRT",
+    "ae-motion":                       "4. Keyframe & chuyển động",
+    "ae-expressions":                  "5. Expressions (code động)",
+    "ae-compositing":                  "6. Ghép lớp & Track Matte",
+    "ae-3d":                           "7. Camera 3D & đèn",
+    "ae-color":                        "8. Chỉnh màu trong AE",
+    "ae-render":                       "9. Xuất file từ AE",
+    "ae-troubleshoot":                 "🔧 Xử lý sự cố AE",
+    "ae-glossary":                     "📖 Từ điển thuật ngữ AE",
+    "speech-to-text":                  "🎙 Chuyển giọng nói → văn bản",
+    "background-removal":              "✂ Tách nền video",
+  };
+
   function skillItem(s: typeof SKILLS[0]): string {
-    return `<div class="skill-item" data-name="${escHtml(s.name)}" onclick="selectSkill('${escHtml(s.name)}')">${escHtml(s.name)}</div>`;
+    const label = DISPLAY_NAMES[s.name] || s.name;
+    return `<div class="skill-item" data-name="${escHtml(s.name)}" onclick="selectSkill('${escHtml(s.name)}')">${escHtml(label)}</div>`;
   }
 
   function section(title: string, badge: string, items: typeof SKILLS): string {
@@ -247,8 +307,14 @@ body{font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif
 .skill-body td{padding:7px 10px;border:1px solid var(--line);vertical-align:top}
 .skill-body strong{font-weight:700}
 .skill-body a{color:var(--accent)}
+.skill-body hr{border:none;border-top:1px solid var(--line);margin:16px 0}
 .skill-body br{display:block;height:4px;content:""}
-.count-chip{background:#f0f1f5;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600}
+.skill-body li.step{list-style:decimal;margin:4px 0}
+.code-block{border:1px solid var(--line);border-radius:8px;margin:10px 0;overflow:hidden}
+.code-block summary{padding:8px 12px;cursor:pointer;font-size:12px;color:var(--muted);background:#f8f9fa;user-select:none}
+.code-block summary:hover{background:#f0f1f5}
+.code-block pre{margin:0;border-radius:0;border-top:1px solid var(--line)}
+.skill-vname{font-size:13px;color:var(--muted);font-weight:400;margin-top:2px}
 @media(max-width:640px){
   .sidebar{width:200px}
   .content{padding:16px}
@@ -283,23 +349,48 @@ body{font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif
 <script>
 const SKILLS_DATA = ${buildSkillsJson()};
 const RENDERED = ${JSON.stringify(rendered)};
+const DISPLAY_NAMES = ${JSON.stringify(Object.fromEntries(
+  Object.entries({
+    "premiere-project-setup":"1. Tạo project","premiere-asset-library":"2. Kho tài nguyên",
+    "premiere-stock-fetch":"3. Tìm stock footage","premiere-offline-proxy-workflow":"4. Proxy & offline media",
+    "premiere-video-editing":"5. Hub dựng video","premiere-style-showcase":"6. Style A — Showcase/Unboxing",
+    "premiere-style-presenter":"7. Style B — Review có MC","premiere-style-tvc":"8. Style C — TVC/Branding",
+    "premiere-cut-rhythm":"9. Cắt ghép theo nhịp","premiere-multicam":"10. Multicam — nhiều camera",
+    "premiere-speed-ramp":"11. Speed ramp & slow-motion","premiere-transitions":"12. Hiệu ứng chuyển cảnh",
+    "premiere-motion-effects":"13. Motion & hiệu ứng hình ảnh","premiere-effects-palette":"14. Bảng hiệu ứng nâng cao",
+    "premiere-captions":"15. Phụ đề & caption","premiere-color-grading":"16. Chỉnh màu",
+    "premiere-exposure-rescue":"17. Cứu footage cháy/tối","premiere-shot-matching-advanced":"18. Đồng bộ màu giữa camera",
+    "premiere-audio-post":"19. Xử lý âm thanh","premiere-sound-design":"20. Sound design & mix",
+    "premiere-graphics-mogrt":"21. Đồ hoạ & MOGRT","premiere-stabilization-qc":"22. Chống rung & QC",
+    "premiere-quality-gates":"23. Kiểm tra trước xuất","premiere-export-delivery":"24. Xuất file & giao hàng",
+    "premiere-rescue-footage":"⚠ Cứu footage hỏng","premiere-decision-support":"📋 Bảng tham chiếu",
+    "ae-hub":"1. Hub After Effects","ae-onboarding":"2. Bắt đầu với AE",
+    "ae-from-idea":"3. Từ ý tưởng → MOGRT","ae-motion":"4. Keyframe & chuyển động",
+    "ae-expressions":"5. Expressions (code động)","ae-compositing":"6. Ghép lớp & Track Matte",
+    "ae-3d":"7. Camera 3D & đèn","ae-color":"8. Chỉnh màu trong AE",
+    "ae-render":"9. Xuất file từ AE","ae-troubleshoot":"🔧 Xử lý sự cố AE",
+    "ae-glossary":"📖 Từ điển thuật ngữ AE","speech-to-text":"🎙 Chuyển giọng nói → văn bản",
+    "background-removal":"✂ Tách nền video",
+  })
+))};
 
 function selectSkill(name) {
   document.querySelectorAll('.skill-item').forEach(el => el.classList.remove('active'));
   const item = document.querySelector(\`.skill-item[data-name="\${name}"]\`);
-  if (item) item.classList.add('active');
+  if (item) { item.classList.add('active'); item.scrollIntoView({block:'nearest'}); }
 
   const s = SKILLS_DATA[name];
   if (!s) return;
   const catLabel = {premiere:'Premiere Pro',ae:'After Effects','cross-app':'Cross-app'}[s.category] || s.category;
   const catBadge = {premiere:'b-premiere',ae:'b-ae','cross-app':'b-cross'}[s.category] || '';
+  const vname = DISPLAY_NAMES[name] || '';
 
   document.getElementById('content').innerHTML = \`
     <div class="skill-header">
-      <h2>\${esc(name)}</h2>
-      <div class="skill-meta">
+      <h2>\${esc(vname || name)}</h2>
+      \${vname ? \`<div class="skill-vname">\${esc(name)}</div>\` : ''}
+      <div class="skill-meta" style="margin-top:8px">
         <span class="badge \${catBadge}">\${esc(catLabel)}</span>
-        <span>Tools: <code>\${esc(s.tools)}</code></span>
       </div>
     </div>
     <div class="skill-desc">\${esc(s.description)}</div>
