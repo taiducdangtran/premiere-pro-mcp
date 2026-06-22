@@ -39,13 +39,11 @@ echo ""
 
 # --- files to upload -------------------------------------------------------
 ARM64_PKG="release/PremierePro-MCP-macos-arm64.pkg"
-ARM64_ZIP="release/PremierePro-MCP-macos-arm64.zip"
 WIN_EXE="release/PremierePro-MCP-windows-x64-Setup.exe"
-WIN_ZIP="release/PremierePro-MCP-windows-x64.zip"
 UXP_CCX="release/PremierePro-MCP-UXP-Executor.ccx"
 
 ASSETS=()
-for f in "$ARM64_PKG" "$ARM64_ZIP" "$WIN_EXE" "$WIN_ZIP" "$UXP_CCX"; do
+for f in "$ARM64_PKG" "$WIN_EXE" "$UXP_CCX"; do
   if [ -f "$f" ]; then
     ASSETS+=("$f")
     echo "  ✓ $(basename $f)  ($(du -sh "$f" | cut -f1))"
