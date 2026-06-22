@@ -54,39 +54,5 @@ Hệ thống MCP trong repo này được build dần theo nhu cầu thực tế
 
 ---
 
-## 2. Quy tắc Live Probe
-
-Trước khi khẳng định một API / tool hoạt động được:
-
-- Luôn **live-probe** thực tế thay vì chỉ dựa vào tài liệu hoặc code cũ
-- Dùng `execute_extendscript` hoặc `execute_uxp` để verify trực tiếp trên host
-- **Code tồn tại ≠ API hoạt động** trên phiên bản host hiện tại
-
----
-
-## 3. Quy tắc Sandbox
-
-- Không bao giờ test thao tác mutating trực tiếp trên project thật
-- Tạo sequence `SANDBOX` throwaway để test mọi thao tác có thể gây thay đổi
-- Verify xong rồi mới apply lên project thật
-
----
-
-## 4. Quy tắc Version
-
-- Host Premiere hiện tại: **26.2.2**
-- Một số API bị remove kể từ 25.4 — luôn verify trước khi dùng
-- Khi đề cập API, ghi rõ version đã verify: `(verified 26.2.2)`
-
----
-
-## 5. Scope
-
-- Chỉ sửa file trong `/premiere-pro-mcp/` trừ khi được cho phép rõ ràng
-- Read-only với các repo khác (after-effects-mcp, v.v.)
-- Bug fix repo khác cần xác nhận trước
-
----
-
 *File này được đọc bởi mọi AI assistant làm việc trong repo này.*
 *Cập nhật lần cuối: 2026-06-22*
