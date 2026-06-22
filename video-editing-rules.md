@@ -6,53 +6,50 @@
 
 ---
 
-## 1. Gap Detection — QUY TẮC QUAN TRỌNG NHẤT
+## Gap Detection — QUY TẮC QUAN TRỌNG NHẤT
 
-Trong mọi session dựng video, AI phải **chủ động báo ngay** khi gặp bất kỳ trường hợp nào sau đây — **đặt thông báo ở đầu reply, trước khi thực hiện task**:
+Mục tiêu: mỗi gap phát hiện được trong quá trình dựng video phải được chuyển thành hành động cụ thể — hoặc **build MCP tool mới**, hoặc **document thành skill**.
+
+Khi gặp bất kỳ trường hợp nào dưới đây, AI phải **flag ngay đầu reply** trước khi làm việc khác.
 
 ### Khi nào phải flag?
 
-| Loại | Mô tả | Ví dụ |
-|------|-------|-------|
-| `KỸ THUẬT MỚI` | Thao tác / workflow chưa từng làm trước đó | Lần đầu dùng Motion Blur trên mask |
-| `THIẾU TOOL` | Có thể làm được nhưng phải workaround thủ công, chưa có MCP tool | Batch rename clip theo pattern |
-| `BLOCKED` | API Adobe chưa expose, bị giới hạn bởi host version | captionTracks gone trên 26.2.2 |
-| `CẦN AUTOMATION` | Nhiều bước thủ công lặp đi lặp lại, lẽ ra 1 tool là xong | Export 10 clip riêng lẻ từ timeline |
+| Loại | Mô tả | Hành động đề xuất |
+|------|-------|-------------------|
+| `KỸ THUẬT MỚI` | Thao tác / workflow chưa có trong skill library | Document thành skill |
+| `THIẾU TOOL` | Có thể tự động hoá nhưng chưa có MCP tool | Build MCP tool mới |
+| `BLOCKED` | API bị giới hạn, chưa expose, hoặc bị remove theo version | Ghi nhận + tìm workaround |
+| `CẦN AUTOMATION` | Nhiều bước thủ công lặp đi lặp lại | Build MCP tool hoặc script |
 
 ### Format phản hồi bắt buộc
 
 ```
 ⚡ [LOẠI]: [tên kỹ thuật / thao tác]
 → Trạng thái: KỸ THUẬT MỚI | THIẾU TOOL | BLOCKED | CẦN AUTOMATION
-→ Chi tiết: [tại sao flagged, context cụ thể]
-→ Đề xuất: [tên tool cần build, hoặc hướng xử lý, hoặc workaround tạm]
+→ Chi tiết: [mô tả cụ thể vấn đề]
+→ Hành động: BUILD TOOL [tên tool + params] | DOCUMENT SKILL [tên skill] | WORKAROUND [mô tả]
 ```
 
-### Ví dụ thực tế
+### Ví dụ
 
 ```
-⚡ THIẾU TOOL: batch_export_clips_from_markers
+⚡ THIẾU TOOL: export clip theo marker
 → Trạng thái: THIẾU TOOL
 → Chi tiết: User muốn export từng segment theo marker thành file riêng.
-            Hiện tại phải làm thủ công từng clip — không có tool tự động.
-→ Đề xuất: Build tool batch_export_from_markers(sequence_id, output_dir, format)
+            Phải làm thủ công từng clip — không có tool tự động.
+→ Hành động: BUILD TOOL batch_export_from_markers(sequence_id, output_dir, format)
 ```
 
 ```
-⚡ BLOCKED: time_remap trên clip UXP
-→ Trạng thái: BLOCKED
-→ Chi tiết: UXP API không expose time remapping properties trên 26.2.2.
-            ExtendScript cũ cũng không có API stable cho việc này.
-→ Đề xuất: Workaround qua QE DOM (chưa verified) — cần spike trước khi dùng.
+⚡ KỸ THUẬT MỚI: ken burns effect trên still image
+→ Trạng thái: KỸ THUẬT MỚI
+→ Chi tiết: Animate scale + position keyframe trên ảnh để tạo hiệu ứng pan/zoom.
+            Chưa có skill nào document workflow này.
+→ Hành động: DOCUMENT SKILL ken-burns — keyframe scale 100%→115%, position animate
 ```
-
-### Tại sao rule này tồn tại?
-
-Hệ thống MCP trong repo này được build dần theo nhu cầu thực tế. Mỗi gap phát hiện được = cơ hội build tool mới để tự động hoá workflow. Nếu AI im lặng về gap thì user không biết để tối ưu.
-
-**Không bao giờ im lặng về gap — dù đang bận làm task khác.**
 
 ---
 
-*File này được đọc bởi mọi AI assistant làm việc trong repo này.*
+**Không bao giờ im lặng về gap — dù đang bận làm task khác, flag trước, làm sau.**
+
 *Cập nhật lần cuối: 2026-06-22*
