@@ -162,9 +162,11 @@ function maskKey(k) {
   return k.length <= 8 ? k : k.slice(0, 4) + "…" + k.slice(-4);
 }
 
-function setLicState(text) {
+function setLicState(text, active) {
   const el = document.getElementById("licState");
-  if (el) el.textContent = text;
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle("active", !!active);
 }
 
 async function refreshLicenseState() {
@@ -173,14 +175,20 @@ async function refreshLicenseState() {
     const file = await dir.getEntry("license.key");
     const key = (await file.read()).trim();
     if (key) {
-      setLicState("License: " + maskKey(key));
+      setLicState("Active · " + maskKey(key), true);
+      licenseActive = true;
+      setActivateBtn(true);
       const input = document.getElementById("licKey");
-      if (input && !input.value) input.value = key;
+      if (input) { if (!input.value) input.value = key; input.disabled = true; }
       return;
     }
-    setLicState("License: not activated");
+    setLicState("Not activated", false);
+    licenseActive = false;
+    setActivateBtn(false);
   } catch (e) {
-    setLicState("License: not activated");
+    setLicState("Not activated", false);
+    licenseActive = false;
+    setActivateBtn(false);
   }
 }
 
@@ -190,12 +198,42 @@ async function saveKeyFile(key) {
   await file.write(key + "\n");
 }
 
+function setActivateBtn(active) {
+  const btn = document.getElementById("btnActivate");
+  if (!btn) return;
+  if (active) {
+    btn.textContent = "Deactivate License";
+    btn.className = "btn btn-danger";
+  } else {
+    btn.textContent = "Activate License";
+    btn.className = "btn btn-primary";
+  }
+}
+
+let licenseActive = false;
+
 async function activateLicense() {
   const input = document.getElementById("licKey");
+  if (licenseActive) {
+    try {
+      const dir = await getLicenseFolder(false);
+      const file = await dir.getEntry("license.key");
+      await file.delete();
+    } catch (e) {}
+    licenseActive = false;
+    setLicState("Not activated", false);
+    setActivateBtn(false);
+    if (input) { input.value = ""; input.disabled = false; }
+    log("license deactivated", "ok");
+    return;
+  }
   const key = input ? input.value.trim() : "";
   if (!key) { log("enter a license key first", "err"); return; }
   try {
     await saveKeyFile(key);
+    licenseActive = true;
+    setActivateBtn(true);
+    if (input) input.disabled = true;
     log("license key saved to ~/.premiere-mcp/license.key", "ok");
     log("reconnect the MCP client (or restart Premiere) to apply it.", "ok");
     refreshLicenseState();
@@ -213,8 +251,6 @@ function start() {
   running = true;
   setBridge("Running — polling " + bridgeDir, "ok");
   log("bridge started: " + bridgeDir, "cmd");
-  document.getElementById("btnStart").disabled = true;
-  document.getElementById("btnStop").disabled = false;
   timer = setInterval(poll, POLL_MS);
 }
 
@@ -224,8 +260,6 @@ function stop() {
   timer = null;
   setBridge("Stopped", "wait");
   log("bridge stopped");
-  document.getElementById("btnStart").disabled = false;
-  document.getElementById("btnStop").disabled = true;
 }
 
 function clearLog() {
@@ -234,16 +268,30 @@ function clearLog() {
 }
 
 function checkHost() {
+  // Plugin version from manifest
   try {
-    setHost("Host: " + uxp.host.name + " " + uxp.host.version, "ok");
+    const pluginVer = (uxp.manifest && uxp.manifest.version) ? String(uxp.manifest.version) : "1.0.3";
+    const el = document.getElementById("uxpVersion");
+    if (el) el.textContent = pluginVer;
   } catch (e) {
-    setHost("UXP host unknown", "err");
+    const el = document.getElementById("uxpVersion");
+    if (el) el.textContent = "1.0.3";
   }
+
+  // Host app (Premiere)
+  try {
+    const appVer = (uxp.host && uxp.host.version) ? String(uxp.host.version) : "?";
+    setHost("Premiere " + appVer, "ok");
+  } catch (e) {
+    setHost("Host unknown", "err");
+  }
+
+  // premierepro module
   try {
     require("premierepro");
     log("premierepro module: OK", "ok");
   } catch (e) {
-    setHost("premierepro module FAIL — UXP scripting unavailable on this build", "err");
+    setHost("premierepro FAIL", "err");
     log("premierepro require FAILED: " + (e && e.message), "err");
   }
 }
@@ -251,12 +299,38 @@ function checkHost() {
 function init() {
   let saved = null;
   try { saved = localStorage.getItem("uxp_bridge_dir"); } catch (e) {}
-  if (saved) { bridgeDir = saved; const i = document.getElementById("dir"); if (i) i.value = saved; }
+  if (saved) {
+    bridgeDir = saved;
+    const i = document.getElementById("dir");
+    if (i) { i.value = saved; i.disabled = true; }
+    const btn = document.getElementById("btnSave");
+    if (btn) { btn.textContent = "Stop Configuration"; btn.className = "btn btn-danger"; }
+  }
 
-  document.getElementById("btnStart").addEventListener("click", start);
-  document.getElementById("btnStop").addEventListener("click", stop);
+  document.getElementById("btnRestart").addEventListener("click", function() {
+    stop();
+    setTimeout(start, 200);
+  });
   document.getElementById("btnClear").addEventListener("click", clearLog);
   document.getElementById("btnActivate").addEventListener("click", activateLicense);
+  let configLocked = false;
+  document.getElementById("btnSave").addEventListener("click", function() {
+    const btn = document.getElementById("btnSave");
+    const input = document.getElementById("dir");
+    if (!configLocked) {
+      if (!input || !input.value.trim()) return;
+      bridgeDir = input.value.trim();
+      try { localStorage.setItem("uxp_bridge_dir", bridgeDir); } catch (e) {}
+      log("configuration saved: " + bridgeDir, "ok");
+      configLocked = true;
+      if (input) input.disabled = true;
+      if (btn) { btn.textContent = "Stop Configuration"; btn.className = "btn btn-danger"; }
+    } else {
+      configLocked = false;
+      if (input) input.disabled = false;
+      if (btn) { btn.textContent = "Save Configuration"; btn.className = "btn btn-primary"; }
+    }
+  });
   refreshLicenseState();
 
   checkHost();

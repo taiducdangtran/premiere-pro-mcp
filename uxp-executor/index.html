@@ -1,51 +1,449 @@
 <!DOCTYPE html>
-<html>
-  <head>
-    <meta charset="utf-8" />
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>UXP Executor</title>
     <style>
-      body { font-family: -apple-system, "Segoe UI", sans-serif; font-size: 12px; margin: 0; padding: 10px; color: #e8e8e8; }
-      h1 { font-size: 13px; margin: 0 0 8px 0; }
-      .row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
-      .dot { width: 9px; height: 9px; border-radius: 50%; background: #888; display: inline-block; }
-      .dot.ok { background: #3fb950; }
-      .dot.err { background: #f85149; }
-      .dot.wait { background: #d29922; }
-      input { flex: 1; background: #1e1e1e; color: #e8e8e8; border: 1px solid #444; border-radius: 4px; padding: 4px 6px; font-size: 11px; }
-      button { background: #2d6cdf; color: #fff; border: none; border-radius: 4px; padding: 5px 10px; font-size: 11px; cursor: pointer; }
-      button:disabled { background: #444; cursor: default; }
-      button.sec { background: #3a3a3a; }
-      #log { background: #141414; border: 1px solid #333; border-radius: 4px; padding: 6px; height: 220px; overflow-y: auto; font-family: ui-monospace, Menlo, monospace; font-size: 10px; white-space: pre-wrap; }
-      .le { padding: 1px 0; }
-      .le.ok { color: #7ee787; }
-      .le.err { color: #ff7b72; }
-      .le.cmd { color: #79c0ff; }
-      .muted { color: #999; font-size: 10px; }
+        :root {
+            --bg-0: #0b1218;
+            --bg-1: #121c25;
+            --panel: rgba(20, 31, 41, 0.86);
+            --panel-border: rgba(129, 170, 197, 0.18);
+            --panel-shadow: 0 18px 40px rgba(1, 10, 18, 0.48);
+            --text-0: #f4f8fb;
+            --text-1: #9cb2c3;
+            --text-2: #6e8393;
+            --accent: #5fd3ff;
+            --accent-strong: #11aef0;
+            --success: #61e8a6;
+            --warn: #ffd76b;
+            --error: #ff7b7b;
+            --input: rgba(9, 17, 25, 0.72);
+            --button-dark: rgba(13, 23, 32, 0.72);
+        }
+
+        * { box-sizing: border-box; }
+
+        html { height: 100%; margin: 0; }
+
+        body {
+            height: 100%;
+            overflow-y: auto;
+            margin: 0;
+            font-family: "Avenir Next", "Helvetica Neue", "Segoe UI", sans-serif;
+            color: #f4f8fb;
+            padding: 16px;
+            background:
+                radial-gradient(ellipse at top right, rgba(17, 174, 240, 0.22), transparent 40%),
+                radial-gradient(ellipse at top left, rgba(97, 232, 166, 0.14), transparent 36%),
+                linear-gradient(165deg, #0b1218, #121c25);
+        }
+
+        .shell {
+            max-width: 460px;
+            margin: 0 auto;
+        }
+
+        /* ---- Hero ---- */
+        .hero {
+            border: 1px solid rgba(129, 170, 197, 0.18);
+            border-radius: 20px;
+            padding: 18px 18px 16px;
+            margin-bottom: 14px;
+            background: linear-gradient(135deg,
+                rgba(95, 211, 255, 0.18) 0%,
+                rgba(97, 232, 166, 0.07) 40%,
+                rgba(14, 22, 31, 0.97) 80%);
+            box-shadow: 0 4px 24px rgba(1, 10, 18, 0.5);
+        }
+
+        .eyebrow {
+            display: inline-block;
+            font-size: 11px;
+            letter-spacing: 0.18em;
+            text-transform: uppercase;
+            color: #5fd3ff;
+            margin-bottom: 10px;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 24px;
+            line-height: 1.05;
+            letter-spacing: -0.02em;
+        }
+
+        .hero-copy {
+            margin-top: 8px;
+            color: #9cb2c3;
+            font-size: 12px;
+            line-height: 1.55;
+            max-width: 330px;
+        }
+
+        .hero-meta {
+            margin-top: 14px;
+            display: flex;
+            flex-direction: row;
+            gap: 10px;
+        }
+
+        .meta-card {
+            flex: 1;
+            min-width: 0;
+            border: 1px solid rgba(129, 170, 197, 0.14);
+            border-radius: 14px;
+            padding: 10px 11px;
+            background: rgba(7, 15, 22, 0.36);
+        }
+
+        .meta-label {
+            display: block;
+            font-size: 10px;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: #6e8393;
+            margin-bottom: 4px;
+        }
+
+        .meta-value {
+            display: block;
+            font-size: 12px;
+            color: #f4f8fb;
+            font-weight: 600;
+        }
+
+        /* ---- Panels ---- */
+        .panel {
+            border: 1px solid rgba(129, 170, 197, 0.18);
+            border-radius: 18px;
+            padding: 15px;
+            margin-bottom: 12px;
+            background: rgba(20, 31, 41, 0.95);
+            box-shadow: 0 4px 24px rgba(1, 10, 18, 0.5);
+        }
+
+        .panel-title {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+
+        .panel-title h2 {
+            margin: 0;
+            font-size: 13px;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            font-weight: 700;
+            color: #9cb2c3;
+        }
+
+        .panel-title span {
+            font-size: 11px;
+            color: #6e8393;
+        }
+
+        /* ---- Status ---- */
+        .status-grid,
+        .version-grid {
+            display: flex;
+            flex-direction: row;
+            gap: 10px;
+        }
+
+        .version-grid { margin-top: 10px; }
+
+        .status-card,
+        .meta-card {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .status-card {
+            padding: 12px;
+            border-radius: 14px;
+            border: 1px solid rgba(129, 170, 197, 0.15);
+            background: rgba(9, 17, 25, 0.5);
+        }
+
+        .status-caption {
+            font-size: 10px;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: #6e8393;
+            margin-bottom: 10px;
+        }
+
+        .status-indicator {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+        }
+
+        .status-indicator .dot {
+            margin-right: 8px;
+        }
+
+        /* dot used by main.js via className = "dot ok/err/wait" — hardcoded, no var() */
+        .dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            flex: 0 0 auto;
+            background: #555;
+        }
+
+        .dot.ok   { background: #61e8a6; box-shadow: 0 0 8px rgba(97, 232, 166, 0.5); }
+        .dot.wait { background: #ffd76b; box-shadow: 0 0 8px rgba(255, 215, 107, 0.5); }
+        .dot.err  { background: #ff7b7b; box-shadow: 0 0 8px rgba(255, 123, 123, 0.5); }
+
+        .status-text {
+            display: block;
+            font-size: 13px;
+            line-height: 1.35;
+            color: #f4f8fb;
+        }
+
+        /* ---- Labels / inputs ---- */
+        .config-copy,
+        .micro-copy {
+            font-size: 11px;
+            line-height: 1.55;
+            color: #6e8393;
+            margin-bottom: 10px;
+        }
+
+        label {
+            display: block;
+            font-size: 10px;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: #6e8393;
+            margin-bottom: 8px;
+        }
+
+        .input-wrap {
+            border: 1px solid rgba(129, 170, 197, 0.2);
+            border-radius: 12px;
+            padding: 12px 13px 12px 16px;
+            background: rgba(20, 31, 41, 0.95);
+        }
+
+        .field-input {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            border: none;
+            border-radius: 0;
+            background: rgba(20, 31, 41, 0.95);
+            color: #f4f8fb;
+            font-size: 13px;
+            outline: none;
+            box-shadow: none;
+            padding: 0;
+            margin: 0;
+        }
+
+        /* ---- Buttons (div-based — UXP native <button> ignores background CSS) ---- */
+        .button-row { margin-top: 10px; }
+        .button-grid { display: flex; flex-direction: row; }
+        .button-grid .btn { flex: 1; margin-right: 8px; }
+        .button-grid .btn:last-child { margin-right: 0; }
+
+        .btn {
+            display: block;
+            border-radius: 12px;
+            padding: 12px 14px;
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.03em;
+            text-align: center;
+            cursor: pointer;
+            color: #f4f8fb;
+            background-color: #1a2a38;
+            user-select: none;
+        }
+
+        .btn.btn-primary { background-color: #11aef0; color: #081119; }
+        .btn.btn-danger  { background-color: #d32f2f; color: #fff; }
+        .btn.btn-utility { background-color: #0a0a0a; color: #9cb2c3; }
+        .btn.btn-disabled { background-color: #1e2a35; color: #4a6070; cursor: default; }
+
+        /* ---- Log ---- */
+        /* #log container styled below; entries use .le class from main.js */
+        #log {
+            max-height: 220px;
+            overflow-y: auto;
+            border-radius: 14px;
+            border: 1px solid rgba(129, 170, 197, 0.1);
+            background: rgba(8, 15, 22, 0.82);
+            padding: 8px;
+        }
+
+        .le {
+            font-size: 11px;
+            line-height: 1.5;
+            margin-bottom: 7px;
+            padding: 8px 10px;
+            border-radius: 10px;
+            color: #9cb2c3;
+            background: rgba(15, 24, 33, 0.5);
+            word-break: break-word;
+            font-family: "Cascadia Code", "Fira Code", "SF Mono", monospace;
+        }
+
+        .le:last-child { margin-bottom: 0; }
+
+        .le.cmd {
+            border-left: 3px solid rgba(95, 211, 255, 0.6);
+            color: #b6e6ff;
+        }
+
+        .le.ok {
+            border-left: 3px solid rgba(97, 232, 166, 0.7);
+            color: #b3f4d2;
+        }
+
+        .le.err {
+            border-left: 3px solid rgba(255, 123, 123, 0.8);
+            color: #ffadad;
+        }
+
+        /* ---- Footer ---- */
+        .footer-note {
+            text-align: center;
+            color: #6e8393;
+            font-size: 10px;
+            letter-spacing: 0.09em;
+            text-transform: uppercase;
+            padding: 4px 0 2px;
+        }
+
+        .lic-state-badge {
+            font-size: 11px;
+            color: #6e8393;
+        }
+        .lic-state-badge.active { color: #61e8a6; }
     </style>
-  </head>
-  <body>
-    <h1>TGLT UXP Executor — MCP bridge</h1>
-    <div class="row"><span id="bridgeDot" class="dot wait"></span><span id="bridgeText">Idle</span></div>
-    <div class="row"><span id="hostDot" class="dot wait"></span><span id="hostText">Checking host…</span></div>
+</head>
+<body>
+    <div class="shell">
 
-    <div class="row"><span class="muted" id="licState">License: …</span></div>
-    <div class="row">
-      <input id="licKey" type="text" placeholder="PPMCP-XXXXX-XXXXX-XXXXX-XXXXX (shared with CEP)" />
-    </div>
-    <div class="row">
-      <button id="btnActivate">Activate License</button>
+        <!-- Hero -->
+        <section class="hero">
+            <div class="eyebrow">Premiere Automation</div>
+            <h1>UXP Executor</h1>
+            <div class="hero-copy">
+                Modern JS bridge for Claude Code and other MCP clients. Runs async UXP scripts against the <code>premierepro</code> module — unlocks captions, transcripts, and effects unavailable in CEP.
+            </div>
+            <div class="hero-meta">
+                <div class="meta-card">
+                    <span class="meta-label">Mode</span>
+                    <span class="meta-value">UXP Runtime</span>
+                </div>
+                <div class="meta-card">
+                    <span class="meta-label">Commands</span>
+                    <span class="meta-value" id="count">0</span>
+                </div>
+                <div class="meta-card">
+                    <span class="meta-label">Control</span>
+                    <span class="meta-value">File Polling</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- License -->
+        <section class="panel">
+            <div class="panel-title">
+                <h2>License</h2>
+                <span class="lic-state-badge" id="licState">Checking…</span>
+            </div>
+            <div class="config-copy">
+                Paste your license key and click Activate. Shared with the CEP bridge —
+                saved to <code>~/.premiere-mcp/license.key</code>.
+            </div>
+            <label for="licKey">License Key</label>
+            <div class="input-wrap">
+                <input class="field-input" type="text" id="licKey" placeholder="XMCP-XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="button-row">
+                <div class="btn btn-primary" id="btnActivate">Activate License</div>
+            </div>
+        </section>
+
+        <!-- Status -->
+        <section class="panel">
+            <div class="panel-title">
+                <h2>Status</h2>
+                <span>Live bridge + host checks</span>
+            </div>
+            <div class="status-card" style="margin-bottom:10px;">
+                <div class="status-caption">Bridge</div>
+                <div class="status-indicator">
+                    <div class="dot wait" id="bridgeDot"></div>
+                    <span class="status-text" id="bridgeText">Idle</span>
+                </div>
+            </div>
+            <div class="version-grid">
+                <div class="status-card">
+                    <div class="status-caption">Premiere</div>
+                    <div class="status-indicator">
+                        <div class="dot wait" id="hostDot"></div>
+                        <span class="status-text" id="hostText">Checking…</span>
+                    </div>
+                </div>
+                <div class="meta-card">
+                    <span class="meta-label">Plugin Version</span>
+                    <span class="meta-value" id="uxpVersion">—</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- Configuration -->
+        <section class="panel">
+            <div class="panel-title">
+                <h2>Configuration</h2>
+                <span>Shared temp directory</span>
+            </div>
+            <div class="config-copy">
+                Must match the <code>PREMIERE_TEMP_DIR</code> used by your MCP client (UXP bridge path).
+            </div>
+            <label for="dir">Temp Directory</label>
+            <div class="input-wrap">
+                <input class="field-input" type="text" id="dir" value="/tmp/premiere-mcp-uxp-bridge" />
+            </div>
+            <div class="btn btn-primary" id="btnSave" style="margin-top:10px;">Save Configuration</div>
+        </section>
+
+        <!-- Controls -->
+        <section class="panel">
+            <div class="panel-title">
+                <h2>Controls</h2>
+                <span>Restart, clear</span>
+            </div>
+            <div class="button-grid">
+                <div class="btn btn-primary" id="btnRestart">Restart Bridge</div>
+                <div class="btn btn-utility" id="btnClear">Clear Log</div>
+            </div>
+            <div class="micro-copy" style="margin-top: 10px; margin-bottom: 0;">
+                Bridge auto-starts when the panel opens. Reload the panel (close + reopen) after updating UXP code to flush stale scripts from memory.
+            </div>
+        </section>
+
+        <!-- Activity Log -->
+        <section class="panel">
+            <div class="panel-title">
+                <h2>Activity Log</h2>
+                <span>UXP telemetry</span>
+            </div>
+            <div id="log"></div>
+        </section>
+
+        <div class="footer-note">UXP Executor · MCP Bridge</div>
     </div>
 
-    <div class="row">
-      <input id="dir" type="text" value="/tmp/premiere-mcp-uxp-bridge" />
-    </div>
-    <div class="row">
-      <button id="btnStart">Start</button>
-      <button id="btnStop" class="sec" disabled>Stop</button>
-      <button id="btnClear" class="sec">Clear</button>
-      <span class="muted">ran: <span id="count">0</span></span>
-    </div>
-    <div id="log"></div>
-    <p class="muted">Reads <code>cmd_*.jsx</code> from the dir, runs as modern JS against <code>require("premierepro")</code>, writes <code>res_*.json</code>. Paired with the premiere-pro-mcp UXP bridge.</p>
     <script src="main.js"></script>
-  </body>
+</body>
 </html>

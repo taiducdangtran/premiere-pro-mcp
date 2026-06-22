@@ -224,10 +224,25 @@ function stopBridge() {
   document.getElementById("btnStop").disabled = true;
 }
 
-function saveTempDir() {
-  tempDir = document.getElementById("tempDir").value.trim();
-  log("Temp directory saved: " + tempDir);
-  try { localStorage.setItem("mcp_bridge_temp_dir", tempDir); } catch (e) {}
+var configLocked = false;
+
+function toggleConfig() {
+  var btn = document.getElementById("btnSave");
+  var input = document.getElementById("tempDir");
+  if (!configLocked) {
+    var val = input ? input.value.trim() : "";
+    if (!val) { log("Enter a temp directory first", "err"); return; }
+    tempDir = val;
+    try { localStorage.setItem("mcp_bridge_temp_dir", tempDir); } catch (e) {}
+    log("Configuration saved: " + tempDir, "ok");
+    configLocked = true;
+    if (input) input.disabled = true;
+    if (btn) { btn.textContent = "Stop Configuration"; btn.className = "danger"; }
+  } else {
+    configLocked = false;
+    if (input) input.disabled = false;
+    if (btn) { btn.textContent = "Save Configuration"; btn.className = "primary"; }
+  }
 }
 
 // ---- License activation ----
@@ -247,7 +262,21 @@ function setLicenseState(text, color) {
   var el = document.getElementById("licenseState");
   if (!el) return;
   el.textContent = text;
-  if (color) el.style.color = color;
+  el.style.color = color || "";
+}
+
+var licenseActive = false;
+
+function setActivateBtn(active) {
+  var btn = document.getElementById("btnActivate");
+  if (!btn) return;
+  if (active) {
+    btn.textContent = "Deactivate License";
+    btn.className = "danger";
+  } else {
+    btn.textContent = "Activate License";
+    btn.className = "primary";
+  }
 }
 
 function refreshLicenseState() {
@@ -257,14 +286,20 @@ function refreshLicenseState() {
       var key = (readFile(p) || "").trim();
       if (key) {
         setLicenseState("Active · " + maskKey(key), "var(--success)");
+        licenseActive = true;
+        setActivateBtn(true);
         var input = document.getElementById("licenseKey");
-        if (input && !input.value) input.value = key;
+        if (input) { if (!input.value) input.value = key; input.disabled = true; }
         return;
       }
     }
     setLicenseState("Not activated", "var(--warn)");
+    licenseActive = false;
+    setActivateBtn(false);
   } catch (e) {
     setLicenseState("Unknown", null);
+    licenseActive = false;
+    setActivateBtn(false);
   }
 }
 
@@ -276,13 +311,24 @@ function saveKeyFile(key) {
 
 function activateLicense() {
   var input = document.getElementById("licenseKey");
-  var key = input ? input.value.trim() : "";
-  if (!key) {
-    log("Enter a license key first", "err");
+  if (licenseActive) {
+    try {
+      if (fs.existsSync(licenseKeyPath())) fs.unlinkSync(licenseKeyPath());
+    } catch (e) {}
+    licenseActive = false;
+    setLicenseState("Not activated", "var(--warn)");
+    setActivateBtn(false);
+    if (input) { input.value = ""; input.disabled = false; }
+    log("License deactivated", "ok");
     return;
   }
+  var key = input ? input.value.trim() : "";
+  if (!key) { log("Enter a license key first", "err"); return; }
   try {
     saveKeyFile(key);
+    licenseActive = true;
+    setActivateBtn(true);
+    if (input) input.disabled = true;
     log("License key saved to " + licenseKeyPath(), "ok");
     log("Reconnect the MCP client (or restart Premiere) to apply it.", "ok");
     refreshLicenseState();
@@ -302,23 +348,36 @@ function wireEvents() {
 
   if (startBtn) startBtn.addEventListener("click", startBridge);
   if (stopBtn) stopBtn.addEventListener("click", stopBridge);
-  if (saveBtn) saveBtn.addEventListener("click", saveTempDir);
+  if (saveBtn) saveBtn.addEventListener("click", toggleConfig);
   if (diagBtn) diagBtn.addEventListener("click", runDiagnostics);
   if (clearBtn) clearBtn.addEventListener("click", clearLog);
   if (activateBtn) activateBtn.addEventListener("click", activateLicense);
 }
 
 // ---- Init ----
+function readPluginVersion() {
+  try {
+    var fs = require('fs');
+    var pkg = JSON.parse(fs.readFileSync(__dirname + '/../package.json', 'utf8'));
+    var el = document.getElementById('pluginVersion');
+    if (el && pkg.version) el.textContent = pkg.version;
+  } catch (e) {}
+}
+
 function init() {
+  readPluginVersion();
   var input = document.getElementById("tempDir");
   if (input) input.value = tempDir;
 
-  // Restore saved temp dir
+  // Restore saved temp dir and lock state
   try {
     var saved = localStorage.getItem("mcp_bridge_temp_dir");
     if (saved) {
       tempDir = saved;
-      if (input) input.value = tempDir;
+      if (input) { input.value = tempDir; input.disabled = true; }
+      configLocked = true;
+      var saveBtn = document.getElementById("btnSave");
+      if (saveBtn) { saveBtn.textContent = "Stop Configuration"; saveBtn.className = "danger"; }
     }
   } catch (e) {}
 
