@@ -36,6 +36,8 @@ import { getSidecarTools } from "./tools/sidecar.js";
 import { getRemotionTools } from "./tools/remotion.js";
 import { getAnalyticsTools } from "./tools/analytics.js";
 import { getEffectsGradeTools } from "./tools/effects-grade.js";
+import { getAnimationPresetTools } from "./tools/animation-presets.js";
+import { getProductVideoTools } from "./tools/product-video.js";
 import { EXTENDSCRIPT_REFERENCE } from "./resources/extendscript-reference.js";
 import { z } from "zod";
 
@@ -209,6 +211,8 @@ export function createServer(bridgeOptions: BridgeOptions, dashboard?: Dashboard
     ...getRemotionTools(bridgeOptions),
     ...getAnalyticsTools(bridgeOptions),
     ...getEffectsGradeTools(bridgeOptions),
+    ...getAnimationPresetTools(bridgeOptions),
+    ...getProductVideoTools(bridgeOptions),
   };
 
   // Register each tool with the MCP server
