@@ -78,6 +78,8 @@ một bộ năng lực dựng video hoàn chỉnh — và dễ bổ sung mảnh 
 
 ### Lớp 3 — After Effects (AE MCP)
 
+> Các skill AE đã **tách sang repo `after-effects-mcp/skills/`** (không còn nằm trong premiere). Bảng dưới giữ làm catalog tham chiếu.
+
 | Skill | Nhiệm vụ |
 |---|---|
 | `ae-hub` | Hub điều hướng AE — router cho toàn bộ AE MCP |
@@ -92,7 +94,8 @@ một bộ năng lực dựng video hoàn chỉnh — và dễ bổ sung mảnh 
 | Skill | App | Nhiệm vụ |
 |---|---|---|
 | `speech-to-text` | Premiere + AE | Transcribe sequence, export SRT/captions, cut filler words; AE: import SRT thành text layers |
-| `background-removal` | After Effects | Tách nền: Keylight (green/blue screen), Rotobrush mask, Content-Aware Fill, Mocha Pro, Set Matte |
+
+> `background-removal` (keying/rotobrush — thuần AE) đã chuyển sang `after-effects-mcp/skills/`.
 
 ## Cách hoạt động
 
@@ -105,9 +108,9 @@ một bộ năng lực dựng video hoàn chỉnh — và dễ bổ sung mảnh 
 ## Vị trí & cài đặt
 
 - Skill Premiere: `premiere-pro-mcp/.claude/skills/premiere-*` (versioned bằng git).
-- Skill AE: `premiere-pro-mcp/.claude/skills/ae-*` (copy từ after-effects-mcp, versioned).
-- Skill cross-app: `premiere-pro-mcp/.claude/skills/speech-to-text` + `background-removal`.
-- Symlink global: `~/.claude/skills/premiere-*` + `ae-*` + `speech-to-text` + `background-removal`.
+- Skill AE: `after-effects-mcp/skills/ae-*` + `background-removal` (đã tách khỏi premiere — sống ở repo AE, versioned).
+- Skill cross-app (còn ở premiere): `premiere-pro-mcp/.claude/skills/speech-to-text`.
+- Symlink global: `~/.claude/skills/premiere-*` + `speech-to-text`.
 - Build binary (`scripts/build-binary.sh`) tự copy `.claude/skills/` vào binary → người cài MCP nhận luôn toàn bộ skill.
 
 ## Mở rộng — thêm mảnh ghép mới
