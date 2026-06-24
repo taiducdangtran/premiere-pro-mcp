@@ -5,7 +5,7 @@ import { createServer } from "./server.js";
 import { createDashboard } from "./dashboard.js";
 import { cleanupTempDir, getTempDir } from "./bridge/file-bridge.js";
 import { ASSET_ROOT } from "./runtime-paths.js";
-import { registerMcpClient, installSkills, cleanStaleUxpPanels, type McpClient } from "./install-client.js";
+import { registerMcpClient, cleanStaleUxpPanels, type McpClient } from "./install-client.js";
 import { checkLicense, activateLicense } from "./license.js";
 import { execSync } from "child_process";
 import path from "path";
@@ -118,9 +118,9 @@ if (args.includes("--install")) {
       }
     } catch (e) {
       // A single client's bad/locked config must NOT abort the whole install —
-      // doing process.exit(1) here silently skipped Step 3 (skills) AND every
-      // client after this one. This bit Windows hardest: Antigravity writes 2–3
-      // mcp_config.json files there (vs a single symlink on macOS) and
+      // doing process.exit(1) here silently skipped every client after this one
+      // (and the UXP-panel cleanup below). This bit Windows hardest: Antigravity
+      // writes 2–3 mcp_config.json files there (vs a single symlink on macOS) and
       // ~/.claude.json can be mid-rewrite, so the odds one file is malformed or
       // locked are much higher. Log it, keep going, surface it at the end.
       registrationFailed.push(client);
@@ -128,20 +128,7 @@ if (args.includes("--install")) {
     }
   }
 
-  // Step 3 — install the bundled video-editing skills into ~/.claude/skills so
-  // they're ready in Claude Code immediately. Best-effort: never fail install.
-  let skillsInstalled = 0;
-  try {
-    const { installed, targets } = installSkills(projectRoot);
-    skillsInstalled = installed.length;
-    if (installed.length) {
-      console.log(`\n→ Installed ${installed.length} video-editing skills → ${targets.join(", ")}`);
-    }
-  } catch (e) {
-    console.error(`  Skill install skipped: ${e instanceof Error ? e.message : String(e)}`);
-  }
-
-  // Step 4 — remove stale UXP panel version folders so Premiere shows only the
+  // Step 3 — remove stale UXP panel version folders so Premiere shows only the
   // newest (leftover ..._<ver> dirs appear as duplicate panels). Best-effort.
   try {
     const removed = cleanStaleUxpPanels();
@@ -160,13 +147,11 @@ Next steps:
   2. FULLY QUIT and reopen ${clients.join(" + ")} — don't just close the window;
      quit from the system tray / menu so it reloads its config (the app rewrites
      config on exit, so a half-closed app can clobber what was just installed).
-     The server appears as "premiere-pro".${skillsInstalled ? `
-  3. ${skillsInstalled} video-editing skills are installed — in Claude Code type
-     /tglt-video-editing to start.` : ""}${registrationFailed.length ? `
+     The server appears as "premiere-pro".${registrationFailed.length ? `
 
 ⚠ Could not register: ${registrationFailed.join(", ")} (config missing/locked/invalid
-   JSON). Skills + the other clients were still installed. Fix or delete that
-   client's config, then re-run:  premiere-pro-mcp --install --skip-cep` : ""}
+   JSON). The other clients were still registered. Fix or delete that client's
+   config, then re-run:  premiere-pro-mcp --install --skip-cep` : ""}
 `);
   process.exit(0);
 }
