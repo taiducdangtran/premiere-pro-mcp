@@ -28,7 +28,12 @@ const MAP_FILE = path.join(REPO_ROOT, 'docs/MAP.md');
 const SKILLS_DIR = path.join(os.homedir(), '.claude/skills');
 // AE tools moved out of stdio-server.ts into tools/*.ts (the thin entry file only
 // declares 5 names: server + resources/prompts). Count the real registry instead.
-const AE_TOOLS_DIR = path.join(os.homedir(), 'after-effects-mcp/src/tools');
+// Resolve the AE repo as a SIBLING of this one first (adobe-mcp/after-effects-mcp),
+// falling back to the legacy ~/after-effects-mcp location for older checkouts.
+const AE_TOOLS_DIR = [
+  path.resolve(REPO_ROOT, '../after-effects-mcp/src/tools'),
+  path.join(os.homedir(), 'after-effects-mcp/src/tools'),
+].find((p) => fs.existsSync(p)) ?? path.join(os.homedir(), 'after-effects-mcp/src/tools');
 const CATALOG_SUMMARY =
   '/Volumes/Hi/EDITOR/Premiere Pro/Premiere MCP Video Editor/1- MOGRT and Library/catalog/summary.json';
 

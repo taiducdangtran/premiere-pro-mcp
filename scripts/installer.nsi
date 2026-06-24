@@ -57,6 +57,20 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "English"
 
 Section "Install"
+  ; --- 0. Stop any running server so its .exe isn't file-locked ------------
+  ; A previous version's MCP server keeps premiere-pro-mcp.exe RUNNING — it's
+  ; launched (and held open) by Claude Desktop / Claude Code, and the CEP bridge
+  ; spawns the premiere-sidecar.exe child. Windows locks a running executable's
+  ; file, so RMDir/File below would fail with "Error opening file for writing"
+  ; on upgrade. Kill them first (/T also takes the spawned sidecar), then give
+  ; the OS a moment to release the lock before we overwrite.
+  DetailPrint "Dong server cu dang chay (neu co)..."
+  nsExec::ExecToLog 'taskkill /F /T /IM premiere-pro-mcp.exe'
+  Pop $0
+  nsExec::ExecToLog 'taskkill /F /IM premiere-sidecar.exe'
+  Pop $0
+  Sleep 1500
+
   ; --- 1. App files into the per-user programs dir -------------------------
   ; Wipe any previous install in this dir first so the new version fully
   ; replaces it (no stale files from older versions). User data lives in

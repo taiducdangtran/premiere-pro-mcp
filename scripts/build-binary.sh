@@ -21,6 +21,19 @@ command -v bun >/dev/null || { echo "ERROR: bun not found. Install from https://
 
 VER="$(node -p "require('./package.json').version")"
 
+# Real tool count from source (same heuristic as scripts/build-map.mjs: a
+# 4-space `key: {` whose body declares description/parameters/handler). Injected
+# into README-INTERNAL so the shipped count can never drift from the binary.
+TOOLCOUNT="$(node -e '
+const fs=require("fs"),path=require("path"),dir="src/tools";let n=0;
+for(const f of fs.readdirSync(dir)){
+  if(!f.endsWith(".ts")||f.endsWith(".d.ts")||f.endsWith(".bak"))continue;
+  const L=fs.readFileSync(path.join(dir,f),"utf-8").split("\n");
+  for(let i=0;i<L.length;i++){const m=L[i].match(/^    ([a-z_0-9]+): \{$/);if(m&&/\b(description|parameters|handler):/.test(L.slice(i+1,i+6).join("\n")))n++;}
+}
+process.stdout.write(String(n));
+' 2>/dev/null || echo '?')"
+
 # --- resolve platform label + bun --target -----------------------------------
 HOST_OS="$(uname -s)"; HOST_ARCH="$(uname -m)"
 case "${BUN_TARGET:-}" in
@@ -177,7 +190,7 @@ After install:
   1. Restart Premiere Pro > Window > Extensions > MCP Bridge > Start Bridge.
   2. Restart your MCP client. The server appears as "premiere-pro".
 
-The ${BIN} binary is self-contained (no Node/Python needed for the core 516
+The ${BIN} binary is self-contained (no Node/Python needed for the core ${TOOLCOUNT}
 tools). Do not move it out of this folder — it loads cep-plugin/, scripts/ and
 sidecar/ from beside itself.
 
