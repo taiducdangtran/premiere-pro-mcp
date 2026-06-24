@@ -395,7 +395,12 @@ export function getTextTools(bridgeOptions: BridgeOptions) {
         property_name: string;
         value: any;
       }) => {
-        const valueLiteral = JSON.stringify(args.value);
+        let valueLiteral = JSON.stringify(args.value);
+        // JSON.stringify leaves U+2028/U+2029 raw; they are ES3 line terminators
+        // and would break the embedded ExtendScript string literal at parse time.
+        if (typeof valueLiteral === "string") {
+          valueLiteral = valueLiteral.replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+        }
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");

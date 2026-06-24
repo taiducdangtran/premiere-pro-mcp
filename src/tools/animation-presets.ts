@@ -199,7 +199,7 @@ export function getAnimationPresetTools(bridgeOptions: BridgeOptions) {
               try { v = prop.getValue(0, 0); } catch(e2) { v = null; }
             }
             if (!v) return [960, 540];
-            if (Array.isArray(v)) return [v[0], v[1]];
+            if (v instanceof Array) return [v[0], v[1]];
             if (typeof v === "object" && v.x !== undefined) return [v.x, v.y];
             return [960, 540];
           }

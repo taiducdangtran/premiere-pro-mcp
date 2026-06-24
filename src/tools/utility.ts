@@ -956,9 +956,15 @@ export function getUtilityTools(bridgeOptions: BridgeOptions) {
             trackIndex: result.trackIndex
           };
 
-          // Find linked clips by matching projectItem and overlapping time
+          // Find linked clips by matching projectItem and overlapping time.
+          // Bug fix: __findClip's cross-sequence fallback can resolve a clip in a
+          // NON-active sequence (result.sequenceId), so scan THAT sequence — not
+          // app.project.activeSequence, which would walk the wrong tracks and
+          // return linkedClips:[] for a clip that is actually linked.
           var linked = [];
-          var seq = app.project.activeSequence;
+          var seq = result.sequenceId ? __findSequence(result.sequenceId) : null;
+          if (!seq) seq = app.project.activeSequence;
+          if (!seq) return __error("Could not resolve the sequence containing the clip");
           var clipStart = clip.start.ticks;
           var clipEnd = clip.end.ticks;
           var srcId = null;

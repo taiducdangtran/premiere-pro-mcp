@@ -802,11 +802,13 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
                   for (var mpi = 0; mpi < mcomp.properties.numItems; mpi++) {
                     if (mcomp.properties[mpi].displayName === "Position") {
                       try {
-                        // Position is [x, y] normalized. Read current then offset Y.
-                        var curVal = mcomp.properties[mpi].getValue ? mcomp.properties[mpi].getValue() : [0.5, 0.5];
-                        var curX = (curVal && curVal[0] !== undefined) ? curVal[0] : 0.5;
-                        var curY = (curVal && curVal[1] !== undefined) ? curVal[1] : 0.5;
-                        var newY = curY + off.offset_y_normalized;
+                        // Position is [x, y] in PIXELS (e.g. [540, 960] for 1080x1920),
+                        // NOT normalized. Read current then offset Y by the normalized
+                        // amount scaled to frame height. Fallback is the pixel center.
+                        var curVal = mcomp.properties[mpi].getValue ? mcomp.properties[mpi].getValue() : [w / 2, h / 2];
+                        var curX = (curVal && curVal[0] !== undefined) ? curVal[0] : w / 2;
+                        var curY = (curVal && curVal[1] !== undefined) ? curVal[1] : h / 2;
+                        var newY = curY + (off.offset_y_normalized * h);
                         mcomp.properties[mpi].setValue([curX, newY], true);
                         clipsTouched.push({ name: clip.name, oldY: curY, newY: newY });
                       } catch(eP) { clipsTouched.push({ name: clip.name, error: eP.toString() }); }
@@ -899,7 +901,7 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
           var nestedSeq = null;
           for (var i = 0; i < app.project.sequences.numSequences; i++) {
             var s = app.project.sequences[i];
-            if (s.name === projectItem.name || s.sequenceID === projectItem.nodeId) {
+            if ((s.projectItem && s.projectItem.nodeId === projectItem.nodeId) || s.name === projectItem.name) {
               nestedSeq = s;
               break;
             }
@@ -910,30 +912,62 @@ export function getSequenceTools(bridgeOptions: BridgeOptions) {
           var startTicks = clip.start.ticks;
           var trackIndex = result.trackIndex;
           var trackType = result.trackType;
-          
-          // Remove the nested sequence clip
-          clip.remove(false, false);
-          
-          // Copy clips from the nested sequence to the current timeline
-          var addedClips = [];
-          var tracks = trackType === "video" ? nestedSeq.videoTracks : nestedSeq.audioTracks;
-          for (var t = 0; t < tracks.numTracks; t++) {
-            var track = tracks[t];
-            for (var c = 0; c < track.clips.numItems; c++) {
-              var nestedClip = track.clips[c];
-              if (nestedClip.projectItem) {
-                var insertTime = (parseFloat(startTicks) + parseFloat(nestedClip.start.ticks)).toString();
-                var targetTrack = trackIndex + t;
-                if (trackType === "video") {
-                  seq.insertClip(nestedClip.projectItem, insertTime, targetTrack, targetTrack);
-                } else {
-                  seq.insertClip(nestedClip.projectItem, insertTime, 0, targetTrack);
-                }
-                addedClips.push(nestedClip.name);
+
+          // A nest is a single source placed on BOTH a video and an audio track,
+          // linked together. node_id resolves to only ONE of those TrackItems, so we
+          // must remove the matched clip AND its linked counterpart(s) — otherwise the
+          // un-removed half stays on the timeline as an orphaned nest reference.
+          var linkedItems = null;
+          try { linkedItems = clip.getLinkedItems(); } catch (eLnk) {}
+          if (linkedItems) {
+            for (var li = 0; li < linkedItems.numItems; li++) {
+              var linkedClip = linkedItems[li];
+              if (linkedClip && linkedClip.nodeId !== clip.nodeId) {
+                try { linkedClip.remove(false, false); } catch (eLR) {}
               }
             }
           }
-          
+          // Remove the matched nested sequence clip.
+          clip.remove(false, false);
+
+          // Re-insert the nested sequence's contents. We DON'T know whether node_id
+          // resolved to the video or audio half, and unnesting must restore BOTH media
+          // types. So iterate the nest's video tracks (insert onto video axis) AND its
+          // audio tracks (insert onto audio axis), regardless of which matched.
+          //
+          // result.trackIndex is the index ON THE MATCHED AXIS only. Using it as the
+          // base for BOTH axes mis-routes the other half (e.g. if node_id resolved to
+          // the audio half, video clips would land on an audio-indexed track). Derive a
+          // per-axis base: trackIndex applies only to its own media type, the other axis
+          // starts at 0.
+          var vBase = (trackType === "video") ? trackIndex : 0;
+          var aBase = (trackType === "audio") ? trackIndex : 0;
+          var addedClips = [];
+
+          for (var vt = 0; vt < nestedSeq.videoTracks.numTracks; vt++) {
+            var vTrack = nestedSeq.videoTracks[vt];
+            for (var vc = 0; vc < vTrack.clips.numItems; vc++) {
+              var vNested = vTrack.clips[vc];
+              if (vNested.projectItem) {
+                var vInsertTime = (parseFloat(startTicks) + parseFloat(vNested.start.ticks)).toString();
+                seq.insertClip(vNested.projectItem, vInsertTime, vBase + vt, -1);
+                addedClips.push(vNested.name);
+              }
+            }
+          }
+
+          for (var at = 0; at < nestedSeq.audioTracks.numTracks; at++) {
+            var aTrack = nestedSeq.audioTracks[at];
+            for (var ac = 0; ac < aTrack.clips.numItems; ac++) {
+              var aNested = aTrack.clips[ac];
+              if (aNested.projectItem) {
+                var aInsertTime = (parseFloat(startTicks) + parseFloat(aNested.start.ticks)).toString();
+                seq.insertClip(aNested.projectItem, aInsertTime, -1, aBase + at);
+                addedClips.push(aNested.name);
+              }
+            }
+          }
+
           return __result({
             unnested: true,
             nestedSequence: clipName,

@@ -1243,6 +1243,7 @@ export function getEffectsBlurShadowTools(bridgeOptions: BridgeOptions) {
             var qeSeq = qe.project.getActiveSequence();
             var qeTrack = qeSeq.getVideoTrackAt(result.trackIndex);
             var qeClip = __getQEClip(result);
+            if (!qeClip) return __error("QE clip not found (cross-sequence or empty placeholder)");
             var lumetriEff = qe.project.getVideoEffectByName("Lumetri Color");
             if (!lumetriEff || !lumetriEff.name) return __error("Lumetri Color effect unavailable");
             qeClip.addVideoEffect(lumetriEff);

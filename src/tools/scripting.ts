@@ -124,6 +124,10 @@ Examples:
       },
       handler: async (args: { object_path: string; max_depth?: number }) => {
         const maxDepth = Math.min(args.max_depth ?? 1, 3);
+        // Escape the path for safe embedding in the double-quoted ERROR string
+        // literals below. The actual eval/access line keeps the RAW path —
+        // escaping would change the eval semantics.
+        const ep = escapeForExtendScript(args.object_path);
         const script = buildToolScript(`
           function inspectObj(obj, depth, maxD) {
             if (depth > maxD) return "<max depth>";
@@ -194,15 +198,15 @@ Examples:
           
           try {
             var obj = ${args.object_path};
-            if (obj === null || obj === undefined) return __error("Object is null or undefined: ${args.object_path}");
+            if (obj === null || obj === undefined) return __error("Object is null or undefined: ${ep}");
             var inspection = inspectObj(obj, 0, ${maxDepth});
             return __result({
-              path: "${args.object_path}",
+              path: "${ep}",
               type: typeof obj,
               inspection: inspection
             });
           } catch(e) {
-            return __error("Cannot access: ${args.object_path} — " + e.toString());
+            return __error("Cannot access: ${ep} — " + e.toString());
           }
         `);
         return sendRawCommand(script, bridgeOptions);
@@ -381,7 +385,7 @@ Examples:
       },
       handler: async (args: { sequence_id?: string }) => {
         const seqLookup = args.sequence_id
-          ? `var seq = __findSequence("${args.sequence_id}"); if (!seq) return __error("Sequence not found");`
+          ? `var seq = __findSequence("${escapeForExtendScript(args.sequence_id)}"); if (!seq) return __error("Sequence not found");`
           : `var seq = app.project.activeSequence; if (!seq) return __error("No active sequence");`;
 
         const script = buildToolScript(`

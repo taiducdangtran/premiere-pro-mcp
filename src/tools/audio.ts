@@ -215,9 +215,9 @@ export function getAudioTools(bridgeOptions: BridgeOptions) {
                   }
                 } catch(eGet) {}
                 var pName = "";
-                try { pName = String(p.displayName || "").replace(/^\s+|\s+$/g, ""); } catch(eNm) {}
+                try { pName = String(p.displayName || "").replace(/^\\s+|\\s+$/g, ""); } catch(eNm) {}
                 if (!pName) {
-                  try { pName = String(p.name || "").replace(/^\s+|\s+$/g, ""); } catch(eN2) {}
+                  try { pName = String(p.name || "").replace(/^\\s+|\\s+$/g, ""); } catch(eN2) {}
                 }
                 allProps.push({ index: j, name: pName || "(unnamed)", value: pv, isTimeVarying: isTV });
                 if (p.displayName.toLowerCase() === "level") { levelVal = pv; levelProp = p; }

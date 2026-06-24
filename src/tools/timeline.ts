@@ -557,9 +557,12 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           var newTrackIndex = result.trackIndex + 1;
           var startTicks = clip.start.ticks;
 
-          // Bug #138 family: snapshot the destination track so we can identify
-          // the new clip's nodeId after insertClip.
-          var destTrack = seq.videoTracks[newTrackIndex] || seq.audioTracks[newTrackIndex];
+          // Route by trackType: an AUDIO clip must duplicate onto an AUDIO track and
+          // an audio insertClip axis (videoTrackIndex=-1), and report the new clip id
+          // from the audio track. Previously this used video-track logic for both,
+          // dropping audio dupes onto the wrong track and mis-reporting the new id.
+          var isVideo = result.trackType === "video";
+          var destTrack = isVideo ? seq.videoTracks[newTrackIndex] : seq.audioTracks[newTrackIndex];
           var beforeIds = {};
           if (destTrack) {
             for (var bi = 0; bi < destTrack.clips.numItems; bi++) {
@@ -567,7 +570,7 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
             }
           }
 
-          seq.insertClip(projectItem, startTicks, newTrackIndex, newTrackIndex);
+          seq.insertClip(projectItem, startTicks, isVideo ? newTrackIndex : -1, isVideo ? -1 : newTrackIndex);
 
           var newItemNodeId = null;
           var newItemName = null;
@@ -585,6 +588,7 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           return __result({
             duplicated: true,
             clipName: clip.name,
+            trackType: result.trackType,
             newTrackIndex: newTrackIndex,
             newItemNodeId: newItemNodeId,
             newItemName: newItemName
@@ -811,11 +815,13 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           // Remove old clip
           clip.remove(false, false);
           
-          // Insert new clip at same position
+          // Insert new clip at same position. Route by media type using the
+          // -1 sentinel for the unused axis so audio doesn't get mis-routed
+          // onto a same-indexed video track (or vice-versa).
           if (trackType === "video") {
-            seq.insertClip(newItem, startTicks, trackIndex, trackIndex);
+            seq.insertClip(newItem, startTicks, trackIndex, -1);
           } else {
-            seq.insertClip(newItem, startTicks, 0, trackIndex);
+            seq.insertClip(newItem, startTicks, -1, trackIndex);
           }
           
           return __result({
@@ -1504,7 +1510,7 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
         const linked = args.linked !== false;
         const script = buildToolScript(`
           // Bug #136 (v1.2.37): refuse cross-seq DOM mutation.
-          var __fc = __findClipForMutation("${args.node_id.replace(/"/g, '\\"')}");
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
           if (!__fc.ok) return __fc.error;
           var result = __fc.result;
           var clip = result.clip;

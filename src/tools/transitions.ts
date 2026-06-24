@@ -329,11 +329,15 @@ export function getTransitionsTools(bridgeOptions: BridgeOptions) {
                   var t0 = ${args.time_seconds} - ${duckRamp};
                   var t1 = ${args.time_seconds};
                   var t2 = ${args.time_seconds} + ${duckRamp};
+                  // Volume>Level is a NORMALIZED LINEAR gain (1.0 = unity/0 dB, 0 = silence),
+                  // NOT decibels. Convert the dB dip to a linear factor and anchor the
+                  // un-ducked keyframes at unity (1.0) instead of silence (0).
+                  var duckLinear = Math.pow(10, (${duckDb}) / 20);
                   try {
-                    addK(t0, 0);
-                    addK(t1, ${duckDb});
-                    addK(t2, 0);
-                    duckResult = { applied: true, clipName: bgmClip.name, keyframes: [{ time: t0, level: 0 }, { time: t1, level: ${duckDb} }, { time: t2, level: 0 }] };
+                    addK(t0, 1.0);
+                    addK(t1, duckLinear);
+                    addK(t2, 1.0);
+                    duckResult = { applied: true, clipName: bgmClip.name, duckDb: ${duckDb}, duckLinear: duckLinear, keyframes: [{ time: t0, level: 1.0 }, { time: t1, level: duckLinear }, { time: t2, level: 1.0 }] };
                   } catch(eKf) {
                     duckResult = { error: "keyframe add threw: " + eKf.toString() };
                   }
@@ -495,6 +499,234 @@ export function getTransitionsTools(bridgeOptions: BridgeOptions) {
           } catch (ex) {
             return __error("Failed: " + ex.toString());
           }
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
+    set_transition_duration: {
+      description:
+        "Set the duration of an existing transition at a cut point. " +
+        "Probes 4 approaches in order: (1) DOM Time.seconds mutation on tr.start/end, " +
+        "(2) new Time() object assignment, (3) QE clip transition properties (setTransitionDuration / outTransition.setDuration), " +
+        "(4) remove + re-add with 3-arg qeClip.addTransition(transQE, alignment, frames) — " +
+        "which may work on Premiere < 25.4 but is 2-arg (duration ignored) on 25.4+. " +
+        "KNOWN LIMITATION (Premiere 26.x): all DOM property setters for transitions are no-ops and " +
+        "the QE duration API is not exposed — the tool returns set:false with blocked:true and " +
+        "a full attempts log. Workaround: drag the transition edge in the Timeline panel, or " +
+        "double-click the transition and enter duration in Effect Controls.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          track_type: {
+            type: "string",
+            enum: ["video", "audio"],
+            description: "Track type (default: video)",
+          },
+          track_index: {
+            type: "number",
+            description: "Track index (0-based)",
+          },
+          cut_point_seconds: {
+            type: "number",
+            description: "Time in seconds of the cut where the transition lives (the boundary between two clips)",
+          },
+          duration_seconds: {
+            type: "number",
+            description: "New duration for the transition in seconds",
+          },
+        },
+        required: ["track_index", "cut_point_seconds", "duration_seconds"],
+      },
+      handler: async (args: {
+        track_type?: string;
+        track_index: number;
+        cut_point_seconds: number;
+        duration_seconds: number;
+      }) => {
+        const trackType = args.track_type || "video";
+        const script = buildToolScript(`
+          var seq = app.project.activeSequence;
+          if (!seq) return __error("No active sequence");
+          app.enableQE();
+
+          var domTrack = ${trackType === "audio"
+            ? `seq.audioTracks[${args.track_index}]`
+            : `seq.videoTracks[${args.track_index}]`};
+          if (!domTrack) return __error("Track not found: ${trackType} index ${args.track_index}");
+          if (!domTrack.transitions) return __error("Track has no transitions collection");
+
+          var cutTicks    = __secondsToTicks(${args.cut_point_seconds});
+          var newDurTicks = __secondsToTicks(${args.duration_seconds});
+          var fps         = __getSequenceFps(seq);
+          var frameTicks  = TICKS_PER_SECOND / fps;
+          var newDurFrames = Math.round(${args.duration_seconds} * fps);
+
+          // --- Find the transition whose span contains the cut point ---
+          var hitTr = null, hitIdx = -1;
+          for (var ti = 0; ti < domTrack.transitions.numItems; ti++) {
+            var tr = domTrack.transitions[ti];
+            if (!tr || !tr.start || !tr.end) continue;
+            var trS = parseFloat(tr.start.ticks);
+            var trE = parseFloat(tr.end.ticks);
+            var trM = (trS + trE) / 2;
+            var matches = (cutTicks >= trS - frameTicks && cutTicks <= trE + frameTicks)
+              || Math.abs(trM - cutTicks) <= frameTicks
+              || Math.abs(trS - cutTicks) <= frameTicks
+              || Math.abs(trE - cutTicks) <= frameTicks;
+            if (matches) { hitTr = tr; hitIdx = ti; break; }
+          }
+          if (!hitTr) return __error(
+            "No transition found at cut_point_seconds=${args.cut_point_seconds} on ${trackType} track ${args.track_index}. " +
+            "Use list_available_transitions or inspect the track to confirm a transition exists there."
+          );
+
+          var oldStartTicks = parseFloat(hitTr.start.ticks);
+          var oldEndTicks   = parseFloat(hitTr.end.ticks);
+          var oldDurTicks   = oldEndTicks - oldStartTicks;
+          var trCenter      = (oldStartTicks + oldEndTicks) / 2;
+          var newStartTicks = trCenter - newDurTicks / 2;
+          var newEndTicks   = trCenter + newDurTicks / 2;
+          var attempts      = [];
+
+          function __readBackDur() {
+            try { return parseFloat(hitTr.end.ticks) - parseFloat(hitTr.start.ticks); } catch(e) { return oldDurTicks; }
+          }
+          function __durMoved(afterDurTicks) {
+            return Math.abs(afterDurTicks - newDurTicks) < frameTicks * 2;
+          }
+
+          // --- Attempt 1: Mutate existing Time objects via .seconds ---
+          try {
+            hitTr.start.seconds = newStartTicks / TICKS_PER_SECOND;
+            hitTr.end.seconds   = newEndTicks   / TICKS_PER_SECOND;
+            var a1dur = __readBackDur();
+            var ok1 = __durMoved(a1dur);
+            attempts.push({ method: "tr.start/end.seconds mutation", verified: ok1, resultDurationSeconds: a1dur / TICKS_PER_SECOND });
+            if (ok1) return __result({
+              set: true, method: "tr.start/end.seconds mutation",
+              oldDurationSeconds: oldDurTicks / TICKS_PER_SECOND,
+              newDurationSeconds: a1dur / TICKS_PER_SECOND,
+              trackIndex: ${args.track_index}, transitionIndex: hitIdx
+            });
+          } catch(e1) { attempts.push({ method: "tr.start/end.seconds mutation", error: e1.toString() }); }
+
+          // --- Attempt 2: Assign new Time() objects to tr.start / tr.end ---
+          try {
+            var ts = new Time(); ts.ticks = String(Math.round(newStartTicks));
+            var te = new Time(); te.ticks = String(Math.round(newEndTicks));
+            hitTr.start = ts;
+            hitTr.end   = te;
+            var a2dur = __readBackDur();
+            var ok2 = __durMoved(a2dur);
+            attempts.push({ method: "new Time() object assignment", verified: ok2, resultDurationSeconds: a2dur / TICKS_PER_SECOND });
+            if (ok2) return __result({
+              set: true, method: "new Time() object assignment",
+              oldDurationSeconds: oldDurTicks / TICKS_PER_SECOND,
+              newDurationSeconds: a2dur / TICKS_PER_SECOND,
+              trackIndex: ${args.track_index}, transitionIndex: hitIdx
+            });
+          } catch(e2) { attempts.push({ method: "new Time() object assignment", error: e2.toString() }); }
+
+          // --- Attempt 3: QE clip transition properties ---
+          try {
+            var qeSeq3 = qe.project.getActiveSequence();
+            var qeTrack3 = ${trackType === "audio"
+              ? `qeSeq3.getAudioTrackAt(${args.track_index})`
+              : `qeSeq3.getVideoTrackAt(${args.track_index})`};
+            var clipIdx3 = -1;
+            for (var c3 = 0; c3 < domTrack.clips.numItems; c3++) {
+              if (Math.abs(parseFloat(domTrack.clips[c3].end.ticks) - cutTicks) < frameTicks * 2) { clipIdx3 = c3; break; }
+            }
+            var tried3 = [];
+            if (clipIdx3 >= 0 && qeTrack3) {
+              var fr3 = { trackIndex: ${args.track_index}, clipIndex: clipIdx3, trackType: "${trackType}", sequenceId: null };
+              var qeClip3 = __getQEClip(fr3);
+              if (qeClip3) {
+                if (typeof qeClip3.setTransitionDuration === "function") {
+                  qeClip3.setTransitionDuration(newDurFrames);
+                  tried3.push("qeClip.setTransitionDuration(" + newDurFrames + ")");
+                }
+                var qeTr3 = null;
+                try { qeTr3 = qeClip3.outTransition; } catch(eOT) {}
+                if (!qeTr3) { try { qeTr3 = qeClip3.transitionOut; } catch(eTRO) {} }
+                if (qeTr3) {
+                  if (typeof qeTr3.setDuration === "function") { try { qeTr3.setDuration(newDurFrames); tried3.push("qeTr.setDuration(" + newDurFrames + ")"); } catch(eSD) {} }
+                  if (typeof qeTr3.duration !== "undefined") { try { qeTr3.duration = newDurFrames; tried3.push("qeTr.duration=" + newDurFrames); } catch(eDU) {} }
+                }
+              } else { tried3.push("QE clip not found for clipIdx3=" + clipIdx3); }
+            } else { tried3.push("no clip ends at cut point or QE track unavailable"); }
+            var a3dur = __readBackDur();
+            var ok3 = tried3.length > 0 && __durMoved(a3dur);
+            attempts.push({ method: "QE clip transition properties", tried: tried3, verified: ok3, resultDurationSeconds: a3dur / TICKS_PER_SECOND });
+            if (ok3) return __result({
+              set: true, method: "QE clip transition properties", triedAPIs: tried3,
+              oldDurationSeconds: oldDurTicks / TICKS_PER_SECOND,
+              newDurationSeconds: a3dur / TICKS_PER_SECOND
+            });
+          } catch(e3) { attempts.push({ method: "QE clip transition properties", error: e3.toString() }); }
+
+          // --- Attempt 4: Remove + re-add with 3-arg addTransition (works on Premiere < 25.4) ---
+          // Note: hitTr reference may become stale after remove; re-find after re-add.
+          try {
+            var trName4 = "";
+            try { trName4 = hitTr.name || hitTr.displayName || ""; } catch(eN4) {}
+            if (trName4) {
+              var trQE4 = ${trackType === "audio"
+                ? `qe.project.getAudioTransitionByName(trName4)`
+                : `qe.project.getVideoTransitionByName(trName4)`};
+              if (trQE4 && trQE4.name) {
+                var clipIdx4 = -1;
+                for (var c4 = 0; c4 < domTrack.clips.numItems; c4++) {
+                  if (Math.abs(parseFloat(domTrack.clips[c4].end.ticks) - cutTicks) < frameTicks * 2) { clipIdx4 = c4; break; }
+                }
+                if (clipIdx4 >= 0) {
+                  var fr4 = { trackIndex: ${args.track_index}, clipIndex: clipIdx4, trackType: "${trackType}", sequenceId: null };
+                  var qeClip4 = __getQEClip(fr4);
+                  if (qeClip4) {
+                    try { hitTr.remove(false, false); } catch(eRm4) {}
+                    // 3-arg: some pre-25.4 builds accept (transition, alignment, durationFrames)
+                    try { qeClip4.addTransition(trQE4, 1, newDurFrames); } catch(eA3) {
+                      try { qeClip4.addTransition(trQE4, 1); } catch(eA2) {}
+                    }
+                    // Re-find the transition to read back actual duration
+                    var finalDur4 = null;
+                    for (var ti4 = 0; ti4 < domTrack.transitions.numItems; ti4++) {
+                      var tr4 = domTrack.transitions[ti4];
+                      if (!tr4 || !tr4.start || !tr4.end) continue;
+                      var s4 = parseFloat(tr4.start.ticks), e4b = parseFloat(tr4.end.ticks), m4 = (s4 + e4b) / 2;
+                      if (Math.abs(m4 - cutTicks) < frameTicks * 4 || (cutTicks >= s4 - frameTicks && cutTicks <= e4b + frameTicks)) {
+                        finalDur4 = (e4b - s4) / TICKS_PER_SECOND;
+                        break;
+                      }
+                    }
+                    var ok4 = finalDur4 !== null && Math.abs(finalDur4 - ${args.duration_seconds}) < (2 / fps + 0.01);
+                    attempts.push({ method: "remove + re-add (3-arg addTransition)", transitionName: trName4, finalDurationSeconds: finalDur4, verified: ok4 });
+                    if (ok4) return __result({
+                      set: true, method: "remove + re-add (qeClip.addTransition 3-arg)",
+                      transitionName: trName4,
+                      oldDurationSeconds: oldDurTicks / TICKS_PER_SECOND,
+                      newDurationSeconds: finalDur4
+                    });
+                  } else { attempts.push({ method: "remove + re-add (3-arg addTransition)", error: "QE clip not found" }); }
+                } else { attempts.push({ method: "remove + re-add (3-arg addTransition)", error: "no clip ends at cut point" }); }
+              } else { attempts.push({ method: "remove + re-add (3-arg addTransition)", error: "QE transition not found by name: " + trName4 }); }
+            } else { attempts.push({ method: "remove + re-add (3-arg addTransition)", error: "could not read transition name from DOM object" }); }
+          } catch(e4) { attempts.push({ method: "remove + re-add (3-arg addTransition)", error: e4.toString() }); }
+
+          // All attempts failed
+          return __result({
+            set: false,
+            blocked: true,
+            note: "set_transition_duration: all 4 approaches failed on this Premiere build. " +
+              "Premiere 26.x: tr.start/end property setters are no-ops; QE transition duration API not exposed; " +
+              "qeClip.addTransition is 2-arg (3rd arg ignored). " +
+              "Workaround: drag the transition edge in the Timeline panel, or double-click the transition and set duration in Effect Controls.",
+            existingTransitionIndex: hitIdx,
+            oldDurationSeconds: oldDurTicks / TICKS_PER_SECOND,
+            requestedDurationSeconds: ${args.duration_seconds},
+            attempts: attempts
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },

@@ -1,9 +1,235 @@
 import { buildToolScript, escapeForExtendScript } from "../bridge/script-builder.js";
 import { sendCommand, BridgeOptions } from "../bridge/file-bridge.js";
-import { readFileSync, unlinkSync, existsSync, mkdirSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync, readdirSync, unlinkSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { execFileSync } from "node:child_process";
+import { ASSET_ROOT } from "../runtime-paths.js";
+
+// Score an AME preset for H.264 1080p suitability. Pass the filename + optional
+// parent folder name so the UUID folder (e.g. "4E49434B_48323634" = NICK_H264)
+// can contribute to the codec check. Higher score = better match.
+//
+// Known AME UUID folder → codec mappings (ASCII hex of the codec label):
+//   4E49434B_48323634 = NICK_H264 (H.264/AVC)
+//   4E49434B_48455641 = NICK_HEVA (HEVC/H.265)
+//   4E49434B_41565831 = NICK_AVX1 (AVC Intra 100)
+//   58444341_4D584658 = XDCA_MXFX (Sony XAVC/AVC-LongG — NOT plain H.264)
+function _scoreH264Preset(filename: string, folderName = ""): number {
+  const n = filename.toLowerCase();
+  const f = folderName.toLowerCase();
+  let score = 0;
+
+  // --- Codec signals ---
+  // Explicit H.264 in filename
+  if (n.includes("h.264") || n.includes("h264") || n.includes("mp4")) score += 10;
+  // Known UUID for plain H.264 presets (NICK_H264)
+  if (f === "4e49434b_48323634") score += 12;
+
+  // --- Resolution signals ---
+  if (n.includes("1080p") || n.includes("1080 p") || n.includes("1080 hd") ||
+      n.includes("1920") || n.includes("hdtv 1080") || n.includes("hd 1080") ||
+      n.includes("full hd") || (n.includes("1080") && n.includes("hd"))) score += 10;
+
+  // --- Quality bonus ---
+  if (n.includes("high quality") || n.includes("high bitrate") || n.includes("hq")) score += 8;
+  else if (n.includes("high")) score += 4;
+
+  // --- Social/platform penalty ---
+  if (n.includes("youtube") || n.includes("vimeo") || n.includes("facebook") ||
+      n.includes("twitter") || n.includes("instagram") || n.includes("mobile device")) score -= 5;
+
+  // --- Wrong codec / format penalty ---
+  // AVC-LongG, AVC Intra, XAVC = Sony professional intra formats, NOT plain H.264
+  if (n.includes("longg") || n.includes("long g") || n.includes("intra") ||
+      n.includes("xavc") || f.includes("58444341")) score -= 20;
+  // HEVC/AV1/ProRes/DNxHR
+  if (n.includes("hevc") || n.includes("h.265") || n.includes("av1") ||
+      n.includes("prores") || n.includes("dnxhr") || n.includes("dnxhd")) score -= 15;
+  // Known HEVC/XDCAM UUID folders
+  if (f === "4e49434b_48455641" || f.startsWith("58444341")) score -= 20;
+  // Wrong resolution
+  if (n.includes("4k") || n.includes("2160") || n.includes("uhd")) score -= 20;
+  if (n.includes("720") || n.includes("480") || n.includes("576")) score -= 10;
+  if (n.includes("vr") || n.includes("360")) score -= 15;
+  if (n.includes("hdr") || n.includes("hlg") || n.includes("pq")) score -= 5;
+
+  return score;
+}
+
+// Probe the host machine for an AME H.264 1080p preset file (.epr).
+// Priority: (1) bundled preset shipped with MCP, (2) AME system presets,
+// (3) AME user preset folder. Returns { path, name } or null.
+function findH264PresetPath(): { path: string; name: string } | null {
+  // 1. Bundled preset (shipped with MCP package)
+  const bundled = join(ASSET_ROOT, "presets", "H264_1080p.epr");
+  if (existsSync(bundled)) return { path: bundled, name: "H264_1080p.epr (bundled)" };
+
+  const year = new Date().getFullYear();
+  const searchRoots: string[] = [];
+
+  if (process.platform === "darwin") {
+    for (let y = year + 1; y >= 2022; y--) {
+      const base = `/Applications/Adobe Media Encoder ${y}`;
+      searchRoots.push(
+        // AME 2026+: app bundle named "Adobe Media Encoder <year>.app"
+        `${base}/Adobe Media Encoder ${y}.app/Contents/MediaIO/systempresets`,
+        // AME 2025 and earlier: app bundle named "Adobe Media Encoder.app"
+        `${base}/Adobe Media Encoder.app/Contents/MediaIO/systempresets`,
+        join(homedir(), "Library", "Application Support", "Adobe", `Adobe Media Encoder ${y}.0`, "Presets"),
+        join(homedir(), "Documents", "Adobe", `Adobe Media Encoder ${y}.0`, "Presets"),
+      );
+    }
+  } else if (process.platform === "win32") {
+    const pf = process.env["PROGRAMFILES"] ?? "C:\\Program Files";
+    for (let y = year + 1; y >= 2022; y--) {
+      searchRoots.push(
+        join(pf, "Adobe", `Adobe Media Encoder ${y}`, "MediaIO", "systempresets"),
+        join(homedir(), "Documents", "Adobe", `Adobe Media Encoder ${y}.0`, "Presets"),
+      );
+    }
+  }
+
+  type Candidate = { path: string; score: number };
+  const candidates: Candidate[] = [];
+
+  for (const root of searchRoots) {
+    if (!existsSync(root)) continue;
+    let level1: string[];
+    try { level1 = readdirSync(root); } catch { continue; }
+
+    for (const entry of level1) {
+      const entryPath = join(root, entry);
+      if (entry.endsWith(".epr")) {
+        // Top-level .epr (user presets folder)
+        candidates.push({ path: entryPath, score: _scoreH264Preset(entry) });
+      } else {
+        // One level deeper: <UUID>/<preset>.epr (AME system presets layout)
+        let level2: string[];
+        try { level2 = readdirSync(entryPath); } catch { continue; }
+        for (const file of level2) {
+          if (!file.endsWith(".epr")) continue;
+          // Pass UUID folder name — some encode the codec (e.g. NICK_H264 → h264)
+          candidates.push({ path: join(entryPath, file), score: _scoreH264Preset(file, entry) });
+        }
+      }
+    }
+    // Stop at the first AME installation that has any candidates
+    if (candidates.length > 0) break;
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.score - a.score);
+  const best = candidates[0];
+  return { path: best.path, name: basename(best.path) };
+}
+
+type MasterFormat = "prores_422hq" | "prores_4444" | "h264_4k";
+
+// Score an AME preset for master/4K export suitability, depending on requested format.
+// Known UUID folders:
+//   3F3F3F3F_4D6F6F56 = QuickTime/MOV container  ← preferred for ProRes
+//   4D584620_504D5846 = MXF_PMXF (MXF container) ← ProRes-in-MXF, less common
+//   4E49434B_48323634 = NICK_H264                 ← H.264
+function _scoreMasterPreset(filename: string, folderName: string, format: MasterFormat): number {
+  const n = filename.toLowerCase();
+  const f = folderName.toLowerCase();
+  let score = 0;
+
+  if (format === "prores_422hq") {
+    if (n === "apple prores 422 hq.epr") score += 40;         // exact match
+    else if (n.includes("prores 422 hq")) score += 30;
+    else if (n.includes("prores 422") && !n.includes("lt") && !n.includes("proxy")) score += 15;
+    if (f === "3f3f3f3f_4d6f6f56") score += 5;               // QuickTime > MXF
+    if (f === "4d584620_504d5846") score -= 3;                // MXF — deprioritise
+    if (n.includes("hlg") || n.includes("pq") || n.includes("hdr")) score -= 20;
+    if (n.includes("alpha")) score -= 10;
+    if (n.includes("4444") || n.includes("lt") || n.includes("proxy")) score -= 30;
+
+  } else if (format === "prores_4444") {
+    if (n === "apple prores 4444.epr") score += 40;
+    else if (n.includes("prores 4444") && !n.includes("xq") && !n.includes("alpha")) score += 30;
+    else if (n.includes("prores 4444")) score += 15;
+    if (f === "3f3f3f3f_4d6f6f56") score += 5;
+    if (n.includes("xq")) score -= 5;                         // standard 4444 preferred
+    if (n.includes("hlg") || n.includes("pq") || n.includes("hdr")) score -= 20;
+    if (n.includes("alpha")) score -= 10;
+    if (n.includes("422")) score -= 30;
+
+  } else { // h264_4k
+    if (n === "high quality 2160 4k.epr") score += 40;
+    else if ((n.includes("2160") || n.includes("4k")) && n.includes("high")) score += 25;
+    else if (n.includes("2160 4k") || n.includes("4k uhd")) score += 20;
+    else if (n.includes("2160") || n.includes("4k")) score += 10;
+    if (f === "4e49434b_48323634") score += 5;                // NICK_H264 folder
+    if (n.includes("youtube") || n.includes("vimeo") || n.includes("facebook") ||
+        n.includes("adobe stock") || n.includes("mobile")) score -= 10;
+    if (n.includes("8k") || n.includes("7680")) score -= 20;
+    if (n.includes("hevc") || n.includes("h.265") || n.includes("prores")) score -= 30;
+  }
+
+  return score;
+}
+
+// Probe the host for an AME master/4K preset. Returns { path, name } or null.
+function findMasterPresetPath(format: MasterFormat): { path: string; name: string } | null {
+  // 1. Bundled preset
+  const bundledNames: Record<MasterFormat, string> = {
+    prores_422hq: "ProRes_422HQ.epr",
+    prores_4444: "ProRes_4444.epr",
+    h264_4k: "H264_4K.epr",
+  };
+  const bundled = join(ASSET_ROOT, "presets", bundledNames[format]);
+  if (existsSync(bundled)) return { path: bundled, name: bundledNames[format] + " (bundled)" };
+
+  // 2. AME installation (same 2-level search as findH264PresetPath)
+  const year = new Date().getFullYear();
+  const searchRoots: string[] = [];
+
+  if (process.platform === "darwin") {
+    for (let y = year + 1; y >= 2022; y--) {
+      const base = `/Applications/Adobe Media Encoder ${y}`;
+      searchRoots.push(
+        `${base}/Adobe Media Encoder ${y}.app/Contents/MediaIO/systempresets`,
+        `${base}/Adobe Media Encoder.app/Contents/MediaIO/systempresets`,
+        join(homedir(), "Library", "Application Support", "Adobe", `Adobe Media Encoder ${y}.0`, "Presets"),
+      );
+    }
+  } else if (process.platform === "win32") {
+    const pf = process.env["PROGRAMFILES"] ?? "C:\\Program Files";
+    for (let y = year + 1; y >= 2022; y--) {
+      searchRoots.push(join(pf, "Adobe", `Adobe Media Encoder ${y}`, "MediaIO", "systempresets"));
+    }
+  }
+
+  type Candidate = { path: string; score: number };
+  const candidates: Candidate[] = [];
+
+  for (const root of searchRoots) {
+    if (!existsSync(root)) continue;
+    let level1: string[];
+    try { level1 = readdirSync(root); } catch { continue; }
+    for (const entry of level1) {
+      const entryPath = join(root, entry);
+      if (entry.endsWith(".epr")) {
+        candidates.push({ path: entryPath, score: _scoreMasterPreset(entry, "", format) });
+      } else {
+        let level2: string[];
+        try { level2 = readdirSync(entryPath); } catch { continue; }
+        for (const file of level2) {
+          if (!file.endsWith(".epr")) continue;
+          candidates.push({ path: join(entryPath, file), score: _scoreMasterPreset(file, entry, format) });
+        }
+      }
+    }
+    if (candidates.length > 0) break;
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.score - a.score);
+  const best = candidates[0];
+  return { path: best.path, name: basename(best.path) };
+}
 
 function findFfmpeg(): string | null {
   const candidates = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"];
@@ -52,6 +278,406 @@ function runFfmpegFrame(opts: {
 
 export function getExportTools(bridgeOptions: BridgeOptions) {
   return {
+    export_h264_1080p: {
+      description:
+        "Export the active sequence (or a specified one) to H.264 1080p MP4 — no preset path needed. " +
+        "OUTPUT PATH RESOLUTION (in priority order): " +
+        "(1) Absolute path → used as-is. " +
+        "(2) Filename only (e.g. 'final.mp4') → placed in <project_dir>/Exports/final.mp4. " +
+        "(3) Omitted → auto-generates <project_dir>/Exports/<sequence_name>_<YYYY-MM-DD>.mp4. " +
+        "The Exports/ folder is created automatically next to the .prproj file. " +
+        "Automatically discovers the best installed AME H.264 1080p preset by probing the local AME installation. " +
+        "Queues the job in Adobe Media Encoder and returns immediately without blocking. " +
+        "Supports partial range export via start_seconds / end_seconds (sets sequence work-area, then restores). " +
+        "Returns output_path and preset_path in the response so the caller knows exactly what was queued.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          output_path: {
+            type: "string",
+            description:
+              "Output file path. " +
+              "Absolute path: used as-is. " +
+              "Filename only (e.g. 'final.mp4'): placed in <project_dir>/Exports/. " +
+              "Omit: auto-generates <sequence_name>_<date>.mp4 in <project_dir>/Exports/.",
+          },
+          sequence_id: {
+            type: "string",
+            description: "UUID or name of the sequence to export. Defaults to the active sequence.",
+          },
+          start_seconds: {
+            type: "number",
+            description: "Export from this time (seconds). Omit to start from the beginning.",
+          },
+          end_seconds: {
+            type: "number",
+            description: "Export up to this time (seconds). Omit to export to the end.",
+          },
+          bitrate_mbps: {
+            type: "number",
+            description: "Target video bitrate in Mbps (advisory, default 16). Used for preset selection only.",
+          },
+          audio_bitrate_kbps: {
+            type: "number",
+            description: "Target audio bitrate in kbps (advisory, default 320).",
+          },
+        },
+        required: [],
+      },
+      handler: async (args: {
+        output_path?: string;
+        sequence_id?: string;
+        start_seconds?: number;
+        end_seconds?: number;
+        bitrate_mbps?: number;
+        audio_bitrate_kbps?: number;
+      }) => {
+        // --- Node.js: find preset ---
+        const preset = findH264PresetPath();
+        if (!preset) {
+          return {
+            success: false,
+            error:
+              "export_h264_1080p: no H.264 1080p preset found. " +
+              "Ensure Adobe Media Encoder is installed (/Applications/Adobe Media Encoder <year>/), " +
+              "or place a H264_1080p.epr file in the MCP package's presets/ directory. " +
+              "Alternatively use export_sequence with an explicit preset_path.",
+          };
+        }
+
+        // --- Node.js: resolve output path ---
+        // (1) Absolute → as-is. (2) Filename only → Exports/<file>. (3) Omitted → Exports/<seq>_<date>.mp4
+        let resolvedOutputPath = args.output_path ?? "";
+        const needsProjectFolder = !resolvedOutputPath || !isAbsolute(resolvedOutputPath);
+
+        if (needsProjectFolder) {
+          const infoScript = buildToolScript(`
+            if (!app.project) return __error("No open project");
+            var seqName = app.project.activeSequence ? app.project.activeSequence.name : "export";
+            return __result({ projectPath: app.project.path, sequenceName: seqName });
+          `);
+          const info = await sendCommand(infoScript, bridgeOptions);
+          if (!info.success) {
+            return { success: false, error: `export_h264_1080p: cannot resolve project path — ${info.error}` };
+          }
+          const { projectPath, sequenceName } = (info as { data: { projectPath: string; sequenceName: string } }).data;
+          const projectDir = dirname(projectPath);
+          const exportsDir = join(projectDir, "Exports");
+          try { mkdirSync(exportsDir, { recursive: true }); } catch {}
+
+          if (resolvedOutputPath) {
+            // Filename or relative path → put in Exports/
+            resolvedOutputPath = join(exportsDir, basename(resolvedOutputPath));
+          } else {
+            // Auto-generate: <sequence_name>_<YYYY-MM-DD>.mp4
+            const safeName = (sequenceName || "export").replace(/[^a-zA-Z0-9._-]/g, "_");
+            const dateStr = new Date().toISOString().slice(0, 10);
+            resolvedOutputPath = join(exportsDir, `${safeName}_${dateStr}.mp4`);
+          }
+        }
+
+        // Ensure .mp4 extension
+        if (!resolvedOutputPath.endsWith(".mp4")) resolvedOutputPath += ".mp4";
+
+        // Validate output directory exists
+        const outputDir = dirname(resolvedOutputPath);
+        if (!existsSync(outputDir)) {
+          return {
+            success: false,
+            error: `export_h264_1080p: output directory does not exist: ${outputDir}. Create it first.`,
+          };
+        }
+
+        const presetPathEscaped = escapeForExtendScript(preset.path);
+        const outputPathEscaped = escapeForExtendScript(resolvedOutputPath);
+        const seqIdArg = args.sequence_id ? escapeForExtendScript(args.sequence_id) : "";
+        const useRange = args.start_seconds !== undefined || args.end_seconds !== undefined;
+
+        const script = buildToolScript(`
+          // --- Resolve sequence ---
+          var seq = null;
+          var seqId = "${seqIdArg}";
+          if (seqId) {
+            seq = __findSequence(seqId);
+            if (!seq) return __error("Sequence not found: " + seqId);
+          } else {
+            seq = app.project.activeSequence;
+            if (!seq) return __error("No active sequence. Set one active or pass sequence_id.");
+          }
+
+          var encoder = app.encoder;
+          if (!encoder) return __error("Adobe Media Encoder not available in this Premiere build.");
+
+          // --- Compute duration ---
+          var totalDurSeconds = 0;
+          try { totalDurSeconds = parseFloat(seq.end.ticks) / TICKS_PER_SECOND; } catch(eDur) {}
+
+          // --- Handle work-area range ---
+          var workAreaType = 0; // 0 = ENCODE_ENTIRE
+          var prevIn = null, prevOut = null;
+          ${useRange ? `
+          var startSec = ${args.start_seconds ?? 0};
+          var endSec   = ${args.end_seconds ?? "totalDurSeconds"};
+          // Clamp to sequence bounds
+          if (startSec < 0) startSec = 0;
+          if (endSec > totalDurSeconds && totalDurSeconds > 0) endSec = totalDurSeconds;
+          // Save current in/out
+          try { prevIn  = seq.getInPoint();  } catch(eGI) {}
+          try { prevOut = seq.getOutPoint(); } catch(eGO) {}
+          // Set new work area
+          try { seq.setInPoint(startSec);  } catch(eSI) {}
+          try { seq.setOutPoint(endSec); } catch(eSO) {}
+          workAreaType = 1; // ENCODE_WORKAREA
+          ` : ""}
+
+          // --- Queue in AME ---
+          var outputPath = "${outputPathEscaped}";
+          var presetPath = "${presetPathEscaped}";
+
+          // Verify preset exists before calling AME
+          try {
+            var pf = new File(presetPath);
+            if (!pf.exists) {
+              ${useRange ? `try { if (prevIn !== null) seq.setInPoint(parseFloat(prevIn)); } catch(eRI) {}
+              try { if (prevOut !== null) seq.setOutPoint(parseFloat(prevOut)); } catch(eRO) {}` : ""}
+              return __error("H.264 preset file not found on disk: " + presetPath);
+            }
+          } catch(ePF) {
+            return __error("Could not verify preset path: " + presetPath + " — " + ePF.toString());
+          }
+
+          encoder.launchEncoder();
+          $.sleep(800); // CVP-validated: AME needs ~800ms boot time before accepting queue items
+
+          try {
+            encoder.encodeSequence(
+              seq,
+              outputPath,
+              presetPath,
+              workAreaType,
+              1  // removeOnCompletion
+            );
+          } catch(eEnc) {
+            ${useRange ? `try { if (prevIn !== null) seq.setInPoint(parseFloat(prevIn)); } catch(eRI2) {}
+            try { if (prevOut !== null) seq.setOutPoint(parseFloat(prevOut)); } catch(eRO2) {}` : ""}
+            return __error("encoder.encodeSequence failed: " + eEnc.toString());
+          }
+
+          // --- Restore in/out points ---
+          ${useRange ? `
+          try { if (prevIn !== null) seq.setInPoint(parseFloat(prevIn)); } catch(eRI3) {}
+          try { if (prevOut !== null) seq.setOutPoint(parseFloat(prevOut)); } catch(eRO3) {}
+          ` : ""}
+
+          var exportDur = workAreaType === 1
+            ? (${args.end_seconds ?? "totalDurSeconds"} - ${args.start_seconds ?? 0})
+            : totalDurSeconds;
+
+          return __result({
+            queued: true,
+            output_path: outputPath,
+            format: "H.264",
+            resolution: "1920x1080",
+            estimated_duration_seconds: exportDur,
+            sequence: seq.name,
+            preset_path: presetPath,
+            preset_name: "${escapeForExtendScript(preset.name)}",
+            range: workAreaType === 1
+              ? { start_seconds: ${args.start_seconds ?? 0}, end_seconds: ${args.end_seconds ?? "totalDurSeconds"} }
+              : "entire sequence",
+            note: "AME job queued. Check Adobe Media Encoder for render progress."
+          });
+        `);
+        return sendCommand(script, { ...bridgeOptions, timeoutMs: 30000 });
+      },
+    },
+
+    export_master: {
+      description:
+        "Export the active (or specified) sequence at maximum quality using Apple ProRes or H.264 4K — " +
+        "intended for the final approved master after preview is signed off. " +
+        "DEFAULT format is prores_422hq (Apple ProRes 422 HQ, industry-standard mastering codec, " +
+        "matches sequence native resolution). " +
+        "Output is a .mov file for ProRes formats, .mp4 for h264_4k. " +
+        "OUTPUT PATH RESOLUTION (same as export_h264_1080p): " +
+        "(1) Absolute path → used as-is. " +
+        "(2) Filename only → placed in <project_dir>/Exports/. " +
+        "(3) Omitted → auto-generates <project_dir>/Exports/<sequence_name>_master_<YYYY-MM-DD>.<ext>. " +
+        "FILE SIZE WARNING: ProRes 422 HQ at 4K 25fps ≈ 47 GB/hour; ProRes 4444 ≈ 94 GB/hour. " +
+        "Queues the job in Adobe Media Encoder and returns immediately without blocking. " +
+        "Supports partial range export via start_seconds / end_seconds.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          format: {
+            type: "string",
+            enum: ["prores_422hq", "prores_4444", "h264_4k"],
+            description:
+              "Export format. " +
+              "prores_422hq (default): Apple ProRes 422 HQ — industry standard, sequence-native resolution, .mov. " +
+              "prores_4444: Apple ProRes 4444 — highest quality, preserves alpha, larger files, .mov. " +
+              "h264_4k: H.264 at 3840×2160 UHD, 'High Quality 2160 4K' preset, .mp4.",
+          },
+          output_path: {
+            type: "string",
+            description:
+              "Output file path. " +
+              "Absolute path: used as-is (extension auto-set to .mov/.mp4 if missing). " +
+              "Filename only: placed in <project_dir>/Exports/. " +
+              "Omit: auto-generates <sequence_name>_master_<date>.<ext> in <project_dir>/Exports/.",
+          },
+          sequence_id: {
+            type: "string",
+            description: "UUID or name of the sequence to export. Defaults to the active sequence.",
+          },
+          start_seconds: {
+            type: "number",
+            description: "Export from this time (seconds). Omit to start from the beginning.",
+          },
+          end_seconds: {
+            type: "number",
+            description: "Export up to this time (seconds). Omit to export to the end.",
+          },
+        },
+        required: [],
+      },
+      handler: async (args: {
+        format?: MasterFormat;
+        output_path?: string;
+        sequence_id?: string;
+        start_seconds?: number;
+        end_seconds?: number;
+      }) => {
+        const fmt: MasterFormat = args.format ?? "prores_422hq";
+        const ext = fmt === "h264_4k" ? ".mp4" : ".mov";
+
+        // --- Find preset ---
+        const preset = findMasterPresetPath(fmt);
+        if (!preset) {
+          return {
+            success: false,
+            error:
+              `export_master: no ${fmt} preset found. ` +
+              "Ensure Adobe Media Encoder is installed in /Applications/Adobe Media Encoder <year>/. " +
+              "Alternatively use export_sequence with an explicit preset_path.",
+          };
+        }
+
+        // --- Resolve output path ---
+        let resolvedOutputPath = args.output_path ?? "";
+        const needsProjectFolder = !resolvedOutputPath || !isAbsolute(resolvedOutputPath);
+
+        if (needsProjectFolder) {
+          const infoScript = buildToolScript(`
+            if (!app.project) return __error("No open project");
+            var seqName = app.project.activeSequence ? app.project.activeSequence.name : "export";
+            return __result({ projectPath: app.project.path, sequenceName: seqName });
+          `);
+          const info = await sendCommand(infoScript, bridgeOptions);
+          if (!info.success) {
+            return { success: false, error: `export_master: cannot resolve project path — ${info.error}` };
+          }
+          const { projectPath, sequenceName } = (info as { data: { projectPath: string; sequenceName: string } }).data;
+          const projectDir = dirname(projectPath);
+          const exportsDir = join(projectDir, "Exports");
+          try { mkdirSync(exportsDir, { recursive: true }); } catch {}
+
+          if (resolvedOutputPath) {
+            resolvedOutputPath = join(exportsDir, basename(resolvedOutputPath));
+          } else {
+            const safeName = (sequenceName || "export").replace(/[^a-zA-Z0-9._-]/g, "_");
+            const dateStr = new Date().toISOString().slice(0, 10);
+            resolvedOutputPath = join(exportsDir, `${safeName}_master_${dateStr}${ext}`);
+          }
+        }
+
+        // Ensure correct extension
+        const wrongExt = ext === ".mp4" ? ".mov" : ".mp4";
+        if (resolvedOutputPath.endsWith(wrongExt)) {
+          resolvedOutputPath = resolvedOutputPath.slice(0, -wrongExt.length) + ext;
+        } else if (!resolvedOutputPath.endsWith(ext)) {
+          resolvedOutputPath += ext;
+        }
+
+        const outputDir = dirname(resolvedOutputPath);
+        if (!existsSync(outputDir)) {
+          return {
+            success: false,
+            error: `export_master: output directory does not exist: ${outputDir}. Create it first.`,
+          };
+        }
+
+        const presetPathEscaped = escapeForExtendScript(preset.path);
+        const outputPathEscaped = escapeForExtendScript(resolvedOutputPath);
+
+        const script = buildToolScript(`
+          var TICKS = 254016000000;
+          var seq = null;
+          ${args.sequence_id
+            ? `var seqId = "${escapeForExtendScript(args.sequence_id)}";
+          for (var i = 0; i < app.project.sequences.numSequences; i++) {
+            var s = app.project.sequences[i];
+            if (s.sequenceID === seqId || s.name === seqId) { seq = s; break; }
+          }
+          if (!seq) return __error("export_master: sequence not found: " + seqId);`
+            : `seq = app.project.activeSequence;
+          if (!seq) return __error("export_master: no active sequence");`}
+
+          var totalTicks = 0;
+          try { totalTicks = parseFloat(seq.end.ticks); } catch(eEnd) {
+            try { totalTicks = parseFloat(seq.end); } catch(eEnd2) { totalTicks = 0; }
+          }
+          var totalDurSeconds = totalTicks / TICKS;
+
+          var workAreaType = 0; // ENCODE_ENTIRE
+          var origInPoint = seq.getInPoint();
+          var origOutPoint = seq.getOutPoint();
+          ${(args.start_seconds !== undefined || args.end_seconds !== undefined)
+            ? `var startTicks = ${args.start_seconds !== undefined ? args.start_seconds + " * TICKS" : "0"};
+          var endTicks = ${args.end_seconds !== undefined ? args.end_seconds + " * TICKS" : "totalTicks"};
+          seq.setInPoint(startTicks / TICKS);
+          seq.setOutPoint(endTicks / TICKS);
+          workAreaType = 1; // ENCODE_WORKAREA`
+            : ""}
+
+          var presetPath = "${presetPathEscaped}";
+          var outputPath = "${outputPathEscaped}";
+
+          try {
+            app.encoder.launchEncoder();
+            $.sleep(800);
+            app.encoder.encodeSequence(seq, outputPath, presetPath, workAreaType, 0);
+          } finally {
+            ${(args.start_seconds !== undefined || args.end_seconds !== undefined)
+              ? `seq.setInPoint(origInPoint);
+            seq.setOutPoint(origOutPoint);`
+              : "// no work-area change to restore"}
+          }
+
+          var exportDur = workAreaType === 1
+            ? (${args.end_seconds ?? "totalDurSeconds"} - ${args.start_seconds ?? 0})
+            : totalDurSeconds;
+
+          return __result({
+            queued: true,
+            output_path: outputPath,
+            format: "${fmt}",
+            codec: "${fmt === "h264_4k" ? "H.264" : fmt === "prores_4444" ? "Apple ProRes 4444" : "Apple ProRes 422 HQ"}",
+            container: "${ext.slice(1).toUpperCase()}",
+            estimated_duration_seconds: exportDur,
+            sequence: seq.name,
+            preset_path: presetPath,
+            preset_name: "${escapeForExtendScript(preset.name)}",
+            range: workAreaType === 1
+              ? { start_seconds: ${args.start_seconds ?? 0}, end_seconds: ${args.end_seconds ?? "totalDurSeconds"} }
+              : "entire sequence",
+            note: "AME master job queued. Check Adobe Media Encoder for render progress."
+          });
+        `);
+        return sendCommand(script, { ...bridgeOptions, timeoutMs: 30000 });
+      },
+    },
+
     export_sequence: {
       description: "Export the active sequence using Adobe Media Encoder",
       parameters: {

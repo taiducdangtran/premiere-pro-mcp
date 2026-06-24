@@ -513,10 +513,16 @@ export function getSidecarTools(bridgeOptions: BridgeOptions) {
         const results: Array<Record<string, unknown>> = [];
         let succeeded = 0, failed = 0, skipped = 0;
 
-        for (const clip of args.clip_paths) {
-          const idx = args.clip_paths.indexOf(clip);
+        const usedOutputs = new Set<string>();
+        for (let idx = 0; idx < args.clip_paths.length; idx++) {
+          const clip = args.clip_paths[idx];
           const stem = path.basename(clip, path.extname(clip));
-          const outputPath = path.join(args.output_dir, `${stem}${suffix}.mp4`);
+          // Iterate by index (not indexOf, which returns the FIRST match → duplicate
+          // clip paths read the wrong index-matched srt). Disambiguate same-basename
+          // outputs so they don't overwrite each other.
+          let outputPath = path.join(args.output_dir, `${stem}${suffix}.mp4`);
+          if (usedOutputs.has(outputPath)) outputPath = path.join(args.output_dir, `${stem}${suffix}_${idx + 1}.mp4`);
+          usedOutputs.add(outputPath);
           const suppliedSrt = args.srt_paths && args.srt_paths[idx] ? String(args.srt_paths[idx]) : "";
 
           if (!fs.existsSync(clip)) { results.push({ input: clip, status: "failed", error: "input file not found" }); failed++; continue; }

@@ -1207,15 +1207,33 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
           var num = ${startNum};
           var pattern = "${escapeForExtendScript(args.pattern)}";
 
+          // Map a dense DOM clip ordinal to its QE item, skipping QE "Empty" gap
+          // placeholders (mirrors __getQEClip in script-builder.ts). A raw
+          // qeTrack.getItemAt(c) using the DOM index would hit the wrong clip on
+          // tracks with gaps.
+          function __qeItemForDomOrdinal(domOrdinal) {
+            var nonEmptyOrdinal = 0;
+            for (var i = 0; i < qeTrack.numItems; i++) {
+              var qc = qeTrack.getItemAt(i);
+              if (qc && qc.type !== "Empty") {
+                if (nonEmptyOrdinal === domOrdinal) return qc;
+                nonEmptyOrdinal++;
+              }
+            }
+            return null;
+          }
+
           for (var c = 0; c < track.clips.numItems; c++) {
             var clip = track.clips[c];
             ${args.selected_only ? `if (!clip.isSelected()) continue;` : ""}
 
             var newName = pattern.split("{n}").join("" + num).split("{name}").join(clip.name);
             try {
-              var qeClip = qeTrack.getItemAt(c);
-              qeClip.setName(newName);
-              renamed++;
+              var qeClip = __qeItemForDomOrdinal(c);
+              if (qeClip) {
+                qeClip.setName(newName);
+                renamed++;
+              }
             } catch(e) {}
             num++;
           }
@@ -1669,15 +1687,10 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
           var item = __findProjectItem("${escapeForExtendScript(args.item_id)}");
           if (!item) return __error("Item not found");
 
-          try {
-            var t = new Time();
-            t.seconds = ${args.time_seconds};
-            item.setOverrideFrameRate(0); // Trigger internal update
-            // Use project metadata to mark poster frame
-            return __result({ item: item.name, timeSeconds: ${args.time_seconds}, note: "Poster frame set attempt - may require UI interaction" });
-          } catch(e) {
-            return __error("Failed to set poster frame: " + e.message);
-          }
+          // Premiere ExtendScript ProjectItem exposes no poster-frame API.
+          // The old handler called item.setOverrideFrameRate(0), which CORRUPTS
+          // the project item's frame rate without setting any poster frame.
+          return __error("set_poster_frame is not supported via Premiere ExtendScript (no poster-frame API); set it manually in the Project panel or via UXP.");
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -1983,7 +1996,7 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { node_id: string }) => {
         const script = buildToolScript(`
-          var result = __findClip("${args.node_id.replace(/"/g, '\\"')}");
+          var result = __findClip("${escapeForExtendScript(args.node_id)}");
           if (!result) return __error("Clip not found");
           var clip = result.clip;
 
@@ -2064,7 +2077,7 @@ export function getTrackTargetingTools(bridgeOptions: BridgeOptions) {
         const propsArr = `[${propsToSet.join(",")}]`;
         const script = buildToolScript(`
           // Bug #136: refuse cross-seq DOM mutation.
-          var __fc = __findClipForMutation("${args.node_id.replace(/"/g, '\\"')}");
+          var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
           if (!__fc.ok) return __fc.error;
           var result = __fc.result;
           var clip = result.clip;

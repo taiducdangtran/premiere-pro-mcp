@@ -40,10 +40,11 @@ export function getClipboardTools(bridgeOptions: BridgeOptions) {
           // Use QE to copy effects by name
           var qeSeq = qe.project.getActiveSequence();
           var tgtTrackType = tgtResult.trackType;
-          var tgtTrack = tgtTrackType === "video" 
-            ? qeSeq.getVideoTrackAt(tgtResult.trackIndex) 
-            : qeSeq.getAudioTrackAt(tgtResult.trackIndex);
-          var qeTgtClip = tgtTrack.getItemAt(tgtResult.clipIndex);
+          // __getQEClip skips QE "Empty" gap placeholders so the DOM clipIndex maps
+          // to the correct QE clip; a raw getItemAt(clipIndex) targets the wrong clip
+          // (or an Empty) on tracks with gaps.
+          var qeTgtClip = __getQEClip(tgtResult);
+          if (!qeTgtClip) return __error("QE target clip not found (cross-sequence or empty placeholder)");
 
           for (var i = 0; i < src.components.numItems; i++) {
             var comp = src.components[i];
@@ -234,19 +235,50 @@ export function getClipboardTools(bridgeOptions: BridgeOptions) {
           if (!qeEffect) return __error("Effect not found: " + effectName);
 
           var applied = 0;
+          var failed = 0;
+          var failures = [];
           var target = "${args.target}";
 
+          // Map a dense DOM clip ordinal to its QE item, skipping QE "Empty" gap
+          // placeholders (mirrors __getQEClip in script-builder.ts). A raw
+          // qeTrack.getItemAt(clipIdx) using the DOM index targets the wrong clip
+          // (or an Empty) on tracks with gaps.
+          function __qeItemForDomOrdinal(qeTrack, domOrdinal) {
+            var nonEmptyOrdinal = 0;
+            for (var i = 0; i < qeTrack.numItems; i++) {
+              var qc = qeTrack.getItemAt(i);
+              if (qc && qc.type !== "Empty") {
+                if (nonEmptyOrdinal === domOrdinal) return qc;
+                nonEmptyOrdinal++;
+              }
+            }
+            return null;
+          }
+
           function applyToClip(trackIdx, clipIdx, trackType) {
+            var qeTrack = trackType === "video" ? qeSeq.getVideoTrackAt(trackIdx) : qeSeq.getAudioTrackAt(trackIdx);
+            if (!qeTrack) {
+              failed++;
+              failures.push({ trackType: trackType, trackIndex: trackIdx, clipIndex: clipIdx, reason: "QE track not found" });
+              return;
+            }
+            var qeClip = __qeItemForDomOrdinal(qeTrack, clipIdx);
+            if (!qeClip) {
+              failed++;
+              failures.push({ trackType: trackType, trackIndex: trackIdx, clipIndex: clipIdx, reason: "QE clip not found (empty placeholder skew)" });
+              return;
+            }
             try {
-              var qeTrack = trackType === "video" ? qeSeq.getVideoTrackAt(trackIdx) : qeSeq.getAudioTrackAt(trackIdx);
-              var qeClip = qeTrack.getItemAt(clipIdx);
               if (isAudio || trackType === "audio") {
                 qeClip.addAudioEffect(qeEffect);
               } else {
                 qeClip.addVideoEffect(qeEffect);
               }
               applied++;
-            } catch(e) {}
+            } catch(e) {
+              failed++;
+              failures.push({ trackType: trackType, trackIndex: trackIdx, clipIndex: clipIdx, reason: e.toString() });
+            }
           }
 
           if (target === "selected") {
@@ -277,7 +309,7 @@ export function getClipboardTools(bridgeOptions: BridgeOptions) {
             }
           }
 
-          return __result({ applied: applied, effect: effectName, target: target });
+          return __result({ applied: applied, failed: failed, failures: failures, effect: effectName, target: target });
         `);
         return sendCommand(script, bridgeOptions);
       },

@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.114] - 2026-06-24 — Bug audit: runtime-bug fixes across Premiere + AE MCP (multi-agent find→verify)
+
+Fixed (Premiere side of a 40-bug, 2-repo audit; see `BUG-AUDIT-PROGRESS.md`):
+- **ExtendScript escaping**: `link_audio_video`, `get/set_clip_transform`, `get_sequence_structure`, `create_caption_track`, `inspect_dom_object` now use `escapeForExtendScript()` for free-form input (backslash/quote/newline no longer break the generated script).
+- **ES3 compat**: `animate`-preset position reader used `Array.isArray` (absent in ES3) → broke every animation preset; `apply_mc_look` used `Array.prototype.filter`. Both replaced with ES3-safe equivalents.
+- **Playhead navigation**: `go_to_next_edit` / `go_to_previous_edit` read `getPlayerPosition()` without `.ticks` → NaN → always "no edit point"; now read `.ticks`.
+- **QE clip mapping**: `batch_rename_clips`, `copy_effects_between_clips`, `batch_apply_effect` mapped DOM index straight onto QE `getItemAt()` (skewed by Empty placeholders) → wrong clip; now use the Empty-skipping `__getQEClip` walk.
+- **Track routing**: `replace_clip`, `duplicate_clip`, `unnest_sequence`, `split_for_vertical_delivery` fixed for audio/video axis routing, dropped media, and pixel-vs-normalized Position.
+- **Misc**: `export_master` `seq.zero`→NaN + sub-second range rounding; `apply_chapter_transition` BGM duck wrote dB into a normalized Level param (now dB→linear); `set_poster_frame` no longer corrupts frame rate; `apply_lut`/`get_clip_links` guards.
+
+> Note: CHANGELOG entries for 1.2.103–1.2.113 were not recorded at the time (pre-existing drift); this 1.2.114 entry resyncs the version guard.
+
 ## [1.2.102] - 2026-06-07 — WS-5: Remotion headless render (+2) → WS-5 feature-complete
 
 Tool count **516** (+2). WS-5 (Hybrid layer 4) closes its last planned item: render Remotion compositions (React → headless Chromium → ffmpeg) to video WITHOUT opening Premiere — for templated / data-driven / batch graphics. New module [src/tools/remotion.ts](src/tools/remotion.ts).

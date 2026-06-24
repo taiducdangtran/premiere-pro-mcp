@@ -88,7 +88,7 @@ export function getCaptionTools(bridgeOptions: BridgeOptions) {
             warning: zombieDetected ? "Caption track collection API gone on this Premiere build (likely 26.2.2). seq.createCaptionTrack returned truthy but no enumerable track exists. Workaround: build captions in Premiere UI (Window > Text > Transcript)." : null,
             item: item.name,
             startSeconds: ${startSeconds},
-            format: "${args.caption_format || "subtitle"}",
+            format: "${escapeForExtendScript(args.caption_format || "subtitle")}",
             captionTracksBefore: beforeTrackCount,
             captionTracksAfter: afterTrackCount,
             newCaptionTrackIndex: newTrackIndex,

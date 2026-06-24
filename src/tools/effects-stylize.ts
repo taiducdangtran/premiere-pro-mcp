@@ -28,7 +28,7 @@ export function getEffectsStylizeTools(bridgeOptions: BridgeOptions) {
           if (!result) return __error("Clip not found");
           var clip = result.clip;
 
-          if (${args.effect_index} >= clip.components.numItems) return __error("Effect index out of range");
+          if (${args.effect_index} < 0 || ${args.effect_index} >= clip.components.numItems) return __error("Effect index out of range");
           var effect = clip.components[${args.effect_index}];
 
           var found = false;

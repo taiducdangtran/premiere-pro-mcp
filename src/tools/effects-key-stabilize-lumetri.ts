@@ -394,7 +394,10 @@ export function getEffectsKeyStabilizeLumetriTools(bridgeOptions: BridgeOptions)
         const kbFrom = args.ken_burns_scale_from ?? 100;
         const kbTo = args.ken_burns_scale_to ?? 110;
 
-        const methodEnum: Record<string, number> = { "Position": 0, "Position, Scale, Rotation": 1, "Perspective": 2, "Subspace Warp": 3 };
+        // Keep this map IDENTICAL to configure_warp_stabilizer.methodMap so the same
+        // user-facing method selects the same Premiere Method enum across both tools.
+        // (Canonical/most-robust path is the string-based setValue used by stabilize_clip, Bug #97.)
+        const methodEnum: Record<string, number> = { "Position": 1, "Position, Scale, Rotation": 2, "Perspective": 4, "Subspace Warp": 3 };
         const resultEnum: Record<string, number> = { "Smooth Motion": 0, "No Motion": 1 };
         const framingEnum: Record<string, number> = { "Stabilize Only": 0, "Stabilize, Crop": 1, "Stabilize, Crop, Auto-scale": 2, "Stabilize, Synthesize Edges": 3 };
 
@@ -695,7 +698,7 @@ export function getEffectsKeyStabilizeLumetriTools(bridgeOptions: BridgeOptions)
 
         // Compare mode: analyze the second file over the same window + scale and report the delta.
         if (args.compare_path) {
-          const compare = analyzeMotion({ ffmpegBin, sourcePath: args.compare_path, startSeconds: args.start_seconds ?? 0, durationSeconds, scaleWidth });
+          const compare = analyzeMotion({ ffmpegBin, sourcePath: args.compare_path, startSeconds, durationSeconds, scaleWidth });
           if (!compare.ok) {
             out.compareError = compare.error;
           } else {
@@ -1432,6 +1435,12 @@ export function getEffectsKeyStabilizeLumetriTools(bridgeOptions: BridgeOptions)
             mcResults.push({ nodeId: mid, clipName: mcClip.name, smoothed: blurSet, addedCameraBlur: !hadCamBlur, percentBlur: smoothing, detailPass: detailApplied });
           }
 
+          // ES3 ExtendScript has no Array.prototype.filter — count smoothed clips manually.
+          var __sc = 0;
+          for (var sc = 0; sc < mcResults.length; sc++) {
+            if (mcResults[sc].smoothed) __sc++;
+          }
+
           return __result({
             applied: true,
             adjustmentLayer: { nodeId: adjResult.clip.nodeId, clipName: adjClip.name },
@@ -1440,7 +1449,7 @@ export function getEffectsKeyStabilizeLumetriTools(bridgeOptions: BridgeOptions)
             addDetailPass: ${addDetailPass},
             addVignette: ${addVignette},
             lumetriChanges: lumetriChanges,
-            mcClipsSmoothed: mcResults.filter ? mcResults.filter(function(r){return r.smoothed;}).length : mcResults.length,
+            mcClipsSmoothed: __sc,
             mcClipsAttempted: mcIds.length,
             mcResults: mcResults
           });

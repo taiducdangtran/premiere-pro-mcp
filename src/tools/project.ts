@@ -55,9 +55,14 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { path: string }) => {
         const script = buildToolScript(`
-          app.openDocument("${escapeForExtendScript(args.path)}");
-          var project = app.project;
-          return __result({ opened: true, name: project.name, path: project.path });
+          // Suppress the implicit "Save changes before closing?" modal that pops when
+          // openDocument replaces a project with unsaved edits (same Bug #70 class as
+          // close_project — otherwise the bridge hangs until the dialog is dismissed).
+          return __withDialogsSuppressed(function() {
+            app.openDocument("${escapeForExtendScript(args.path)}");
+            var project = app.project;
+            return __result({ opened: true, name: project.name, path: project.path });
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },
@@ -174,10 +179,14 @@ export function getProjectTools(bridgeOptions: BridgeOptions) {
       },
       handler: async (args: { path: string }) => {
         const script = buildToolScript(`
-          app.newProject("${escapeForExtendScript(args.path)}");
-          var project = app.project;
-          if (!project) return __error("Failed to create project");
-          return __result({ created: true, name: project.name, path: project.path });
+          // Suppress the implicit unsaved-changes save prompt when newProject replaces
+          // an open project with unsaved edits (same Bug #70 class as close_project).
+          return __withDialogsSuppressed(function() {
+            app.newProject("${escapeForExtendScript(args.path)}");
+            var project = app.project;
+            if (!project) return __error("Failed to create project");
+            return __result({ created: true, name: project.name, path: project.path });
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },

@@ -338,13 +338,15 @@ export function getPlaybackTools(bridgeOptions: BridgeOptions) {
           var qeSeq = qe.project.getActiveSequence();
           // 25.4 (Bug #47): qeSeq.player.goToNextEdit removed. Compute next edit point
           // from clip starts/ends across all tracks.
-          if (qeSeq.player && typeof qeSeq.player.goToNextEdit === "function") {
+          if (qeSeq && qeSeq.player && typeof qeSeq.player.goToNextEdit === "function") {
             try { qeSeq.player.goToNextEdit(); return __result({ moved: true, method: "qeSeq.player.goToNextEdit" }); } catch(e) {}
           }
           // Fallback: scan all clips for the next edit boundary after current playhead.
           var phStr = (typeof seq.getPlayerPosition === "function") ? seq.getPlayerPosition() : null;
           if (phStr === null) return __error("Cannot get playhead position");
-          var phTicks = parseFloat(String(phStr));
+          // getPlayerPosition() returns a Time OBJECT; read .ticks before parseFloat
+          // (String(timeObj) → "[object Object]" → NaN). Safe pattern: playback.ts:62.
+          var phTicks = parseFloat((phStr && phStr.ticks) ? String(phStr.ticks) : String(phStr));
           var bestNext = null;
           for (var t = 0; t < seq.videoTracks.numTracks; t++) {
             var tr = seq.videoTracks[t];
@@ -372,12 +374,14 @@ export function getPlaybackTools(bridgeOptions: BridgeOptions) {
           if (!seq) return __error("No active sequence");
           app.enableQE();
           var qeSeq = qe.project.getActiveSequence();
-          if (qeSeq.player && typeof qeSeq.player.goToPreviousEdit === "function") {
+          if (qeSeq && qeSeq.player && typeof qeSeq.player.goToPreviousEdit === "function") {
             try { qeSeq.player.goToPreviousEdit(); return __result({ moved: true, method: "qeSeq.player.goToPreviousEdit" }); } catch(e) {}
           }
           var phStr = (typeof seq.getPlayerPosition === "function") ? seq.getPlayerPosition() : null;
           if (phStr === null) return __error("Cannot get playhead position");
-          var phTicks = parseFloat(String(phStr));
+          // getPlayerPosition() returns a Time OBJECT; read .ticks before parseFloat
+          // (String(timeObj) → "[object Object]" → NaN). Safe pattern: playback.ts:62.
+          var phTicks = parseFloat((phStr && phStr.ticks) ? String(phStr.ticks) : String(phStr));
           var bestPrev = null;
           for (var t = 0; t < seq.videoTracks.numTracks; t++) {
             var tr = seq.videoTracks[t];

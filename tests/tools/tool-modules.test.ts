@@ -59,6 +59,9 @@ import { getUxpTools } from "../../src/tools/uxp.js";
 import { getSidecarTools } from "../../src/tools/sidecar.js";
 import { getAnalyticsTools } from "../../src/tools/analytics.js";
 import { getEffectsGradeTools } from "../../src/tools/effects-grade.js";
+import { getAnimationPresetTools } from "../../src/tools/animation-presets.js";
+import { getProductVideoTools } from "../../src/tools/product-video.js";
+import { getRemotionTools } from "../../src/tools/remotion.js";
 
 interface ToolDef {
   description: string;
@@ -108,6 +111,9 @@ const ALL_MODULES: Array<{
   { name: "sidecar", getter: getSidecarTools, minTools: 5 },
   { name: "analytics", getter: getAnalyticsTools, minTools: 10 },
   { name: "effects-grade", getter: getEffectsGradeTools, minTools: 3 },
+  { name: "animation-presets", getter: getAnimationPresetTools, minTools: 1 },
+  { name: "product-video", getter: getProductVideoTools, minTools: 2 },
+  { name: "remotion", getter: getRemotionTools, minTools: 2 },
 ];
 
 describe("Tool Module Structure", () => {
@@ -189,16 +195,16 @@ describe("Tool Module Structure", () => {
 });
 
 describe("Total Tool Count", () => {
-  it("all modules together have 513 tools", () => {
+  it("all modules together have 522 tools", () => {
     let total = 0;
     for (const mod of ALL_MODULES) {
       total += Object.keys(mod.getter(bridgeOptions)).length;
     }
-    expect(total).toBe(513);
+    expect(total).toBe(522);
   });
 
-  it("there are 34 modules", () => {
-    expect(ALL_MODULES.length).toBe(34);
+  it("there are 37 modules", () => {
+    expect(ALL_MODULES.length).toBe(37);
   });
 });
 
