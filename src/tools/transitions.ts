@@ -1,5 +1,7 @@
 import { buildToolScript, escapeForExtendScript } from "../bridge/script-builder.js";
-import { sendCommand, BridgeOptions } from "../bridge/file-bridge.js";
+import { sendCommand, BridgeOptions, CommandResult } from "../bridge/file-bridge.js";
+import { sendUxpCommand } from "../bridge/uxp-bridge.js";
+import { buildUxpScript } from "../bridge/uxp-script-builder.js";
 
 export function getTransitionsTools(bridgeOptions: BridgeOptions) {
   return {
@@ -858,6 +860,263 @@ export function getTransitionsTools(bridgeOptions: BridgeOptions) {
           }
         `);
         return sendCommand(script, bridgeOptions);
+      },
+    },
+
+    batch_remove_transitions: {
+      description:
+        "Bulk-remove transitions from a sequence — the batch counterpart to remove_transition, with AUTOMATIC host routing so one tool works on every Premiere build. " +
+        "It first probes app.version, then dispatches: " +
+        "• Premiere ≤ 25.x → CEP/DOM engine: walks each track's DOM transitions[] HIGH→LOW and calls track.transitions[i].remove(false,false) " +
+        "(ripple=false, clip positions unchanged), read-back verifying transitions.numItems dropped. Handles BOTH video and audio (e.g. Constant Power crossfades), " +
+        "and supports the `transition_name` filter and `sequence_id`. " +
+        "• Premiere ≥ 26.x → UXP engine: the DOM transitions collection is empty on 26.x, so it routes to ppro TrackItem.createRemoveVideoTransitionAction (live-verified), " +
+        "enumerating via getTrackItems(TRANSITION). This engine is VIDEO ONLY — Premiere 26.x exposes no audio-transition removal API, so audio crossfades are reported as unsupported " +
+        "(open the project in 25.4.x to clear those). On the 26.x route, `position` ('start'|'end'|'both') and `video_tracks` apply; `transition_name`/`sequence_id` are ignored (UXP active-sequence, no name metadata). " +
+        "Set `dry_run:true` on either route to preview without removing. The response includes `routedVia` so you know which engine ran. DESTRUCTIVE when dry_run is false. " +
+        "NOTE: the 26.x route needs the UXP Executor panel running.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          track_type: {
+            type: "string",
+            enum: ["video", "audio"],
+            description: "Restrict removal to this track type. Omit to sweep BOTH. NOTE: audio is only removable on the ≤25.x (CEP) route — on the 26.x (UXP) route audio crossfades are unsupported.",
+          },
+          transition_name: {
+            type: "string",
+            description:
+              "Only remove transitions whose name matches this (case-insensitive, exact), e.g. 'Cross Dissolve', 'Constant Power'. " +
+              "Applies on the ≤25.x (CEP) route only; ignored on the 26.x (UXP) route (no name metadata). Omit to remove every transition.",
+          },
+          sequence_id: {
+            type: "string",
+            description: "Sequence name or ID (≤25.x route only; the 26.x route uses the active sequence). Default: active sequence.",
+          },
+          position: {
+            type: "string",
+            enum: ["start", "end", "both"],
+            description: "26.x (UXP) route only: which side of each clip to clear — 'end', 'start', or 'both' (default). Ignored on the ≤25.x route (it removes whole transitions).",
+          },
+          video_tracks: {
+            type: "array",
+            items: { type: "number" },
+            description: "26.x (UXP) route only: 0-based video track indices to limit the sweep to (e.g. [0,1] = V1+V2). Omit to sweep all video tracks.",
+          },
+          dry_run: {
+            type: "boolean",
+            description:
+              "If true, do NOT remove anything — preview what WOULD be removed (CEP route: full list; UXP route: per-track counts). Default false.",
+          },
+        },
+      },
+      handler: async (args: {
+        track_type?: string;
+        transition_name?: string;
+        sequence_id?: string;
+        position?: string;
+        video_tracks?: number[];
+        dry_run?: boolean;
+      }): Promise<CommandResult> => {
+        const seqResolve = args.sequence_id
+          ? `var seq = __findSequence("${escapeForExtendScript(args.sequence_id)}"); if (!seq) return __error("Sequence not found: ${escapeForExtendScript(args.sequence_id)}");`
+          : `var seq = app.project.activeSequence; if (!seq) return __error("No active sequence");`;
+        const nameFilter =
+          typeof args.transition_name === "string" && args.transition_name.length > 0
+            ? `"${escapeForExtendScript(args.transition_name)}".toLowerCase()`
+            : "null";
+        const sweepVideo = args.track_type !== "audio";
+        const sweepAudio = args.track_type !== "video";
+        const dryRun = args.dry_run === true;
+
+        // CEP/DOM engine, version-gated: on Premiere 26.x the DOM transitions
+        // collection is empty, so bail early with route:"uxp" and let the handler
+        // dispatch to the UXP engine below. On ≤25.x, run the full DOM sweep here.
+        const script = buildToolScript(`
+          var __major = 0;
+          try { __major = parseInt(String(app.version).split(".")[0], 10) || 0; } catch (eVer) {}
+          if (__major >= 26) {
+            return __result({ route: "uxp", premiereVersion: (function () { try { return app.version; } catch (e) { return null; } })() });
+          }
+          ${seqResolve}
+          app.enableQE();
+
+          var wantName = ${nameFilter};
+          var dryRun = ${dryRun ? "true" : "false"};
+          var removed = [];
+          var failed = [];
+          var scanned = 0;
+          var byType = {};
+
+          function __r3(n) { return Math.round(n * 1000) / 1000; }
+
+          // Walk a track collection, removing matching transitions HIGH->LOW so the
+          // live shrink of transitions[] never shifts an index we haven't visited yet.
+          function sweep(coll, prefix, kind) {
+            for (var t = 0; t < coll.numTracks; t++) {
+              var tr = coll[t];
+              if (!tr || !tr.transitions) continue;
+              for (var x = tr.transitions.numItems - 1; x >= 0; x--) {
+                var trn = tr.transitions[x];
+                if (!trn) continue;
+                var nm = null;
+                try { nm = trn.name; } catch (e) {}
+                if (nm === null) { try { nm = trn.matchName; } catch (e2) {} }
+                if (nm === null) nm = "(unknown)";
+                scanned++;
+                if (wantName !== null && String(nm).toLowerCase() !== wantName) continue;
+
+                var startSec = null;
+                try { startSec = __r3(__ticksToSeconds(trn.start.ticks)); } catch (e3) {}
+                var entry = { track: prefix + (t + 1), trackType: kind, name: nm, startSeconds: startSec };
+
+                if (dryRun) {
+                  byType[nm] = (byType[nm] || 0) + 1;
+                  removed.push(entry);
+                  continue;
+                }
+
+                if (typeof trn.remove !== "function") {
+                  entry.error = "transition has no remove() method on this build";
+                  failed.push(entry);
+                  continue;
+                }
+                var cntBefore = tr.transitions.numItems;
+                var err = null;
+                try { trn.remove(false, false); } catch (eRm) { err = eRm.toString(); }
+                if (tr.transitions.numItems < cntBefore) {
+                  byType[nm] = (byType[nm] || 0) + 1;
+                  removed.push(entry);
+                } else {
+                  entry.error = err || "remove() did not reduce transitions.numItems (no-op on this build)";
+                  failed.push(entry);
+                }
+              }
+            }
+          }
+
+          if (${sweepVideo ? "true" : "false"}) sweep(seq.videoTracks, "V", "video");
+          if (${sweepAudio ? "true" : "false"}) sweep(seq.audioTracks, "A", "audio");
+
+          // Host-limitation guard: if the DOM exposes ZERO transitions on every scanned
+          // track yet the sequence visibly has them, this is the Premiere 26.x scripting
+          // regression — track.transitions is empty and the QE transition API returns only
+          // blank phantoms (same root cause documented in set_transition_duration /
+          // remove_transition). Don't masquerade an empty sweep as "success"; tell the truth.
+          var hostLimited = (scanned === 0);
+
+          return __result({
+            route: "cep",
+            premiereVersion: (function () { try { return app.version; } catch (e) { return null; } })(),
+            sequence: seq.name,
+            sequenceId: seq.sequenceID,
+            dryRun: dryRun,
+            hostLimitation: hostLimited,
+            trackTypeFilter: ${args.track_type ? `"${args.track_type}"` : "null"},
+            transitionNameFilter: ${nameFilter === "null" ? "null" : `"${escapeForExtendScript(args.transition_name as string)}"`},
+            transitionsScanned: scanned,
+            matched: removed.length + failed.length,
+            removedCount: dryRun ? 0 : removed.length,
+            wouldRemoveCount: dryRun ? removed.length : 0,
+            failedCount: failed.length,
+            byType: byType,
+            removed: removed,
+            failed: failed,
+            note: hostLimited
+              ? "BLOCKED on this host: ExtendScript sees 0 timeline transitions (DOM track.transitions is empty; QE exposes only blank phantoms). This is the Premiere 26.x scripting regression — if the timeline visibly has transitions, they CANNOT be enumerated or removed via script on this build. Workarounds: (1) open the same project in Premiere 25.4.x, where track.transitions is populated, and re-run this tool; (2) remove them manually in the Timeline (select the transition + Delete)."
+              : (dryRun
+                ? "DRY RUN — nothing was removed. Re-run with dry_run:false (or omit it) to apply."
+                : (failed.length
+                    ? "Some transitions could not be removed on this Premiere build — see failed[]. Workaround: select them in the Timeline and press Delete."
+                    : "All matching transitions removed (ripple=false, clip positions unchanged)."))
+          });
+        `);
+
+        const cepRes = await sendCommand(script, bridgeOptions);
+        const cepData = (cepRes?.data as Record<string, unknown> | undefined) ?? undefined;
+        // ≤25.x host (or a CEP error): the CEP engine already did the work — return as-is.
+        if (cepRes?.success === false || !cepData || cepData.route !== "uxp") {
+          return cepRes;
+        }
+        const premiereVersion = cepData.premiereVersion ?? null;
+
+        // --- 26.x host → UXP engine (VIDEO only) ---
+        if (args.track_type === "audio") {
+          return {
+            success: true,
+            data: {
+              routedVia: "uxp (Premiere 26.x)",
+              premiereVersion,
+              dryRun,
+              scope: "audio-unsupported",
+              removedCount: 0,
+              note:
+                "track_type:'audio' requested, but Premiere 26.x exposes NO audio-transition removal API via UXP (audio crossfades like Constant Power can't be removed by script on 26.x). " +
+                "Open the project in Premiere 25.4.x and re-run to clear audio crossfades, or delete them in the Timeline.",
+            },
+          };
+        }
+
+        const position = args.position ?? "both";
+        const tracksArg = args.video_tracks ? JSON.stringify(args.video_tracks) : "null";
+        const uxpCode = `
+    const __position = ${JSON.stringify(position)};
+    const __tracksArg = ${tracksArg};
+    const __dryRun = ${dryRun ? "true" : "false"};
+    const TT = ppro.Constants.TrackItemType;
+    const POS = ppro.Constants.TransitionPosition;
+    const project = await getProject();
+    const seq = await getSequence();
+    const vCount = await seq.getVideoTrackCount();
+    let tracks = [];
+    if (__tracksArg) { tracks = __tracksArg.filter((i) => i >= 0 && i < vCount); }
+    else { for (let i = 0; i < vCount; i++) tracks.push(i); }
+    if (!tracks.length) return __error("No valid video tracks to scan (sequence has " + vCount + " video tracks).");
+
+    if (__dryRun) {
+      const perTrack = [];
+      let total = 0;
+      for (const ti of tracks) {
+        const cnt = (await (await seq.getVideoTrack(ti)).getTrackItems(TT.TRANSITION, false)).length;
+        if (cnt) perTrack.push({ track: "V" + (ti + 1), transitions: cnt });
+        total += cnt;
+      }
+      return __result({ engine: "uxp", sequence: seq.name, dryRun: true, scope: "video-only", videoTracksScanned: tracks.map((i) => "V" + (i + 1)), transitionsFound: total, perTrack: perTrack, note: "DRY RUN — nothing removed. Per-track counts are reliable; per-transition metadata is not exposed by UXP TRANSITION getters on 26.x. VIDEO only — audio crossfades need Premiere 25.4.x." });
+    }
+
+    const doEnd = __position === "end" || __position === "both";
+    const doStart = __position === "start" || __position === "both";
+    let attempts = 0;
+    const perTrack = [];
+    for (const ti of tracks) {
+      const tr = await seq.getVideoTrack(ti);
+      const clips = await tr.getTrackItems(TT.CLIP, false);
+      const before = (await tr.getTrackItems(TT.TRANSITION, false)).length;
+      for (const c of clips) {
+        if (doEnd) { attempts++; try { runTransaction(project, "MCP remove video transition", (ca) => ca.addAction(c.createRemoveVideoTransitionAction(POS.END))); } catch (e) {} }
+        if (doStart) { attempts++; try { runTransaction(project, "MCP remove video transition", (ca) => ca.addAction(c.createRemoveVideoTransitionAction(POS.START))); } catch (e) {} }
+      }
+      const after = (await tr.getTrackItems(TT.TRANSITION, false)).length;
+      perTrack.push({ track: "V" + (ti + 1), before: before, after: after, removed: before - after });
+    }
+    const removedTotal = perTrack.reduce((s, t) => s + t.removed, 0);
+    const remaining = perTrack.reduce((s, t) => s + t.after, 0);
+    return __result({ engine: "uxp", sequence: seq.name, dryRun: false, scope: "video-only", position: __position, videoTracksScanned: tracks.map((i) => "V" + (i + 1)), removeAttempts: attempts, transitionsBefore: removedTotal + remaining, removedTotal: removedTotal, remaining: remaining, perTrack: perTrack, note: remaining > 0 ? "Some video transitions remain — re-run or widen 'position' to 'both'." : "All video transitions removed on the scanned tracks." });`;
+
+        const uxpRes = await sendUxpCommand(buildUxpScript(uxpCode), { timeoutMs: bridgeOptions.timeoutMs });
+        const uxpData = (uxpRes?.data as Record<string, unknown> | undefined) ?? undefined;
+        return {
+          ...uxpRes,
+          data: {
+            routedVia: "uxp (Premiere 26.x)",
+            premiereVersion,
+            ...(uxpData ?? {}),
+            audioNote:
+              args.track_type === "video"
+                ? undefined
+                : "Audio crossfades (if present) were NOT removed — UXP can't touch them on 26.x. Use Premiere 25.4.x for audio crossfades.",
+          },
+        };
       },
     },
   };
