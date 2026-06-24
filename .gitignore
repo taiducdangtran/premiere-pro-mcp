@@ -50,3 +50,6 @@ sidecar-dist/
 vendor-ffmpeg/
 sidecar/.venv-x64/
 .gstack/
+
+# CodeGraph local index (machine-specific, regenerated via `codegraph init`)
+.codegraph/
