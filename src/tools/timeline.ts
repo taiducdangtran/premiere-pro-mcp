@@ -5,6 +5,10 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
   return {
     add_to_timeline: {
       description: "Add a project item (clip) to the timeline at a specific position. " +
+        "IMPORTANT: track_index is REQUIRED — do not omit it. Premiere compositing stacks from bottom (V1=index 0) to top; " +
+        "a clip on V1 is hidden behind any clip on V2/V3/etc. Omitting track_index previously defaulted to 0 (V1) " +
+        "which created invisible clips and ghost empty tracks when main content lives on V3+. " +
+        "Call get_active_sequence first to see the current track layout, then specify the correct index. " +
         "v1.2.56: optional `cleanup_auto_linked_audio` (CVP-port) — when `audio_track_index=-1` (video-only intent), Premiere may still auto-create a linked audio clip; pass `true` to scan ±0.15s window and remove any audio TrackItem matching the source's projectItem.nodeId.",
       parameters: {
         type: "object" as const,
@@ -15,7 +19,7 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           },
           track_index: {
             type: "number",
-            description: "Video track index (0-based, default: 0)",
+            description: "Video track index (0-based, REQUIRED). 0=V1 (bottom/background), 1=V2, 2=V3, etc. Higher tracks render ON TOP of lower tracks. Use the same index as your main content track, or +1 for an overlay above it. Call get_active_sequence to confirm track layout before specifying.",
           },
           start_seconds: {
             type: "number",
@@ -23,19 +27,19 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           },
           audio_track_index: {
             type: "number",
-            description: "Audio track index for the audio portion (default: 0). Pass -1 for video-only insert (no audio track).",
+            description: "Audio track index for the audio portion (default: same index as track_index). Pass -1 for video-only insert (no audio track).",
           },
           cleanup_auto_linked_audio: {
             type: "boolean",
             description: "If true AND audio_track_index=-1, scan audio tracks ±0.15s around insert position and remove any auto-linked audio matching the source's projectItem.nodeId (CVP pattern). Default false (preserves prior behaviour).",
           },
         },
-        required: ["item_id"],
+        required: ["item_id", "track_index"],
       },
-      handler: async (args: { item_id: string; track_index?: number; start_seconds?: number; audio_track_index?: number; cleanup_auto_linked_audio?: boolean }) => {
-        const trackIndex = args.track_index ?? 0;
+      handler: async (args: { item_id: string; track_index: number; start_seconds?: number; audio_track_index?: number; cleanup_auto_linked_audio?: boolean }) => {
+        const trackIndex = args.track_index;
         const startSeconds = args.start_seconds ?? 0;
-        const audioTrackIndex = args.audio_track_index ?? 0;
+        const audioTrackIndex = args.audio_track_index ?? trackIndex;
         const cleanup = args.cleanup_auto_linked_audio === true && audioTrackIndex === -1;
 
         const script = buildToolScript(`
@@ -45,6 +49,15 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           var item = __findProjectItem("${escapeForExtendScript(args.item_id)}");
           if (!item) return __error("Project item not found: ${escapeForExtendScript(args.item_id)}");
           var sourceNodeId = item.nodeId;
+
+          // Guard: refuse to insert if track_index >= numTracks — Premiere would
+          // silently auto-create tracks up to the index, causing ghost empty tracks.
+          var __nVT = seq.videoTracks.numTracks;
+          if (${trackIndex} >= __nVT) return __error(
+            "track_index " + ${trackIndex} + " would auto-create a new track " +
+            "(sequence has " + __nVT + " video tracks, valid indices: 0.." + (__nVT - 1) + "). " +
+            "Call get_active_sequence to see the current track layout."
+          );
 
           // Use Time object (not raw JS ticks string) — seq.insertClip on Premiere 26
           // silently drops clips to position 0 when given a raw numeric string; the
@@ -882,10 +895,10 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
             enum: ["insert", "overwrite"],
             description: "'insert' shifts existing clips right; 'overwrite' replaces (default: overwrite)",
           },
-          video_track_index: { type: "number", description: "Target video track index (default: 0)" },
-          audio_track_index: { type: "number", description: "Target audio track index (default: 0)" },
+          video_track_index: { type: "number", description: "Target video track index (0-based, REQUIRED). 0=V1 bottom/background — clips on V1 are hidden behind higher tracks. Call get_active_sequence to confirm track layout." },
+          audio_track_index: { type: "number", description: "Target audio track index (0-based, defaults to same as video_track_index). Pass -1 to skip audio." },
         },
-        required: ["source_item_id", "source_in_seconds", "source_out_seconds", "timeline_in_seconds"],
+        required: ["source_item_id", "source_in_seconds", "source_out_seconds", "timeline_in_seconds", "video_track_index"],
       },
       handler: async (args: {
         source_item_id: string;
@@ -893,12 +906,12 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
         source_out_seconds: number;
         timeline_in_seconds: number;
         edit_type?: string;
-        video_track_index?: number;
+        video_track_index: number;
         audio_track_index?: number;
       }) => {
         const editType = args.edit_type || "overwrite";
-        const vTrack = args.video_track_index ?? 0;
-        const aTrack = args.audio_track_index ?? 0;
+        const vTrack = args.video_track_index;
+        const aTrack = args.audio_track_index ?? vTrack;
         const editFn = editType === "insert" ? "insertClip" : "overwriteClip";
 
         const script = buildToolScript(`
@@ -907,6 +920,13 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
 
           var item = __findProjectItem("${escapeForExtendScript(args.source_item_id)}");
           if (!item) return __error("Source item not found: ${escapeForExtendScript(args.source_item_id)}");
+
+          var __nVT = seq.videoTracks.numTracks;
+          if (${vTrack} >= __nVT) return __error(
+            "video_track_index " + ${vTrack} + " would auto-create a new track " +
+            "(sequence has " + __nVT + " video tracks, valid: 0.." + (__nVT - 1) + "). " +
+            "Call get_active_sequence to see the current track layout."
+          );
 
           // B1-1: snapshot master in/out so the project doesn't get mutated
           // permanently. Same hazard as overwrite_clip per CVP analysis.
@@ -971,10 +991,10 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
             enum: ["insert", "overwrite"],
             description: "'insert' shifts existing clips; 'overwrite' replaces (default: overwrite)",
           },
-          video_track_index: { type: "number", description: "Target video track index (default: 0)" },
-          audio_track_index: { type: "number", description: "Target audio track index (default: 0)" },
+          video_track_index: { type: "number", description: "Target video track index (0-based, REQUIRED). 0=V1 bottom/background — clips on V1 are hidden behind higher tracks. Call get_active_sequence to confirm track layout." },
+          audio_track_index: { type: "number", description: "Target audio track index (0-based, defaults to same as video_track_index). Pass -1 to skip audio." },
         },
-        required: ["source_item_id", "source_in_seconds", "source_out_seconds", "timeline_in_seconds", "timeline_out_seconds"],
+        required: ["source_item_id", "source_in_seconds", "source_out_seconds", "timeline_in_seconds", "timeline_out_seconds", "video_track_index"],
       },
       handler: async (args: {
         source_item_id: string;
@@ -983,12 +1003,12 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
         timeline_in_seconds: number;
         timeline_out_seconds: number;
         edit_type?: string;
-        video_track_index?: number;
+        video_track_index: number;
         audio_track_index?: number;
       }) => {
         const editType = args.edit_type || "overwrite";
-        const vTrack = args.video_track_index ?? 0;
-        const aTrack = args.audio_track_index ?? 0;
+        const vTrack = args.video_track_index;
+        const aTrack = args.audio_track_index ?? vTrack;
         const editFn = editType === "insert" ? "insertClip" : "overwriteClip";
 
         const script = buildToolScript(`
@@ -997,6 +1017,13 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
 
           var item = __findProjectItem("${escapeForExtendScript(args.source_item_id)}");
           if (!item) return __error("Source item not found: ${escapeForExtendScript(args.source_item_id)}");
+
+          var __nVT4 = seq.videoTracks.numTracks;
+          if (${vTrack} >= __nVT4) return __error(
+            "video_track_index " + ${vTrack} + " would auto-create a new track " +
+            "(sequence has " + __nVT4 + " video tracks, valid: 0.." + (__nVT4 - 1) + "). " +
+            "Call get_active_sequence to see the current track layout."
+          );
 
           var sourceDur = ${args.source_out_seconds} - ${args.source_in_seconds};
           var timelineDur = ${args.timeline_out_seconds} - ${args.timeline_in_seconds};
@@ -1099,7 +1126,7 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           },
           audio_track: {
             type: "number",
-            description: "Target audio track index, 0-based (default 0 = A1). Pass -1 to skip linked audio routing.",
+            description: "Target audio track index, 0-based (defaults to same as video_track). Pass -1 to skip linked audio routing.",
           },
           start_marker_index: {
             type: "number",
@@ -1123,12 +1150,19 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
         const defaultDur = args.default_clip_duration ?? 3;
         const autoDur = args.auto_duration !== false;
         const vTrack = args.video_track ?? 0;
-        const aTrack = args.audio_track ?? 0;
+        const aTrack = args.audio_track ?? vTrack;
         const startIdx = args.start_marker_index ?? 0;
 
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
+
+          var __nVTbrc = seq.videoTracks.numTracks;
+          if (${vTrack} >= __nVTbrc) return __error(
+            "video_track " + ${vTrack} + " would auto-create a new track " +
+            "(sequence has " + __nVTbrc + " video tracks, valid: 0.." + (__nVTbrc - 1) + "). " +
+            "Call get_active_sequence to see the current track layout."
+          );
 
           // --- Step 1: collect + filter + sort markers ---
           var allMarkers = [];

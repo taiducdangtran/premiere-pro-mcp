@@ -1377,11 +1377,11 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           },
           track_index: {
             type: "number",
-            description: "Video track index (0-based, default: 0). Pass -1 for audio-only.",
+            description: "Video track index (0-based, REQUIRED). 0=V1 (bottom/background). Higher tracks render on top. Pass -1 for audio-only overwrite. Call get_active_sequence to confirm track layout before specifying.",
           },
           audio_track_index: {
             type: "number",
-            description: "Audio track index (0-based, default: 0). Pass -1 for video-only.",
+            description: "Audio track index (0-based, defaults to same as track_index). Pass -1 for video-only overwrite.",
           },
           cleanup_auto_linked_audio: {
             type: "boolean",
@@ -1392,12 +1392,12 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
             description: "If true AND track_index=-1 (audio-only overwrite), scan ±0.15s window across all video tracks and remove any auto-linked video clip matching the source nodeId (WS-0 A2). Default false.",
           },
         },
-        required: ["item_id"],
+        required: ["item_id", "track_index"],
       },
-      handler: async (args: { item_id: string; start_seconds?: number; track_index?: number; audio_track_index?: number; cleanup_auto_linked_audio?: boolean; cleanup_auto_linked_video?: boolean }) => {
+      handler: async (args: { item_id: string; start_seconds?: number; track_index: number; audio_track_index?: number; cleanup_auto_linked_audio?: boolean; cleanup_auto_linked_video?: boolean }) => {
         const startSeconds = args.start_seconds ?? 0;
-        const trackIndex = args.track_index ?? 0;
-        const audioTrackIndex = args.audio_track_index ?? 0;
+        const trackIndex = args.track_index;
+        const audioTrackIndex = args.audio_track_index ?? (trackIndex === -1 ? 0 : trackIndex);
         const cleanup = args.cleanup_auto_linked_audio === true && audioTrackIndex === -1;
         const cleanupVideo = args.cleanup_auto_linked_video === true && trackIndex === -1;
 
@@ -1408,6 +1408,16 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
           var item = __findProjectItem("${escapeForExtendScript(args.item_id)}");
           if (!item) return __error("Project item not found: ${escapeForExtendScript(args.item_id)}");
           var sourceNodeId = item.nodeId;
+
+          // Guard: only block if placing video (trackIndex >= 0) AND would exceed track count
+          if (${trackIndex} >= 0) {
+            var __nVTow = seq.videoTracks.numTracks;
+            if (${trackIndex} >= __nVTow) return __error(
+              "track_index " + ${trackIndex} + " would auto-create a new track " +
+              "(sequence has " + __nVTow + " video tracks, valid: 0.." + (__nVTow - 1) + "). " +
+              "Call get_active_sequence to see the current track layout."
+            );
+          }
 
           var startTicks = __secondsToTicks(${startSeconds}).toString();
           seq.overwriteClip(item, startTicks, ${trackIndex}, ${audioTrackIndex});

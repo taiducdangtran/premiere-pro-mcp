@@ -93,26 +93,36 @@ export function getSourceMonitorTools(bridgeOptions: BridgeOptions) {
     },
 
     insert_from_source: {
-      description: "Insert the clip from the Source Monitor at the playhead position (insert edit — shifts existing clips).",
+      description: "Insert the clip from the Source Monitor at the playhead position (insert edit — shifts existing clips). " +
+        "IMPORTANT: video_track_index is REQUIRED. Premiere compositing: V1 (index 0) = bottom/background, higher = foreground. " +
+        "Call get_active_sequence to confirm track layout before specifying.",
       parameters: {
         type: "object" as const,
         properties: {
           video_track_index: {
             type: "number",
-            description: "Target video track index (default: 0)",
+            description: "Target video track index (0-based, REQUIRED). 0=V1 bottom/background — clips on V1 are hidden behind higher tracks.",
           },
           audio_track_index: {
             type: "number",
-            description: "Target audio track index (default: 0)",
+            description: "Target audio track index (0-based, defaults to same as video_track_index). Pass -1 to skip audio.",
           },
         },
+        required: ["video_track_index"],
       },
-      handler: async (args: { video_track_index?: number; audio_track_index?: number }) => {
-        const vTrack = args.video_track_index ?? 0;
-        const aTrack = args.audio_track_index ?? 0;
+      handler: async (args: { video_track_index: number; audio_track_index?: number }) => {
+        const vTrack = args.video_track_index;
+        const aTrack = args.audio_track_index ?? vTrack;
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
+
+          var __nVTsm = seq.videoTracks.numTracks;
+          if (${vTrack} >= __nVTsm) return __error(
+            "video_track_index " + ${vTrack} + " would auto-create a new track " +
+            "(sequence has " + __nVTsm + " video tracks, valid: 0.." + (__nVTsm - 1) + "). " +
+            "Call get_active_sequence to see the current track layout."
+          );
 
           var item = app.sourceMonitor.getProjectItem();
           if (!item) return __error("No clip open in Source Monitor");
@@ -127,26 +137,36 @@ export function getSourceMonitorTools(bridgeOptions: BridgeOptions) {
     },
 
     overwrite_from_source: {
-      description: "Overwrite the clip from the Source Monitor at the playhead position (overwrite edit — replaces existing clips).",
+      description: "Overwrite the clip from the Source Monitor at the playhead position (overwrite edit — replaces existing clips). " +
+        "IMPORTANT: video_track_index is REQUIRED. Premiere compositing: V1 (index 0) = bottom/background, higher = foreground. " +
+        "Call get_active_sequence to confirm track layout before specifying.",
       parameters: {
         type: "object" as const,
         properties: {
           video_track_index: {
             type: "number",
-            description: "Target video track index (default: 0)",
+            description: "Target video track index (0-based, REQUIRED). 0=V1 bottom/background — clips on V1 are hidden behind higher tracks.",
           },
           audio_track_index: {
             type: "number",
-            description: "Target audio track index (default: 0)",
+            description: "Target audio track index (0-based, defaults to same as video_track_index). Pass -1 to skip audio.",
           },
         },
+        required: ["video_track_index"],
       },
-      handler: async (args: { video_track_index?: number; audio_track_index?: number }) => {
-        const vTrack = args.video_track_index ?? 0;
-        const aTrack = args.audio_track_index ?? 0;
+      handler: async (args: { video_track_index: number; audio_track_index?: number }) => {
+        const vTrack = args.video_track_index;
+        const aTrack = args.audio_track_index ?? vTrack;
         const script = buildToolScript(`
           var seq = app.project.activeSequence;
           if (!seq) return __error("No active sequence");
+
+          var __nVTsmow = seq.videoTracks.numTracks;
+          if (${vTrack} >= __nVTsmow) return __error(
+            "video_track_index " + ${vTrack} + " would auto-create a new track " +
+            "(sequence has " + __nVTsmow + " video tracks, valid: 0.." + (__nVTsmow - 1) + "). " +
+            "Call get_active_sequence to see the current track layout."
+          );
 
           var item = app.sourceMonitor.getProjectItem();
           if (!item) return __error("No clip open in Source Monitor");
