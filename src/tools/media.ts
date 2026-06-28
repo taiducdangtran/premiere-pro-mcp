@@ -32,7 +32,7 @@ export function getMediaTools(bridgeOptions: BridgeOptions) {
         const suppress = args.suppress_ui !== false ? "true" : "false";
         const binLookup = args.target_bin
           ? `var targetBin = __findProjectItem("${escapeForExtendScript(args.target_bin)}");
-             if (!targetBin) return __error("Bin not found: ${escapeForExtendScript(args.target_bin)}");`
+             if (!targetBin) return __error("Bin not found: ${escapeForExtendScript(args.target_bin)} — create it first with create_bin, then retry import_media with the same target_bin");`
           : `var targetBin = app.project.rootItem;`;
 
         const script = buildToolScript(`

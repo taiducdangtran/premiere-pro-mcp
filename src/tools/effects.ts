@@ -7,6 +7,8 @@ import { getEffectsVrTools } from "./effects-vr.js";
 import { getEffectsPerspectiveFlipTools } from "./effects-perspective-flip.js";
 import { getEffectsGenerateTools } from "./effects-generate.js";
 import { getEffectsExtendedTools } from "./effects-extended.js";
+import { getEffectsFilmImpactTools } from "./effects-film-impact.js";
+import { getEffectsLookPresetsTools } from "./effects-look-presets.js";
 
 export function getEffectsTools(bridgeOptions: BridgeOptions) {
   return {
@@ -18,5 +20,7 @@ export function getEffectsTools(bridgeOptions: BridgeOptions) {
     ...getEffectsPerspectiveFlipTools(bridgeOptions),
     ...getEffectsGenerateTools(bridgeOptions),
     ...getEffectsExtendedTools(bridgeOptions),
+    ...getEffectsFilmImpactTools(bridgeOptions),
+    ...getEffectsLookPresetsTools(bridgeOptions),
   };
 }

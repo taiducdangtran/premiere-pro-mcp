@@ -1053,6 +1053,421 @@ export function getTransitionsTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    get_transition_at_cut: {
+      description:
+        "Inspect the transition that exists at (or near) a specific cut point on a track. " +
+        "Returns: transition name, start/end/duration in seconds, the outgoing and incoming " +
+        "clip names, inferred alignment (center/start_at_cut/end_at_cut), and a " +
+        "drift_suspected flag when the transition's center doesn't match the actual cut. " +
+        "Useful for QC across any project type: verify chapter transitions in documentaries, " +
+        "check timing in TVCs, audit batch-applied transitions in YouTube edits. " +
+        "On Premiere 26.x the DOM transitions[] collection is empty — the tool returns a " +
+        "note explaining the limitation and suggests using list_sequence_tracks for a count.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          track_index: {
+            type: "number",
+            description: "0-based track index.",
+          },
+          time_seconds: {
+            type: "number",
+            description: "Sequence-time in seconds near the cut. The tool matches the first transition whose span contains this time (within 1 frame of tolerance).",
+          },
+          track_type: {
+            type: "string",
+            enum: ["video", "audio"],
+            description: "Track type (default: video).",
+          },
+        },
+        required: ["track_index", "time_seconds"],
+      },
+      handler: async (args: {
+        track_index: number;
+        time_seconds: number;
+        track_type?: string;
+      }) => {
+        const trackType = args.track_type ?? "video";
+        const isAudio = trackType === "audio";
+
+        const script = buildToolScript(`
+          var seq = app.project.activeSequence;
+          if (!seq) return __error("No active sequence");
+          app.enableQE();
+
+          var domTrack = ${isAudio
+            ? `seq.audioTracks[${args.track_index}]`
+            : `seq.videoTracks[${args.track_index}]`};
+          if (!domTrack) return __error("Track not found: ${trackType} index ${args.track_index}");
+
+          var major = 0;
+          try { major = parseInt(String(app.version).split(".")[0], 10) || 0; } catch(eV) {}
+
+          if (!domTrack.transitions || domTrack.transitions.numItems === 0) {
+            return __result({
+              found: false,
+              trackIndex: ${args.track_index},
+              trackType: "${trackType}",
+              atSeconds: ${args.time_seconds},
+              premiereVersion: (function() { try { return app.version; } catch(e) { return null; } })(),
+              note: major >= 26
+                ? "Premiere 26.x: DOM transitions[] is empty — ExtendScript cannot enumerate existing transitions. " +
+                  "Use the Timeline UI to inspect, or use remove_transition_at_time (UXP route) to verify existence."
+                : "No transitions on this track."
+            });
+          }
+
+          var targetTicks = __secondsToTicks(${args.time_seconds});
+          var fps = __getSequenceFps(seq);
+          var frameTicks = TICKS_PER_SECOND / fps;
+
+          // Find transition whose span contains the target time (±1 frame tolerance)
+          var hitTr = null, hitIdx = -1;
+          for (var ti = 0; ti < domTrack.transitions.numItems; ti++) {
+            var tr = domTrack.transitions[ti];
+            if (!tr || !tr.start || !tr.end) continue;
+            var trS = parseFloat(tr.start.ticks);
+            var trE = parseFloat(tr.end.ticks);
+            if (targetTicks >= trS - frameTicks && targetTicks <= trE + frameTicks) {
+              hitTr = tr; hitIdx = ti; break;
+            }
+          }
+
+          if (!hitTr) {
+            // Build context: list all transition positions on this track to help the user
+            var nearby = [];
+            for (var ni = 0; ni < domTrack.transitions.numItems; ni++) {
+              var ntr = domTrack.transitions[ni];
+              if (!ntr || !ntr.start || !ntr.end) continue;
+              var nS = __ticksToSeconds(ntr.start.ticks);
+              var nE = __ticksToSeconds(ntr.end.ticks);
+              if (Math.abs((nS + nE) / 2 - ${args.time_seconds}) < 10) {
+                var nName = null;
+                try { nName = ntr.name || ntr.displayName || ntr.matchName; } catch(eNN) {}
+                nearby.push({ name: nName, startSeconds: nS, endSeconds: nE, centerSeconds: (nS + nE) / 2 });
+              }
+            }
+            return __result({
+              found: false,
+              trackIndex: ${args.track_index},
+              trackType: "${trackType}",
+              atSeconds: ${args.time_seconds},
+              totalTransitionsOnTrack: domTrack.transitions.numItems,
+              nearbyTransitions: nearby,
+              note: "No transition found within 1 frame of time_seconds=${args.time_seconds}. " +
+                "Check nearbyTransitions[] for close candidates (within ±10s)."
+            });
+          }
+
+          var trName = null;
+          try { trName = hitTr.name || hitTr.displayName || hitTr.matchName; } catch(eN) {}
+          var startSec = __ticksToSeconds(hitTr.start.ticks);
+          var endSec   = __ticksToSeconds(hitTr.end.ticks);
+          var durSec   = endSec - startSec;
+          var midSec   = (startSec + endSec) / 2;
+
+          // Find the clip whose END is near the transition (outgoing clip)
+          // and the clip whose START is near the transition (incoming clip).
+          // A clip "participates" if its boundary sits inside the transition span (±1 frame).
+          var outgoing = null, incoming = null;
+          for (var c = 0; c < domTrack.clips.numItems; c++) {
+            var cl = domTrack.clips[c];
+            var clE = __ticksToSeconds(cl.end.ticks);
+            var clS = __ticksToSeconds(cl.start.ticks);
+            if (clE >= startSec - 1/fps && clE <= endSec + 1/fps) {
+              outgoing = { name: cl.name, endSeconds: clE, clipIndex: c };
+            }
+            if (clS >= startSec - 1/fps && clS <= endSec + 1/fps) {
+              incoming = { name: cl.name, startSeconds: clS, clipIndex: c };
+            }
+          }
+
+          // Infer alignment from cut position inside the transition span
+          // Cut = outgoing clip end (or incoming clip start — they should match)
+          var cutSec = outgoing ? outgoing.endSeconds : (incoming ? incoming.startSeconds : midSec);
+          var distFromTransStart = cutSec - startSec;  // how far from transition START to actual cut
+          var distFromTransEnd   = endSec - cutSec;    // how far from actual cut to transition END
+          var tolerance = 2 / fps;  // within 2 frames → consider "at edge"
+          var inferredAlignment = "center";
+          if (distFromTransStart <= tolerance) inferredAlignment = "start_at_cut";
+          else if (distFromTransEnd <= tolerance) inferredAlignment = "end_at_cut";
+
+          // Drift suspected if cut is >15% of duration away from the middle
+          var driftSuspected = Math.abs(midSec - cutSec) > durSec * 0.15;
+
+          return __result({
+            found: true,
+            transitionIndex: hitIdx,
+            name: trName,
+            startSeconds: Math.round(startSec * 1000) / 1000,
+            endSeconds:   Math.round(endSec   * 1000) / 1000,
+            durationSeconds: Math.round(durSec * 1000) / 1000,
+            cutAtSeconds:   Math.round(cutSec  * 1000) / 1000,
+            inferredAlignment: inferredAlignment,
+            driftSuspected: driftSuspected,
+            outgoingClip: outgoing,
+            incomingClip: incoming,
+            trackIndex: ${args.track_index},
+            trackType: "${trackType}",
+            totalTransitionsOnTrack: domTrack.transitions.numItems,
+            note: driftSuspected
+              ? "Drift suspected: cut is not centered in the transition span. Run force_transition_alignment to fix."
+              : "Transition appears correctly placed."
+          });
+        `);
+        return sendCommand(script, bridgeOptions);
+      },
+    },
+
+    force_transition_alignment: {
+      description:
+        "Add a video transition at a cut point with EXPLICIT alignment control. " +
+        "Solves the QE DOM drift bug: when a clip has no OUT handle, addTransition(transQE, 1) " +
+        "ignores the specified cut_point and drifts to a different cut that has handles on both sides. " +
+        "Fix strategy: choose the anchor clip based on alignment, not blindly use the outgoing clip. " +
+        "• 'start_at_cut' (default): anchor to INCOMING clip (after the cut), call addTransition(transQE, 0). " +
+        "   Use this when the outgoing clip has no OUT handle. The transition begins exactly at the cut. " +
+        "• 'end_at_cut': anchor to OUTGOING clip (before the cut), call addTransition(transQE, 1). " +
+        "   Use this when the incoming clip has no IN handle. The transition ends at the cut. " +
+        "• 'center': anchor to outgoing clip (fallback: incoming), call addTransition(transQE, 1). " +
+        "   Premiere QE auto-centers when both clips have handles. " +
+        "Also probes the newer QE DOM API addTransitionToInPoint/addTransitionToOutPoint(effect, alignEnum, duration) " +
+        "where alignEnum: 0=center, 1=startAtCut, 2=endAtCut — available on some Premiere 26.x builds. " +
+        "On Premiere 26.x (version >= 26), also routes to UXP createAddVideoTransitionAction(POS.START/END). " +
+        "Response includes which_anchor, which_api, and attempts[] so you can diagnose drift root cause.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          transition_name: {
+            type: "string",
+            description: "Exact name of the transition (e.g. 'Impact C-Push', 'Cross Dissolve')",
+          },
+          track_index: {
+            type: "number",
+            description: "0-based video track index",
+          },
+          cut_point_seconds: {
+            type: "number",
+            description: "Sequence-time (seconds) of the cut. The tool finds clips whose end or start matches this time within 2 frames.",
+          },
+          alignment: {
+            type: "string",
+            enum: ["center", "start_at_cut", "end_at_cut"],
+            description:
+              "Transition placement relative to the cut. " +
+              "'start_at_cut' (default): transition begins at the cut — anchor to INCOMING clip (before-cut clip has no OUT handle case). " +
+              "'end_at_cut': transition ends at the cut — anchor to OUTGOING clip. " +
+              "'center': centered on cut (default Premiere behavior when both clips have handles).",
+          },
+          duration_seconds: {
+            type: "number",
+            description: "Duration in seconds. Passed to new API if available; ignored by Premiere 25.4+ legacy addTransition.",
+          },
+        },
+        required: ["transition_name", "track_index", "cut_point_seconds"],
+      },
+      handler: async (args: {
+        transition_name: string;
+        track_index: number;
+        cut_point_seconds: number;
+        alignment?: string;
+        duration_seconds?: number;
+      }): Promise<CommandResult> => {
+        const alignment = args.alignment ?? "start_at_cut";
+        const duration = args.duration_seconds ?? 1.0;
+
+        // CEP path: probe new API first, fall back to legacy addTransition with strategic anchor
+        const cepScript = buildToolScript(`
+          var __major = 0;
+          try { __major = parseInt(String(app.version).split(".")[0], 10) || 0; } catch (eVer) {}
+          app.enableQE();
+          var qeSeq = qe.project.getActiveSequence();
+          if (!qeSeq) return __error("No active sequence (QE)");
+          var seq = app.project.activeSequence;
+          if (!seq) return __error("No active sequence");
+
+          var transQE = qe.project.getVideoTransitionByName("${escapeForExtendScript(args.transition_name)}");
+          if (!transQE || !transQE.name) return __error("Transition not found: ${escapeForExtendScript(args.transition_name)}");
+
+          var domTrack = seq.videoTracks[${args.track_index}];
+          if (!domTrack) return __error("DOM video track not found");
+
+          var cutTicks = __secondsToTicks(${args.cut_point_seconds});
+          var fps = __getSequenceFps(seq);
+          var frameTicks = TICKS_PER_SECOND / fps;
+          var durationFrames = Math.round(${duration} * fps);
+
+          // Find both clips around the cut
+          var outgoingIdx = -1;  // clip whose END ≈ cut (before cut)
+          var incomingIdx = -1;  // clip whose START ≈ cut (after cut)
+          for (var c = 0; c < domTrack.clips.numItems; c++) {
+            var cl = domTrack.clips[c];
+            if (Math.abs(parseFloat(cl.end.ticks) - cutTicks) < frameTicks * 2) outgoingIdx = c;
+            if (Math.abs(parseFloat(cl.start.ticks) - cutTicks) < frameTicks * 2) incomingIdx = c;
+          }
+
+          var alignment = "${alignment}";
+
+          // Determine which clip to anchor to + legacy addTransition alignment arg
+          // KEY INSIGHT: for start_at_cut, use INCOMING clip (alignment=0) to avoid
+          // QE drift when outgoing clip has no OUT handle.
+          var anchorIdx = -1;
+          var legacyAlign = 1;
+          var anchorSide = "";
+          if (alignment === "start_at_cut") {
+            anchorIdx = incomingIdx >= 0 ? incomingIdx : outgoingIdx;
+            legacyAlign = (anchorIdx === incomingIdx) ? 0 : 1;
+            anchorSide = anchorIdx === incomingIdx ? "incoming_clip" : "outgoing_clip_fallback";
+          } else if (alignment === "end_at_cut") {
+            anchorIdx = outgoingIdx >= 0 ? outgoingIdx : incomingIdx;
+            legacyAlign = (anchorIdx === outgoingIdx) ? 1 : 0;
+            anchorSide = anchorIdx === outgoingIdx ? "outgoing_clip" : "incoming_clip_fallback";
+          } else {
+            // center: try outgoing first
+            anchorIdx = outgoingIdx >= 0 ? outgoingIdx : incomingIdx;
+            legacyAlign = (anchorIdx === outgoingIdx) ? 1 : 0;
+            anchorSide = anchorIdx === outgoingIdx ? "outgoing_clip" : "incoming_clip_fallback";
+          }
+
+          if (anchorIdx < 0) return __error(
+            "No clip found at cut_point_seconds=${args.cut_point_seconds} on track ${args.track_index}. " +
+            "outgoingIdx=" + outgoingIdx + " incomingIdx=" + incomingIdx
+          );
+
+          var fakeResult = { trackIndex: ${args.track_index}, clipIndex: anchorIdx, trackType: "video", clip: domTrack.clips[anchorIdx] };
+          var qeClip = __getQEClip(fakeResult);
+          if (!qeClip) return __error("QE clip not found for anchor clip index=" + anchorIdx);
+
+          // alignEnum for new API: 0=center, 1=startAtCut, 2=endAtCut
+          var newApiAlignEnum = (alignment === "center") ? 0 : (alignment === "start_at_cut") ? 1 : 2;
+          var attempts = [];
+          var anchorClipName = domTrack.clips[anchorIdx].name || ("clip[" + anchorIdx + "]");
+
+          // Attempt 1: New QE API — addTransitionToInPoint / addTransitionToOutPoint
+          // (available on some Premiere 26.x builds — probe before calling)
+          if (alignment !== "end_at_cut") {
+            if (typeof qeClip.addTransitionToInPoint === "function") {
+              try {
+                qeClip.addTransitionToInPoint(transQE, newApiAlignEnum, durationFrames);
+                return __result({
+                  route: "cep", added: true, method: "addTransitionToInPoint",
+                  alignEnum: newApiAlignEnum, alignment: alignment,
+                  anchor: anchorSide, anchorClip: anchorClipName,
+                  trackIndex: ${args.track_index}, atSeconds: ${args.cut_point_seconds}
+                });
+              } catch(e1) { attempts.push({ method: "addTransitionToInPoint", error: e1.toString() }); }
+            } else {
+              attempts.push({ method: "addTransitionToInPoint", available: false });
+            }
+          } else {
+            if (typeof qeClip.addTransitionToOutPoint === "function") {
+              try {
+                qeClip.addTransitionToOutPoint(transQE, newApiAlignEnum, durationFrames);
+                return __result({
+                  route: "cep", added: true, method: "addTransitionToOutPoint",
+                  alignEnum: newApiAlignEnum, alignment: alignment,
+                  anchor: anchorSide, anchorClip: anchorClipName,
+                  trackIndex: ${args.track_index}, atSeconds: ${args.cut_point_seconds}
+                });
+              } catch(e1) { attempts.push({ method: "addTransitionToOutPoint", error: e1.toString() }); }
+            } else {
+              attempts.push({ method: "addTransitionToOutPoint", available: false });
+            }
+          }
+
+          // Attempt 2: Legacy qeClip.addTransition(effect, legacyAlign)
+          // With strategic anchor (incoming for start_at_cut) this avoids QE drift.
+          try {
+            qeClip.addTransition(transQE, legacyAlign);
+            return __result({
+              route: "cep", added: true, method: "addTransition (legacy)",
+              legacyAlignment: legacyAlign, alignment: alignment,
+              anchor: anchorSide, anchorClip: anchorClipName,
+              outgoingIdx: outgoingIdx, incomingIdx: incomingIdx,
+              trackIndex: ${args.track_index}, atSeconds: ${args.cut_point_seconds},
+              attempts: attempts,
+              note: "Used legacy 2-arg addTransition with strategic anchor to avoid QE drift. " +
+                    "addTransitionToInPoint/OutPoint: " + (attempts.length > 0 ? attempts[0].available === false ? "not available" : "threw error" : "not tried")
+            });
+          } catch(e2) { attempts.push({ method: "addTransition (legacy)", error: e2.toString() }); }
+
+          // All CEP paths failed — if Premiere 26.x, signal UXP route
+          if (__major >= 26) {
+            return __result({ route: "uxp", premiereVersion: (function() { try { return app.version; } catch(e) { return null; } })(), attempts: attempts });
+          }
+
+          return __error("force_transition_alignment: all approaches failed. attempts=" + JSON.stringify(attempts));
+        `);
+
+        const cepRes = await sendCommand(cepScript, bridgeOptions);
+        const cepData = (cepRes?.data as Record<string, unknown> | undefined) ?? undefined;
+        if (cepRes?.success === false || !cepData || cepData.route !== "uxp") {
+          return cepRes;
+        }
+
+        // Premiere 26.x — UXP engine
+        const POS_MAP: Record<string, string> = {
+          "start_at_cut": "POS.START",  // transition at incoming clip's head
+          "end_at_cut": "POS.END",      // transition at outgoing clip's tail
+          "center": "POS.END",          // default: use outgoing clip's tail (QE centers when handles allow)
+        };
+        // For start_at_cut we anchor to INCOMING clip (START), for others OUTGOING (END)
+        const uxpPos = POS_MAP[alignment] ?? "POS.END";
+        // Find which clip to target in UXP: incoming clip (START) or outgoing clip (END)
+        const findByCutSide = alignment === "start_at_cut"
+          ? `Math.abs(c.start.seconds - targetSec)`   // incoming clip
+          : `Math.abs(c.end.seconds   - targetSec)`;  // outgoing clip
+
+        const uxpCode = `
+  const TT = ppro.Constants.TrackItemType;
+  const POS = ppro.Constants.TransitionPosition;
+  const project = await getProject();
+  const seq = await getSequence();
+  const vCount = await seq.getVideoTrackCount();
+  if (${args.track_index} >= vCount) return __error("Video track index out of range");
+  const tr = await seq.getVideoTrack(${args.track_index});
+  const clips = await tr.getTrackItems(TT.CLIP, false);
+  const targetSec = ${args.cut_point_seconds};
+  const alignment = ${JSON.stringify(alignment)};
+  let bestClip = null, bestDist = Infinity;
+  for (const c of clips) {
+    const d = ${findByCutSide};
+    if (d < bestDist) { bestDist = d; bestClip = c; }
+  }
+  if (!bestClip || bestDist > 1.0) return __error("No clip near cut_point_seconds=${args.cut_point_seconds} (closest=" + bestDist.toFixed(3) + "s). Check time or track.");
+  const transitionsBefore = (await tr.getTrackItems(TT.TRANSITION, false)).length;
+  let added = false;
+  const addPos = alignment === "start_at_cut" ? POS.START : POS.END;
+  try {
+    runTransaction(project, "MCP force_transition_alignment", (ca) =>
+      ca.addAction(bestClip.createAddVideoTransitionAction(addPos)));
+    added = true;
+  } catch (eAdd) {
+    return __error("createAddVideoTransitionAction failed: " + eAdd.toString());
+  }
+  const transitionsAfter = (await tr.getTrackItems(TT.TRANSITION, false)).length;
+  return __result({
+    engine: "uxp", added: added,
+    transitionsBefore: transitionsBefore, transitionsAfter: transitionsAfter,
+    alignment: alignment, addPos: alignment === "start_at_cut" ? "START" : "END",
+    trackIndex: ${args.track_index}, atSeconds: targetSec,
+    note: transitionsAfter > transitionsBefore ? "Transition added via UXP." : "createAddVideoTransitionAction ran but transition count did not increase."
+  });`;
+
+        const uxpRes = await sendUxpCommand(buildUxpScript(uxpCode), { timeoutMs: bridgeOptions.timeoutMs });
+        const uxpData = (uxpRes?.data as Record<string, unknown> | undefined) ?? undefined;
+        return {
+          ...uxpRes,
+          data: {
+            routedVia: "uxp (Premiere 26.x)",
+            premiereVersion: cepData.premiereVersion,
+            cepAttempts: cepData.attempts,
+            ...(uxpData ?? {}),
+          },
+        };
+      },
+    },
+
     batch_remove_transitions: {
       description:
         "Bulk-remove transitions from a sequence — the batch counterpart to remove_transition, with AUTOMATIC host routing so one tool works on every Premiere build. " +

@@ -999,5 +999,128 @@ Because it commits a no-op/destructive transaction, this tool REFUSES to run unl
         return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
       },
     },
+
+    uxp_add_tracks: {
+      description: `Add video and/or audio tracks to the active sequence via UXP transaction API.
+
+This is the WORKING replacement for \`add_tracks\` (QE DOM path) which silently no-ops on Premiere 26.x.
+Uses \`Sequence.createAddVideoTrackAction()\` and \`Sequence.createAddAudioTrackAction(channelType)\`
+inside a proper UXP transaction. Verifies track count before/after to confirm the mutation.
+
+Audio channel types:
+- \`stereo\` (default) — standard stereo track
+- \`mono\` — mono track
+- \`51\` — 5.1 surround track
+- \`adaptive\` — adaptive track
+
+Requires the UXP Executor panel.`,
+      parameters: {
+        type: "object" as const,
+        properties: {
+          video_tracks: {
+            type: "number",
+            description: "Number of video tracks to add (default: 0)",
+          },
+          audio_tracks: {
+            type: "number",
+            description: "Number of audio tracks to add (default: 0)",
+          },
+          audio_channel_type: {
+            type: "string",
+            enum: ["stereo", "mono", "51", "adaptive"],
+            description: "Channel type for added audio tracks (default: stereo). All added audio tracks use the same type — call twice to mix types.",
+          },
+        },
+      },
+      handler: async (args: {
+        video_tracks?: number;
+        audio_tracks?: number;
+        audio_channel_type?: string;
+      }) => {
+        const v = args.video_tracks ?? 0;
+        const a = args.audio_tracks ?? 0;
+        const chanType = args.audio_channel_type ?? "stereo";
+        const code = `
+    const __v = ${v};
+    const __a = ${a};
+    const __chanType = ${JSON.stringify(chanType)};
+
+    const seq = await getSequence();
+    const project = await getProject();
+
+    // Probe available create*Action methods on the sequence
+    const seqMethods = [];
+    for (const k in seq) { try { if (typeof seq[k] === "function") seqMethods.push(k); } catch(e) {} }
+    const hasAddVideo = seqMethods.includes("createAddVideoTrackAction");
+    const hasAddAudio = seqMethods.includes("createAddAudioTrackAction");
+
+    if (!hasAddVideo && !hasAddAudio) {
+      return __error({ reason: "UXP Sequence has no createAddVideoTrackAction or createAddAudioTrackAction — API not available on this Premiere build.", availableMethods: seqMethods.filter(m => m.startsWith("create")).slice(0, 30) });
+    }
+
+    // Count tracks by iterating until null (UXP has no getVideoTrackCount/getAudioTrackCount)
+    const countTracks = async (getter) => {
+      let n = 0;
+      for (;;) {
+        try { const t = await getter(n); if (!t) break; n++; } catch(e) { break; }
+      }
+      return n;
+    };
+    const vBefore = await countTracks(i => seq.getVideoTrack(i));
+    const aBefore = await countTracks(i => seq.getAudioTrack(i));
+
+    // Resolve audio channel type constant
+    const CT = ppro.Constants.AudioChannelType;
+    let channelTypeConst;
+    if (__chanType === "mono") channelTypeConst = CT.MONO;
+    else if (__chanType === "51") channelTypeConst = CT.FIVEPOINTONE;
+    else if (__chanType === "adaptive") channelTypeConst = CT.ADAPTIVE;
+    else channelTypeConst = CT.STEREO;
+
+    const errors = [];
+
+    // Add video tracks one at a time (each is a separate transaction)
+    if (__v > 0 && hasAddVideo) {
+      for (let i = 0; i < __v; i++) {
+        const ok = runTransaction(project, "MCP Add Video Track", (ca) => {
+          ca.addAction(seq.createAddVideoTrackAction());
+        });
+        if (!ok) errors.push("video track " + (i + 1) + ": transaction returned false");
+      }
+    } else if (__v > 0) {
+      errors.push("createAddVideoTrackAction not available on this sequence");
+    }
+
+    // Add audio tracks one at a time
+    if (__a > 0 && hasAddAudio) {
+      for (let i = 0; i < __a; i++) {
+        const ok = runTransaction(project, "MCP Add Audio Track", (ca) => {
+          ca.addAction(seq.createAddAudioTrackAction(channelTypeConst));
+        });
+        if (!ok) errors.push("audio track " + (i + 1) + ": transaction returned false");
+      }
+    } else if (__a > 0) {
+      errors.push("createAddAudioTrackAction not available on this sequence");
+    }
+
+    // Verify via count after
+    const vAfter = await countTracks(i => seq.getVideoTrack(i));
+    const aAfter = await countTracks(i => seq.getAudioTrack(i));
+    const vAdded = vAfter - vBefore;
+    const aAdded = aAfter - aBefore;
+
+    return __result({
+      verified: vAdded >= __v && aAdded >= __a && errors.length === 0,
+      videoTracksAdded: vAdded,
+      audioTracksAdded: aAdded,
+      totalVideoTracks: vAfter,
+      totalAudioTracks: aAfter,
+      audioChannelType: __chanType,
+      errors: errors.length > 0 ? errors : undefined,
+      apiProbe: { hasAddVideo, hasAddAudio, createMethods: seqMethods.filter(m => m.startsWith("create")).slice(0, 30) }
+    });`;
+        return sendUxpCommand(buildUxpScript(code), { timeoutMs: 30000 });
+      },
+    },
   };
 }

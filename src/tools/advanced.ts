@@ -1821,18 +1821,47 @@ export function getAdvancedTools(bridgeOptions: BridgeOptions) {
         const aMono = args.audio_mono_tracks ?? 0;
         const a51 = args.audio_51_tracks ?? 0;
 
+        // QE DOM signature: addTracks(numVideo, numAudio, numSubmix, channelType)
+        // channelType: 0=Mono, 1=Stereo, 2=5.1, 4=Adaptive
+        // Must call once per audio channel type — cannot combine stereo+mono in one call.
         const script = buildToolScript(`
           app.enableQE();
           var qeSeq = qe.project.getActiveSequence();
           if (!qeSeq) return __error("No active sequence (QE)");
-          
-          qeSeq.addTracks(${v}, ${a}, ${aMono}, ${a51});
+
+          var seq = app.project.activeSequence;
+          var vBefore = seq ? seq.videoTracks.numTracks : -1;
+          var aBefore = seq ? seq.audioTracks.numTracks : -1;
+
+          var errors = [];
+          if (${v} > 0) {
+            try { qeSeq.addTracks(${v}, 0, 0, 1); } catch(e) { errors.push("video: " + e.message); }
+          }
+          if (${a} > 0) {
+            try { qeSeq.addTracks(0, ${a}, 0, 1); } catch(e) { errors.push("stereo: " + e.message); }
+          }
+          if (${aMono} > 0) {
+            try { qeSeq.addTracks(0, ${aMono}, 0, 0); } catch(e) { errors.push("mono: " + e.message); }
+          }
+          if (${a51} > 0) {
+            try { qeSeq.addTracks(0, ${a51}, 0, 2); } catch(e) { errors.push("5.1: " + e.message); }
+          }
+
+          var vAfter = seq ? seq.videoTracks.numTracks : -1;
+          var aAfter = seq ? seq.audioTracks.numTracks : -1;
+
+          if (errors.length > 0) return __error("addTracks failed: " + errors.join("; "));
+
           return __result({
             added: true,
+            videoTracksAdded: vAfter - vBefore,
+            audioTracksAdded: aAfter - aBefore,
             videoTracks: ${v},
             audioTracks: ${a},
             audioMonoTracks: ${aMono},
-            audio51Tracks: ${a51}
+            audio51Tracks: ${a51},
+            totalVideoTracks: vAfter,
+            totalAudioTracks: aAfter
           });
         `);
         return sendCommand(script, bridgeOptions);
