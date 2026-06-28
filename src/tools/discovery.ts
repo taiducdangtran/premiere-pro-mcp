@@ -325,7 +325,7 @@ export function getDiscoveryTools(bridgeOptions: BridgeOptions) {
     },
 
     find_project_item_by_name: {
-      description: "Find a project item by name (searches recursively through bins)",
+      description: "Find a project item by EXACT name or nodeId (searches recursively through bins). Requires the full name including extension (e.g. 'C0400.MP4', not 'C0400'). For partial/fuzzy/prefix matches use search_project_items instead.",
       parameters: {
         type: "object" as const,
         properties: {
@@ -339,18 +339,40 @@ export function getDiscoveryTools(bridgeOptions: BridgeOptions) {
       handler: async (args: { name: string }) => {
         const script = buildToolScript(`
           var item = __findProjectItem("${escapeForExtendScript(args.name)}");
+          var matchType = "exact";
+          if (!item) {
+            // Fallback: prefix match (e.g. "C0400" matches "C0400.MP4")
+            var needle = "${escapeForExtendScript(args.name)}".toLowerCase();
+            var found = null;
+            var matches = [];
+            function __searchPrefix(root) {
+              for (var i = 0; i < root.children.numItems; i++) {
+                var child = root.children[i];
+                if (child.name && child.name.toLowerCase().indexOf(needle) === 0) matches.push(child);
+                if (child.type === 2) __searchPrefix(child);
+              }
+            }
+            __searchPrefix(app.project.rootItem);
+            if (matches.length === 1) { item = matches[0]; matchType = "prefix"; }
+            else if (matches.length > 1) {
+              var names = [];
+              for (var m = 0; m < matches.length; m++) names.push(matches[m].name);
+              return __error("Ambiguous name '${escapeForExtendScript(args.name)}' matched " + matches.length + " items: " + names.join(", ") + ". Use search_project_items or provide the full name.");
+            }
+          }
           if (!item) return __error("Project item not found: ${escapeForExtendScript(args.name)}");
-          
+
           var info = {
             nodeId: item.nodeId,
             name: item.name,
             type: __projectItemType(item),
-            mediaPath: ""
+            mediaPath: "",
+            matchType: matchType
           };
           try {
             if (item.getMediaPath) info.mediaPath = item.getMediaPath();
           } catch(e) {}
-          
+
           return __result(info);
         `);
         return sendCommand(script, bridgeOptions);
