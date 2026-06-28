@@ -863,6 +863,196 @@ export function getTransitionsTools(bridgeOptions: BridgeOptions) {
       },
     },
 
+    remove_transition_at_time: {
+      description:
+        "Remove exactly ONE transition at a specific time position on a specific track. " +
+        "Surgical alternative to batch_remove_transitions — targets a single track+time pair " +
+        "without scanning any other track. Supports both CEP (≤25.x) and UXP (26.x) engines " +
+        "with automatic routing. CEP route: walks DOM track.transitions[] on the given track, " +
+        "matches by span containment (boundary sits inside [trStart-1frame, trEnd+1frame]), " +
+        "calls tr.remove(false,false), and verifies count dropped. UXP route (video only): " +
+        "finds the clip whose end (or start) is nearest to time_seconds, calls " +
+        "createRemoveVideoTransitionAction(END) then (START) until one succeeds.",
+      parameters: {
+        type: "object" as const,
+        properties: {
+          track_index: {
+            type: "number",
+            description: "0-based track index (video or audio depending on track_type)",
+          },
+          time_seconds: {
+            type: "number",
+            description:
+              "Sequence-time in seconds of the cut point where the transition lives. " +
+              "The transition span must contain (or be within 1 frame of) this time.",
+          },
+          track_type: {
+            type: "string",
+            enum: ["video", "audio"],
+            description: "Track type (default: video). UXP route only supports video.",
+          },
+        },
+        required: ["track_index", "time_seconds"],
+      },
+      handler: async (args: {
+        track_index: number;
+        time_seconds: number;
+        track_type?: string;
+      }): Promise<CommandResult> => {
+        const trackType = args.track_type ?? "video";
+        const isAudio = trackType === "audio";
+
+        // CEP path: walk DOM track.transitions[], match by time span containment
+        const cepScript = buildToolScript(`
+          var __major = 0;
+          try { __major = parseInt(String(app.version).split(".")[0], 10) || 0; } catch (eVer) {}
+          if (__major >= 26) {
+            return __result({ route: "uxp", premiereVersion: (function () { try { return app.version; } catch (e) { return null; } })() });
+          }
+          var seq = app.project.activeSequence;
+          if (!seq) return __error("No active sequence");
+          app.enableQE();
+
+          var domTrack = ${isAudio
+            ? `seq.audioTracks[${args.track_index}]`
+            : `seq.videoTracks[${args.track_index}]`};
+          if (!domTrack) return __error("Track not found: ${trackType} index ${args.track_index}");
+          if (!domTrack.transitions) return __error("Track has no transitions collection");
+
+          var targetTicks = __secondsToTicks(${args.time_seconds});
+          var frameTicks  = TICKS_PER_SECOND / __getSequenceFps(seq);
+          var beforeCount = domTrack.transitions.numItems;
+          var hitIndex    = -1;
+          var hitName     = null;
+
+          for (var ti = 0; ti < beforeCount; ti++) {
+            var tr = domTrack.transitions[ti];
+            if (!tr || !tr.start || !tr.end) continue;
+            var trS = parseFloat(tr.start.ticks);
+            var trE = parseFloat(tr.end.ticks);
+            var trM = (trS + trE) / 2;
+            var matches = (targetTicks >= trS - frameTicks && targetTicks <= trE + frameTicks)
+              || Math.abs(trM - targetTicks) <= frameTicks
+              || Math.abs(trS - targetTicks) <= frameTicks
+              || Math.abs(trE - targetTicks) <= frameTicks;
+            if (matches) {
+              hitIndex = ti;
+              try { hitName = tr.name || tr.displayName || tr.matchName || null; } catch (eN) {}
+              break;
+            }
+          }
+          if (hitIndex < 0) return __error(
+            "No transition found at time_seconds=${args.time_seconds} on ${trackType} track ${args.track_index}. " +
+            "Check the cut point time or use get_transitions_usage_report to inspect the track."
+          );
+
+          var hitTr = domTrack.transitions[hitIndex];
+          if (typeof hitTr.remove !== "function") {
+            return __result({
+              removed: false,
+              note: "transition.remove() not available on this Premiere build — workaround: select the transition in Timeline and press Delete.",
+              trackIndex: ${args.track_index}, trackType: "${trackType}", atSeconds: ${args.time_seconds}, transitionName: hitName
+            });
+          }
+          var removeErr = null;
+          try { hitTr.remove(false, false); } catch (eRm) { removeErr = eRm.toString(); }
+          if (domTrack.transitions.numItems < beforeCount) {
+            return __result({
+              route: "cep",
+              removed: true,
+              method: "DOM track.transitions[" + hitIndex + "].remove(false, false)",
+              transitionName: hitName,
+              trackIndex: ${args.track_index},
+              trackType: "${trackType}",
+              atSeconds: ${args.time_seconds},
+              transitionsBefore: beforeCount,
+              transitionsAfter: domTrack.transitions.numItems
+            });
+          }
+          return __result({
+            route: "cep",
+            removed: false,
+            error: removeErr || "remove() call succeeded but transitions.numItems did not decrease",
+            transitionName: hitName,
+            trackIndex: ${args.track_index}, trackType: "${trackType}", atSeconds: ${args.time_seconds}
+          });
+        `);
+
+        const cepRes = await sendCommand(cepScript, bridgeOptions);
+        const cepData = (cepRes?.data as Record<string, unknown> | undefined) ?? undefined;
+        if (cepRes?.success === false || !cepData || cepData.route !== "uxp") {
+          return cepRes;
+        }
+
+        // 26.x host → UXP engine (video only)
+        if (isAudio) {
+          return {
+            success: true,
+            data: {
+              routedVia: "uxp (Premiere 26.x)",
+              premiereVersion: cepData.premiereVersion,
+              removed: false,
+              note: "track_type:'audio' on Premiere 26.x — UXP exposes no audio-transition removal API. Open the project in Premiere 25.4.x and re-run, or delete the transition manually in the Timeline.",
+            },
+          };
+        }
+
+        const uxpCode = `
+  const TT = ppro.Constants.TrackItemType;
+  const POS = ppro.Constants.TransitionPosition;
+  const project = await getProject();
+  const seq = await getSequence();
+  const vCount = await seq.getVideoTrackCount();
+  if (${args.track_index} >= vCount) return __error("Video track index ${args.track_index} out of range (sequence has " + vCount + " tracks)");
+  const tr = await seq.getVideoTrack(${args.track_index});
+  const clips = await tr.getTrackItems(TT.CLIP, false);
+  const beforeItems = await tr.getTrackItems(TT.TRANSITION, false);
+  const targetSec = ${args.time_seconds};
+  // Find clip whose end or start is nearest to targetSec (within 1s tolerance)
+  let bestClip = null, bestDist = Infinity;
+  for (const c of clips) {
+    const startSec = c.start.seconds;
+    const endSec   = c.end.seconds;
+    const dEnd   = Math.abs(endSec   - targetSec);
+    const dStart = Math.abs(startSec - targetSec);
+    const d = Math.min(dEnd, dStart);
+    if (d < bestDist) { bestDist = d; bestClip = c; }
+  }
+  if (!bestClip || bestDist > 2) return __error("No clip near time_seconds=${args.time_seconds} on V${args.track_index + 1} (closest was " + bestDist.toFixed(3) + "s away). Check the cut point time.");
+  let removed = false;
+  for (const pos of [POS.END, POS.START]) {
+    try {
+      runTransaction(project, "MCP remove video transition at time", (ca) =>
+        ca.addAction(bestClip.createRemoveVideoTransitionAction(pos)));
+      removed = true; break;
+    } catch (e) {}
+  }
+  const afterItems = await tr.getTrackItems(TT.TRANSITION, false);
+  const actuallyRemoved = afterItems.length < beforeItems.length;
+  return __result({
+    engine: "uxp",
+    removed: actuallyRemoved,
+    trackIndex: ${args.track_index},
+    trackType: "video",
+    atSeconds: targetSec,
+    transitionsBefore: beforeItems.length,
+    transitionsAfter: afterItems.length,
+    note: actuallyRemoved ? "Transition removed." : "createRemoveVideoTransitionAction ran but transition count did not decrease — it may already have been absent."
+  });`;
+
+        const uxpRes = await sendUxpCommand(buildUxpScript(uxpCode), { timeoutMs: bridgeOptions.timeoutMs });
+        const uxpData = (uxpRes?.data as Record<string, unknown> | undefined) ?? undefined;
+        return {
+          ...uxpRes,
+          data: {
+            routedVia: "uxp (Premiere 26.x)",
+            premiereVersion: cepData.premiereVersion,
+            ...(uxpData ?? {}),
+          },
+        };
+      },
+    },
+
     batch_remove_transitions: {
       description:
         "Bulk-remove transitions from a sequence — the batch counterpart to remove_transition, with AUTOMATIC host routing so one tool works on every Premiere build. " +
