@@ -1263,6 +1263,7 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
         required: ["node_id", "speed_percent"],
       },
       handler: async (args: { node_id: string; speed_percent: number; reverse?: boolean }) => {
+        const rev = args.reverse === true;
         const script = buildToolScript(`
           app.enableQE();
           var qeSeq = qe.project.getActiveSequence();
@@ -1274,12 +1275,75 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           var result = __fc.result;
 
           var clip = result.clip;
-          // Premiere 25.4: DOM clip.setSpeed removed; use QE clip with 5-arg signature.
-          // Reversed flag is the 4th arg (no longer encoded in negative speed string).
           var qeClip = __getQEClip(result);
           if (!qeClip) return __error("QE clip not found");
-          qeClip.setSpeed(${args.speed_percent}, "1", false, ${args.reverse ? "true" : "false"}, false);
-          return __result({ speedChanged: true, clipName: clip.name, speed: ${args.speed_percent}, reverse: ${!!args.reverse} });
+
+          // Snapshot timing before setSpeed — Premiere 26 can null-out clip timing
+          // as a side effect of setSpeed (shifts source in/out instead of changing
+          // playback rate). Detect and honest-fail instead of silently corrupting.
+          var startTicksBefore = null, endTicksBefore = null;
+          try { if (clip.start && clip.start.ticks) startTicksBefore = String(clip.start.ticks); } catch(eSB) {}
+          try { if (clip.end && clip.end.ticks) endTicksBefore = String(clip.end.ticks); } catch(eEB) {}
+
+          // Probe multiple setSpeed signatures (25.4 needs 5-arg string-"1" form;
+          // Premiere 26 behaviour varies — probe from longest to shortest).
+          var spd = ${args.speed_percent};
+          var rev = ${rev ? "true" : "false"};
+          var sigUsed = null;
+          var attempts = [];
+          var sigs = [
+            { args: [spd, "1", false, rev, false], label: "setSpeed(speed,'1',false,rev,false)" },
+            { args: [spd, "1", false, rev],        label: "setSpeed(speed,'1',false,rev)" },
+            { args: [spd, "1", false],             label: "setSpeed(speed,'1',false)" },
+            { args: [spd, "1"],                    label: "setSpeed(speed,'1')" },
+            { args: [spd],                         label: "setSpeed(speed)" }
+          ];
+          for (var s = 0; s < sigs.length && !sigUsed; s++) {
+            var attempt = { signature: sigs[s].label, thrown: false };
+            try {
+              var a = sigs[s].args;
+              if (a.length === 5) qeClip.setSpeed(a[0], a[1], a[2], a[3], a[4]);
+              else if (a.length === 4) qeClip.setSpeed(a[0], a[1], a[2], a[3]);
+              else if (a.length === 3) qeClip.setSpeed(a[0], a[1], a[2]);
+              else if (a.length === 2) qeClip.setSpeed(a[0], a[1]);
+              else qeClip.setSpeed(a[0]);
+              attempt.ok = true;
+              sigUsed = sigs[s].label;
+            } catch(eS) {
+              attempt.thrown = true;
+              attempt.error = eS.toString();
+            }
+            attempts.push(attempt);
+          }
+          if (!sigUsed) {
+            return __error({ reason: "speed_change: qeClip.setSpeed rejected every signature", _attempts: attempts });
+          }
+
+          // Verify timing was not nulled out by setSpeed (Premiere 26 regression).
+          var startTicksAfter = null, endTicksAfter = null;
+          try { if (clip.start && clip.start.ticks) startTicksAfter = String(clip.start.ticks); } catch(eSA2) {}
+          try { if (clip.end && clip.end.ticks) endTicksAfter = String(clip.end.ticks); } catch(eEA2) {}
+          var timingNulled = (startTicksBefore !== null && startTicksAfter === null)
+                          || (endTicksBefore !== null && endTicksAfter === null);
+          if (timingNulled) {
+            return __error({
+              reason: "speed_change: setSpeed corrupted clip timing (start/end became null). This is a known Premiere 26 regression where qeClip.setSpeed shifts source in/out instead of changing playback rate.",
+              signatureUsed: sigUsed,
+              startBefore: startTicksBefore,
+              endBefore: endTicksBefore,
+              startAfter: startTicksAfter,
+              endAfter: endTicksAfter,
+              workaround: "Use Premiere UI: right-click the clip → Speed/Duration, or Clip menu → Speed/Duration."
+            });
+          }
+
+          return __result({
+            speedChanged: true,
+            clipName: clip.name,
+            speed: spd,
+            reverse: rev,
+            signatureUsed: sigUsed
+          });
         `);
         return sendCommand(script, bridgeOptions);
       },

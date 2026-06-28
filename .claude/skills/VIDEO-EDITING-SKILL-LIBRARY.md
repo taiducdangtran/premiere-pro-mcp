@@ -4,6 +4,8 @@ Thư viện skill phân lớp, đúc kết từ **411 project Premiere Pro thậ
 editor (ĐỨC · HUY DƯƠNG · PVH). Mục tiêu: ghép nhiều "mảnh ghép" kỹ năng thành
 một bộ năng lực dựng video hoàn chỉnh — và dễ bổ sung mảnh mới về sau.
 
+<!-- TOOL-COUNTS: Premiere=523 | AE=143 --> **Tool inventory (auto-sync):** Premiere **523** tools · AE **143** tools
+
 ## Bản đồ thư viện
 
 ```

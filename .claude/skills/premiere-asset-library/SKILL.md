@@ -18,6 +18,8 @@ allowed-tools: Bash, Read, mcp__premiere-pro__query_tglt_asset_library, mcp__pre
 
 **Catalog root path (verified 2026-05-25):**
 
+> ⚠️ `/Volumes/Hi` là tên drive của team TGLT — mỗi máy/user có thể khác. Kiểm tra: `ls /Volumes/` để xác nhận tên drive thực tế.
+
 ```
 /Volumes/Hi/#EDITOR/Premiere Pro/Premiere MCP Video Editor/1- MOGRT and Library/library/
 ```

@@ -34,6 +34,10 @@ for(const f of fs.readdirSync(dir)){
 process.stdout.write(String(n));
 ' 2>/dev/null || echo '?')"
 
+# Sync tool counts to skill library (non-blocking — failure skipped)
+bash "$(dirname "${BASH_SOURCE[0]}")/sync-tool-counts.sh" 2>/dev/null \
+  || echo "⚠ sync-tool-counts.sh skipped (non-fatal)"
+
 # --- resolve platform label + bun --target -----------------------------------
 HOST_OS="$(uname -s)"; HOST_ARCH="$(uname -m)"
 case "${BUN_TARGET:-}" in

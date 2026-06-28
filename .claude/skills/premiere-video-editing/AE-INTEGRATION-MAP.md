@@ -41,9 +41,11 @@
 
 ### 🔧 AE-MCP repo (code MCP server)
 
-`/Users/tai.ddtran/after-effects-mcp/`
+> ⚠️ Path machine-specific — hỏi user hoặc kiểm tra `which ae-mcp` để xác định.
 
-Chi tiết structure: xem `~/after-effects-mcp/MAP.md`.
+`~/MCP/adobe-mcp/after-effects-mcp/`
+
+Chi tiết structure: xem `<ae-mcp-root>/MAP.md`.
 
 Tool MCP gọi từ Claude tên: `mcp__ae-mcp__*` (vd: `mcp__ae-mcp__create_composition`, `mcp__ae-mcp__export_as_mogrt`).
 
@@ -126,17 +128,17 @@ Khi editor cần MOGRT chưa có trong library:
 | Comp 4K render lâu hơn timeline test | AE render | Dùng `render_queue_batch` cho batch nhiều output, tránh render lần lượt |
 | 3D Camera Tracker MCP không solve được (chỉ enumerate) | AE Phase 7 | Bug AE: solve UI-only. Workaround: solve thủ công, MCP chỉ apply track sau khi solved |
 
-Full bug log: `~/after-effects-mcp/bugs.md`.
+Full bug log: `<ae-mcp-root>/bugs.md`.
 
 ---
 
 ## 🔗 Tài nguyên liên quan
 
-- **Repo AE-MCP**: `~/after-effects-mcp/` — code MCP server
+- **Repo AE-MCP**: `<ae-mcp-root>/` — code MCP server (path machine-specific)
   - `MAP.md` — bản đồ kỹ thuật
   - `README.md` — usage cho dev
   - `plans.md` — roadmap + phase dashboard
-- **Memory pipeline**: `~/.claude/projects/-Users-tai-ddtran-after-effects-mcp/memory/`
+- **Memory pipeline**: `~/.claude/projects/<ae-mcp-encoded-path>/memory/`
   - `ae-mcp-pipeline-status.md` — phase nào đã xong
   - `ae-mcp-reload-workflow.md` — workflow rebuild sau khi sửa
 - **Workflow brand**: `~/tglt-brand-kit.json` — file JSON định nghĩa màu, font, logo path TGLT (load qua AE-MCP `get_brand_kit`)

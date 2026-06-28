@@ -9,9 +9,11 @@ export function getMediaTools(bridgeOptions: BridgeOptions) {
         type: "object" as const,
         properties: {
           file_paths: {
-            type: "array",
-            items: { type: "string" },
-            description: "Array of file paths to import",
+            oneOf: [
+              { type: "array", items: { type: "string" } },
+              { type: "string" },
+            ],
+            description: "Array of file paths to import (also accepts a single path string)",
           },
           target_bin: {
             type: "string",
@@ -24,8 +26,9 @@ export function getMediaTools(bridgeOptions: BridgeOptions) {
         },
         required: ["file_paths"],
       },
-      handler: async (args: { file_paths: string[]; target_bin?: string; suppress_ui?: boolean }) => {
-        const paths = args.file_paths.map((p) => `"${escapeForExtendScript(p)}"`).join(", ");
+      handler: async (args: { file_paths: string | string[]; target_bin?: string; suppress_ui?: boolean }) => {
+        const filePaths = Array.isArray(args.file_paths) ? args.file_paths : [args.file_paths];
+        const paths = filePaths.map((p) => `"${escapeForExtendScript(p)}"`).join(", ");
         const suppress = args.suppress_ui !== false ? "true" : "false";
         const binLookup = args.target_bin
           ? `var targetBin = __findProjectItem("${escapeForExtendScript(args.target_bin)}");

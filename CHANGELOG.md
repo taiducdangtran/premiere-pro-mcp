@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.115] - 2026-06-28 — `speed_change`: probe-ladder + timing guard for Premiere 26 null-timing regression
+
+### Fixed
+
+- **`speed_change` null timing on Premiere 26** ([src/tools/timeline.ts](src/tools/timeline.ts)). On Premiere 26.x, `qeClip.setSpeed()` can corrupt clip timing as a side effect — shifting source in/out points instead of changing playback rate, leaving the clip with null `start`/`end` ticks. The old tool used a hardcoded 5-arg call with no verification.
+  - **Probe ladder**: now tries 5/4/3/2/1-arg signatures (same pattern as `set_clip_speed_qe`), stops at first non-throwing form. Returns `signatureUsed` so failures are diagnosable.
+  - **Timing guard**: snapshots `clip.start.ticks` + `clip.end.ticks` before the call; reads them back after. If either became null, returns honest error with before/after values, the signature that was tried, and the UI workaround (Clip → Speed/Duration).
+  - No-op on Premiere 25.4 (5-arg is still first tried and works).
+
 ## [1.2.114] - 2026-06-24 — Bug audit: runtime-bug fixes across Premiere + AE MCP (multi-agent find→verify)
 
 Fixed (Premiere side of a 40-bug, 2-repo audit; see `BUG-AUDIT-PROGRESS.md`):

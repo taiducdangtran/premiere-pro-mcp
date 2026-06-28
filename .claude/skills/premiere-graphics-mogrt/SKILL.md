@@ -82,6 +82,7 @@ SFX search: `node query-assets.mjs --category sfx --tag premiere-composer`.
 ## RECIPE: Batch Text Title MOGRT (đã verify 2026-05-21, project SOF-2026-00678)
 
 ### Tóm tắt path đã hoạt động
+> ⚠️ Paths bên dưới là path thực tế trên drive TGLT `/Volumes/Hi` — kiểm tra `ls /Volumes/` nếu drive mount tên khác.
 - MOGRT mẫu Style A 2-line title: `/Volumes/Hi/#EDITOR/Premiere Pro/TÀI NGUYÊN/VFX FOR STUDENT/PRE-TEM/MOGRT/text-animations-premiere-pro-2023-12-28-17-32-52-utc/Text Animations - Premiere Pro/Master Files/Title 01.mogrt`
 - Property `Text 01` (large) + `Text 02` (small) — chấp nhận **string thẳng** (MCP wrapper tự gói JSON nội bộ).
 - Bộ Essential Typography PVH "(3) Text Box - Fill Rounded" = đúng style Capsule pill bo tròn của ĐỨC — nhưng đường dẫn `/Volumes/TGDG/PROJEC_PVH/...` trong catalog hiện không mount (drive đổi sang `TGDG 7TB`). Cần re-index trước khi dùng.
