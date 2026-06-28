@@ -322,7 +322,11 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
     },
 
     add_keyframe: {
-      description: "Add a keyframe to an effect property at a specific time",
+      description:
+        "Add a keyframe to an effect property at a specific time. " +
+        "Accepts scalar (number) OR array values — use an array for multi-dimensional " +
+        "properties such as Motion > Position [x, y], Scale Width/Height [w, h], " +
+        "or any 2D/3D property. Scalar is used for 1D properties (Opacity, Rotation, etc.).",
       parameters: {
         type: "object" as const,
         properties: {
@@ -332,19 +336,26 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
           },
           effect_name: {
             type: "string",
-            description: "Display name of the effect",
+            description: "Display name of the effect (e.g. 'Motion', 'Opacity')",
           },
           property_name: {
             type: "string",
-            description: "Display name of the property",
+            description: "Display name of the property (e.g. 'Position', 'Scale', 'Opacity')",
           },
           time_seconds: {
             type: "number",
-            description: "Time in seconds relative to clip start where to add keyframe",
+            description: "Time in seconds relative to clip start where to add the keyframe",
           },
           value: {
-            type: "number",
-            description: "Value at the keyframe",
+            oneOf: [
+              { type: "number", description: "Scalar value for 1D properties (Opacity, Rotation, Scale, etc.)" },
+              {
+                type: "array",
+                items: { type: "number" },
+                description: "Array value for multi-dimensional properties: [x, y] for Position, [w, h] for Scale Width/Height, etc.",
+              },
+            ],
+            description: "Keyframe value — number for scalar properties, [x, y] array for Position or other 2D properties",
           },
         },
         required: ["node_id", "effect_name", "property_name", "time_seconds", "value"],
@@ -354,8 +365,13 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
         effect_name: string;
         property_name: string;
         time_seconds: number;
-        value: number;
+        value: number | number[];
       }) => {
+        const isArray = Array.isArray(args.value);
+        const valueExpr = isArray
+          ? `[${(args.value as number[]).join(", ")}]`
+          : String(args.value);
+
         const script = buildToolScript(`
           // Bug #136: refuse cross-seq DOM mutation.
           var __fc = __findClipForMutation("${escapeForExtendScript(args.node_id)}");
@@ -370,8 +386,8 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
               break;
             }
           }
-          if (!comp) return __error("Effect not found");
-          
+          if (!comp) return __error("Effect not found: ${escapeForExtendScript(args.effect_name)}");
+
           var prop = null;
           for (var p = 0; p < comp.properties.numItems; p++) {
             if (comp.properties[p].displayName === "${escapeForExtendScript(args.property_name)}") {
@@ -379,26 +395,24 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
               break;
             }
           }
-          if (!prop) return __error("Property not found");
-          
-          // Enable keyframes if not already
+          if (!prop) return __error("Property not found: ${escapeForExtendScript(args.property_name)}");
+
           try {
-            if (!prop.isTimeVarying()) {
-              prop.setTimeVarying(true);
-            }
+            if (!prop.isTimeVarying()) prop.setTimeVarying(true);
           } catch(e) {}
-          
+
           var time = new Time();
           time.ticks = __secondsToTicks(${args.time_seconds}).toString();
           prop.addKey(time);
-          prop.setValueAtKey(time, ${args.value}, true);
-          
+          prop.setValueAtKey(time, ${valueExpr}, true);
+
           return __result({
             added: true,
             effect: "${escapeForExtendScript(args.effect_name)}",
             property: "${escapeForExtendScript(args.property_name)}",
             time: ${args.time_seconds},
-            value: ${args.value}
+            value: ${valueExpr},
+            valueType: "${isArray ? "array" : "scalar"}"
           });
         `);
         return sendCommand(script, bridgeOptions);
