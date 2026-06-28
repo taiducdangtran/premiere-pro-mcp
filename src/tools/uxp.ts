@@ -756,11 +756,32 @@ USE THIS (not \`add_keyframe\`) for Motion > Position/Scale/Rotation on Premiere
     const beforeTimes = await __kfTimes(paramRef);
     const beforeKf = beforeTimes != null ? beforeTimes.length : null;
     // Phase 5: TWO-PHASE mutate — enable time-varying, then add the keyframe, each its own transaction.
-    let tvOk = false, kfOk = false, interpOk = null, threw = null;
+    // For 2D/3D array values: UXP __kfScalar shows getStartValue() returns {x,y} objects,
+    // so createKeyframe expects {x,y} — not a raw JS array. Convert array → {x,y,z} object.
+    // Also probe raw array as fallback and report which format worked.
+    let tvOk = false, kfOk = false, interpOk = null, threw = null, valueFormat = "scalar";
+    let resolvedValue = __value;
+    if (Array.isArray(__value)) {
+      if (__value.length === 2) { resolvedValue = { x: __value[0], y: __value[1] }; valueFormat = "xy-object"; }
+      else if (__value.length === 3) { resolvedValue = { x: __value[0], y: __value[1], z: __value[2] }; valueFormat = "xyz-object"; }
+      else { resolvedValue = __value; valueFormat = "raw-array"; }
+    }
     try {
       tvOk = execute(() => [paramRef.createSetTimeVaryingAction(true)], project, "Enable Time-Varying: " + eName);
       const tt = ppro.TickTime.createWithSeconds(__time);
-      kfOk = execute(() => { const kf = paramRef.createKeyframe(__value); try { kf.position = tt; } catch (e) {} return [paramRef.createAddKeyframeAction(kf)]; }, project, "Add Effect Keyframe: " + eName);
+      // Primary attempt with resolved value ({x,y} or scalar)
+      let primaryOk = false, primaryThrew = null;
+      try {
+        primaryOk = execute(() => { const kf = paramRef.createKeyframe(resolvedValue); try { kf.position = tt; } catch (e) {} return [paramRef.createAddKeyframeAction(kf)]; }, project, "Add Effect Keyframe: " + eName);
+      } catch (ep) { primaryThrew = (ep && ep.message ? ep.message : String(ep)); }
+      // If {x,y} failed and value was an array, retry with raw array as probe
+      if (!primaryOk && Array.isArray(__value) && primaryThrew) {
+        try {
+          primaryOk = execute(() => { const kf = paramRef.createKeyframe(__value); try { kf.position = tt; } catch (e) {} return [paramRef.createAddKeyframeAction(kf)]; }, project, "Add Effect Keyframe (raw-array fallback): " + eName);
+          if (primaryOk) valueFormat = "raw-array-fallback";
+        } catch (ef) {}
+      }
+      kfOk = primaryOk;
       if (__interp) {
         const im = __interpMode(__interp);
         if (im.resolved) interpOk = execute(() => [paramRef.createSetInterpolationAtKeyframeAction(tt, im.mode)], project, "Set KF Interpolation");
@@ -775,7 +796,7 @@ USE THIS (not \`add_keyframe\`) for Motion > Position/Scale/Rotation on Premiere
     const countUp = (afterKf != null && beforeKf != null && afterKf > beforeKf);
     const verifiable = (afterKf != null);
     const verified = !!(tvOk && kfOk && (countUp || targetHit));
-    return __result({ set: (tvOk && kfOk), verified, verifiable, clip: clipName, effect: eName, effectIndex: eIdx, param: pName, requestedValue: __value, timeSeconds: __time, interpolation: __interp, interpolationApplied: interpOk, timeVaryingEnabled: tvOk, keyframeAdded: kfOk, keyframeCountBefore: beforeKf, keyframeCountAfter: afterKf, targetTimeFound: targetHit, note: verifiable ? "Keyframe count read back via getKeyframeListAsTickTimes." : "Keyframe list not readable on this host — set committed (set:" + (tvOk && kfOk) + ") but not verifiable here; confirm in Effect Controls." });`;
+    return __result({ set: (tvOk && kfOk), verified, verifiable, clip: clipName, effect: eName, effectIndex: eIdx, param: pName, requestedValue: __value, resolvedValueFormat: valueFormat, timeSeconds: __time, interpolation: __interp, interpolationApplied: interpOk, timeVaryingEnabled: tvOk, keyframeAdded: kfOk, keyframeCountBefore: beforeKf, keyframeCountAfter: afterKf, targetTimeFound: targetHit, note: verifiable ? "Keyframe count read back via getKeyframeListAsTickTimes. resolvedValueFormat shows how the value was passed to createKeyframe." : "Keyframe list not readable on this host — set committed (set:" + (tvOk && kfOk) + ") but not verifiable here; confirm in Effect Controls." });`;
         return sendUxpCommand(buildUxpScript(code), { timeoutMs: baseTimeout });
       },
     },
