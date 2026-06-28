@@ -297,8 +297,15 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
 
     trim_clip: {
       description:
-        "Trim a clip's in or out point. " +
-        "Bug #38 fix: previously assigned `clip.inPoint = ticksString` which silently no-ops in Premiere 25.4 (property is read-only). Now uses `setInPoint(ticks, mediaType)` method with mediaType derived from track type, validates the trim by reading back values, and reports the post-trim nodeId in case Premiere re-indexed the clip.",
+        "Trim a clip's in or out point on the timeline (shorten only). " +
+        "PREMIERE 26.x WARNING: setInPoint/setOutPoint were removed from the TrackItem DOM in Premiere 26.x. " +
+        "trim_clip falls back to direct property assignment which moves the source-in/out metadata but does NOT resize the clip on the timeline — the result is a silent no-op for timeline geometry. " +
+        "The tool detects this and returns timelineUnchangedWarning=true in that case. " +
+        "WHEN TO USE INSTEAD: " +
+        "(1) To place a clip using only a portion of the source media → use three_point_edit(source_in_seconds, source_out_seconds, sequence_in_seconds) or set_item_in_out + add_to_timeline. " +
+        "(2) To shorten a clip that is already on the timeline → use razor_timeline_at_time + ripple_delete, or roll_edit. " +
+        "trim_clip is reliable only for SHORTENING clips on Premiere 25.x and earlier. " +
+        "Bug #38 fix: uses setInPoint(ticks, mediaType) with fallback to direct assignment, validates by reading back values.",
       parameters: {
         type: "object" as const,
         properties: {
