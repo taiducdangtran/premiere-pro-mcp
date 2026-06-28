@@ -679,7 +679,11 @@ This is the DISCOVERY tool for \`uxp_set_effect_keyframe\`: call it first to get
     uxp_set_effect_keyframe: {
       description: `Add an animation KEYFRAME to a video effect parameter on a clip — the UXP two-phase keyframe API: \`createSetTimeVaryingAction(true)\` FIRST (enable keyframing), then \`createAddKeyframeAction\` (mirrors Adobe's official keyframe.ts). Resolves the effect (by index/name) + param (by name/index from \`uxp_list_clip_video_effects\`), sets the keyframe to \`value\` at \`time_seconds\`, with optional interpolation.
 
-VERIFIABLE on stable 26.2.2 (unlike \`uxp_set_audio_param\`): video ComponentParam exposes \`getKeyframeListAsTickTimes\`, so this reads the keyframe list back and returns \`verified:true\` only when the keyframe actually landed (count grew or the target time appears). If the read isn't available it returns honest \`verified:false\` / \`verifiable:false\` with \`set:true\`. \`time_seconds\` is the keyframe position on the clip's local effect timeline (0 = clip start) — confirm placement in Effect Controls. MUTATES — SANDBOX first. Requires the UXP Executor panel.`,
+MULTI-DIMENSIONAL: \`value\` accepts a number OR an array — pass \`[x, y]\` for Motion > Position, \`[w, h]\` for non-uniform Scale, etc. \`createKeyframe\` on a 2D ComponentParam requires an array; passing a scalar to a 2D param silently writes only one component.
+
+VERIFIABLE on stable 26.2.2 (unlike \`uxp_set_audio_param\`): video ComponentParam exposes \`getKeyframeListAsTickTimes\`, so this reads the keyframe list back and returns \`verified:true\` only when the keyframe actually landed (count grew or the target time appears). If the read isn't available it returns honest \`verified:false\` / \`verifiable:false\` with \`set:true\`. \`time_seconds\` is the keyframe position on the clip's local effect timeline (0 = clip start) — confirm placement in Effect Controls. MUTATES — SANDBOX first. Requires the UXP Executor panel.
+
+USE THIS (not \`add_keyframe\`) for Motion > Position/Scale/Rotation on Premiere 26.x — ExtendScript Motion properties don't support per-time keyframe writes on 26.x.`,
       parameters: {
         type: "object" as const,
         properties: {
@@ -688,14 +692,24 @@ VERIFIABLE on stable 26.2.2 (unlike \`uxp_set_audio_param\`): video ComponentPar
           effect_index: { type: "number", description: "Effect index in the chain (from uxp_list_clip_video_effects). Either this or effect_name." },
           effect_name: { type: "string", description: "Case-insensitive substring of the effect name (used if effect_index omitted), e.g. 'Gaussian Blur' or 'Motion'." },
           param_index: { type: "number", description: "Parameter index within the effect. Either this or param_name." },
-          param_name: { type: "string", description: "Parameter displayName (case-insensitive exact match; used if param_index omitted), e.g. 'Blurriness', 'Scale', 'Opacity'." },
+          param_name: { type: "string", description: "Parameter displayName (case-insensitive exact match; used if param_index omitted), e.g. 'Blurriness', 'Position', 'Scale', 'Opacity'." },
           time_seconds: { type: "number", description: "Keyframe position in seconds on the clip's local effect timeline (0 = clip start). Default 0." },
-          value: { type: "number", description: "The numeric value to set at the keyframe." },
+          value: {
+            oneOf: [
+              { type: "number", description: "Scalar value for 1D parameters (Opacity, Rotation, Scale, Blurriness, etc.)" },
+              { type: "array", items: { type: "number" }, description: "Array value for multi-dimensional parameters: [x, y] for Position, [w, h] for non-uniform Scale, etc." },
+            ],
+            description: "Keyframe value — number for 1D params, [x, y] array for 2D params like Motion > Position.",
+          },
           interpolation: { type: "string", description: "Optional keyframe interpolation: 'linear' | 'bezier' | 'hold' | 'ease_in' | 'ease_out' | 'auto'. Only applied if the host exposes that mode (bezier is always present). Omit for the effect's default." },
         },
         required: ["value"],
       },
-      handler: async (args: { track_index?: number; clip_index?: number; effect_index?: number; effect_name?: string; param_index?: number; param_name?: string; time_seconds?: number; value: number; interpolation?: string }) => {
+      handler: async (args: { track_index?: number; clip_index?: number; effect_index?: number; effect_name?: string; param_index?: number; param_name?: string; time_seconds?: number; value: number | number[]; interpolation?: string }) => {
+        const isArray = Array.isArray(args.value);
+        const valueExpr = isArray
+          ? `[${(args.value as number[]).join(", ")}]`
+          : (typeof args.value === "number" ? String(args.value) : "null");
         const code = `
     const __ti = ${args.track_index ?? 0};
     const __ci = ${args.clip_index ?? 0};
@@ -704,9 +718,9 @@ VERIFIABLE on stable 26.2.2 (unlike \`uxp_set_audio_param\`): video ComponentPar
     const __pidx = ${args.param_index ?? "null"};
     const __pname = ${JSON.stringify(args.param_name ?? null)};
     const __time = ${typeof args.time_seconds === "number" ? args.time_seconds : 0};
-    const __value = ${typeof args.value === "number" ? args.value : "null"};
+    const __value = ${valueExpr};
     const __interp = ${JSON.stringify(args.interpolation ?? null)};
-    if (__value == null) return __error("value (number) is required.");
+    if (__value == null) return __error("value is required.");
     if (__eidx == null && __ename == null) return __error("Provide effect_index or effect_name.");
     if (__pidx == null && __pname == null) return __error("Provide param_index or param_name.");
     ${VIDEO_HELPERS_JS}

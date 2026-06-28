@@ -327,10 +327,15 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
 
     add_keyframe: {
       description:
-        "Add a keyframe to an effect property at a specific time. " +
+        "Add a keyframe to an effect property at a specific time (CEP/ExtendScript route). " +
         "Accepts scalar (number) OR array values — use an array for multi-dimensional " +
         "properties such as Motion > Position [x, y], Scale Width/Height [w, h], " +
-        "or any 2D/3D property. Scalar is used for 1D properties (Opacity, Rotation, etc.).",
+        "or any 2D/3D property. Scalar is used for 1D properties (Opacity, Rotation, etc.). " +
+        "LIMITATION: on Premiere 26.x, Motion intrinsic properties (Position, Scale, Rotation, " +
+        "Anchor Point) do not support per-time keyframe writes via ExtendScript — getValue() " +
+        "and setValueAtKey() ignore the time argument and always read/write the last value. " +
+        "For Motion keyframes on Premiere 26.x use uxp_set_effect_keyframe instead " +
+        "(effect_name='Motion', param_name='Position', value=[x,y]).",
       parameters: {
         type: "object" as const,
         properties: {
