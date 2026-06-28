@@ -46,16 +46,42 @@ export function getTimelineTools(bridgeOptions: BridgeOptions) {
           if (!item) return __error("Project item not found: ${escapeForExtendScript(args.item_id)}");
           var sourceNodeId = item.nodeId;
 
-          var startTicks = __secondsToTicks(${startSeconds}).toString();
-          seq.insertClip(item, startTicks, ${trackIndex}, ${audioTrackIndex});
+          // Use Time object (not raw JS ticks string) — seq.insertClip on Premiere 26
+          // silently drops clips to position 0 when given a raw numeric string; the
+          // ExtendScript Time object is the only reliable form across versions.
+          var startT = new Time(); startT.seconds = ${startSeconds};
+          seq.insertClip(item, startT.ticks, ${trackIndex}, ${audioTrackIndex});
 
-          var cleanupResult = ${cleanup ? "__removeAutoLinkedAudio(seq, sourceNodeId, startTicks, 0.15)" : "null"};
+          // Verify clip was actually placed near the requested position.
+          var placedOk = false, placedAt = null, placedNote = null;
+          var vt = seq.videoTracks[${trackIndex}];
+          if (vt) {
+            var tolTicks = Math.round(0.5 * 254016000000); // 0.5s tolerance
+            for (var pi = 0; pi < vt.clips.numItems; pi++) {
+              var pc = vt.clips[pi];
+              try {
+                var pcStart = parseFloat(pc.start.ticks);
+                var wantedStart = parseFloat(startT.ticks);
+                if (Math.abs(pcStart - wantedStart) <= tolTicks) {
+                  placedOk = true;
+                  placedAt = __ticksToSeconds(pc.start.ticks);
+                  break;
+                }
+              } catch(epv) {}
+            }
+            if (!placedOk) placedNote = "Clip may have landed at 0 or wrong position (Premiere 26 known regression). Verify in timeline.";
+          }
+
+          var cleanupResult = ${cleanup ? "__removeAutoLinkedAudio(seq, sourceNodeId, startT.ticks, 0.15)" : "null"};
 
           return __result({
             added: true,
             item: item.name,
             trackIndex: ${trackIndex},
             startSeconds: ${startSeconds},
+            placedAt: placedAt,
+            positionVerified: placedOk,
+            note: placedNote,
             autoLinkedAudioCleanup: cleanupResult
           });
         `);
