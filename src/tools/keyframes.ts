@@ -302,7 +302,11 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
             for (var k = 0; k < keys.length; k++) {
               var time = keys[k];
               var val = null;
-              try { val = prop.getValueAtKey(time); } catch(e) {}
+              // getValueAtKey ignores the time arg and returns last value (Premiere bug).
+              // getValueAtTime is accurate: returns interpolated value at the exact time.
+              try { val = prop.getValueAtTime(time); } catch(e) {
+                try { val = prop.getValueAtKey(time); } catch(e2) {}
+              }
               keyframes.push({
                 time: __ticksToSeconds(time.ticks),
                 value: val
@@ -401,10 +405,13 @@ export function getKeyframeTools(bridgeOptions: BridgeOptions) {
             if (!prop.isTimeVarying()) prop.setTimeVarying(true);
           } catch(e) {}
 
-          var time = new Time();
-          time.ticks = __secondsToTicks(${args.time_seconds}).toString();
-          prop.addKey(time);
-          prop.setValueAtKey(time, ${valueExpr}, true);
+          // Move playhead to the target sequence-time, then setValue.
+          // This is more reliable than addKey+setValueAtKey: addKey accumulates
+          // duplicate keys across runs causing setValueAtKey to return false.
+          // setPlayerPosition+setValue lets Premiere handle keyframe insertion natively.
+          var seqTimeTicks = parseFloat(clip.start.ticks) + __secondsToTicks(${args.time_seconds});
+          app.project.activeSequence.setPlayerPosition(String(Math.round(seqTimeTicks)));
+          prop.setValue(${valueExpr}, true);
 
           return __result({
             added: true,
