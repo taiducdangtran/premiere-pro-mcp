@@ -241,12 +241,56 @@ type FfmpegResult =
   | { success: true; outputPath: string }
   | { success: false; error: string };
 
+// Sony XAVC and other cameras embed timecode in a data stream (not format.start_time).
+// Premiere Pro's clip.inPoint.seconds returns the timecode-relative value (e.g. 1437s for
+// a clip whose first frame has TC 00:23:57:40). ffmpeg seeks from byte-0 of the file
+// (file-relative, not TC-relative). We must subtract the embedded TC offset before seeking.
+function getTcOffsetSeconds(sourcePath: string, ffmpegBin: string): number {
+  const ffprobeBin = ffmpegBin.replace(/ffmpeg$/, "ffprobe");
+  if (!existsSync(ffprobeBin)) return 0;
+  let probe: { streams?: Array<{ codec_type?: string; r_frame_rate?: string; tags?: { timecode?: string } }>; format?: { tags?: { timecode?: string } } };
+  try {
+    const out = execFileSync(ffprobeBin, [
+      "-v", "quiet", "-print_format", "json",
+      "-show_format", "-show_streams", sourcePath,
+    ], { stdio: "pipe", timeout: 8000 });
+    probe = JSON.parse(out.toString()) as typeof probe;
+  } catch { return 0; }
+
+  // Find timecode string (any stream or format tags)
+  let tcStr: string | undefined;
+  let fpsStr = "25";
+  for (const s of probe.streams ?? []) {
+    if (s.codec_type === "video") fpsStr = s.r_frame_rate ?? fpsStr;
+    if (!tcStr) tcStr = s.tags?.timecode;
+  }
+  if (!tcStr) tcStr = probe.format?.tags?.timecode;
+  if (!tcStr) return 0;
+
+  // Parse fps "60000/1001" or "25"
+  let fps = 25;
+  try {
+    if (fpsStr.includes("/")) { const [a, b] = fpsStr.split("/"); fps = Number(a) / Number(b); }
+    else fps = Number(fpsStr);
+  } catch { fps = 25; }
+
+  // Parse "HH:MM:SS:FF" or "HH:MM:SS;FF" (drop-frame uses semicolon)
+  const m = /^(\d+):(\d+):(\d+)[:;](\d+)$/.exec(tcStr.trim());
+  if (!m) return 0;
+  const [, hh, mm, ss, ff] = m.map(Number);
+  const offset = hh * 3600 + mm * 60 + ss + ff / fps;
+  return offset > 0 ? offset : 0;
+}
+
 function runFfmpegFrame(opts: {
   sourcePath: string;
   sourceTime: number;
   outputPath: string;
   maxWidth: number;
   format: "jpg" | "png";
+  // true when sourceTime came from Premiere's clip.inPoint.seconds (TC-relative).
+  // false when sourceTime is a raw file position the caller computed directly.
+  premiereTime?: boolean;
 }): FfmpegResult {
   const ffmpegBin = findFfmpeg();
   if (!ffmpegBin) {
@@ -260,7 +304,13 @@ function runFfmpegFrame(opts: {
     try { mkdirSync(outDir, { recursive: true }); }
     catch (e) { return { success: false, error: `Cannot create output dir ${outDir}: ${e instanceof Error ? e.message : String(e)}` }; }
   }
-  const ffArgs: string[] = ["-ss", String(opts.sourceTime), "-i", opts.sourcePath, "-frames:v", "1", "-update", "1"];
+  // Premiere's clip.inPoint.seconds is timecode-relative (e.g. 1437s for a Sony XAVC clip
+  // whose first frame has TC 00:23:57:40). ffmpeg seeks from byte-0 of the file.
+  // Subtract the embedded TC offset so the seek lands at the correct file position.
+  // Skip correction when the caller already provides a file-relative position.
+  const tcOffset = (opts.premiereTime !== false) ? getTcOffsetSeconds(opts.sourcePath, ffmpegBin) : 0;
+  const seekTime = Math.max(0, opts.sourceTime - tcOffset);
+  const ffArgs: string[] = ["-ss", String(seekTime), "-i", opts.sourcePath, "-frames:v", "1", "-update", "1"];
   if (opts.maxWidth > 0) ffArgs.push("-vf", `scale='min(${opts.maxWidth},iw)':-2`);
   if (opts.format === "jpg") ffArgs.push("-q:v", "4");
   ffArgs.push("-y", opts.outputPath);
@@ -271,7 +321,7 @@ function runFfmpegFrame(opts: {
     return { success: false, error: `ffmpeg failed: ${e instanceof Error ? e.message : String(e)}. stderr: ${stderr.slice(-400)}` };
   }
   if (!existsSync(opts.outputPath)) {
-    return { success: false, error: `ffmpeg ran but no output at: ${opts.outputPath}` };
+    return { success: false, error: `ffmpeg ran but no output at: ${opts.outputPath} (sourceTime=${opts.sourceTime.toFixed(3)}s tcOffset=${tcOffset.toFixed(3)}s seekTime=${seekTime.toFixed(3)}s)` };
   }
   return { success: true, outputPath: opts.outputPath };
 }
@@ -1260,7 +1310,9 @@ export function getExportTools(bridgeOptions: BridgeOptions) {
         const safeName = (itemName ?? "frame").replace(/[^a-zA-Z0-9._-]/g, "_");
         const outputPath = args.output_path ?? join(homedir(), "Documents", "ae-mcp-output", "frames", `${safeName}_${sourceTime.toFixed(3)}s.${format}`);
 
-        const ff = runFfmpegFrame({ sourcePath, sourceTime, outputPath, maxWidth: args.max_width ?? 1920, format });
+        // Mode B: sourceTime computed from clip.inPoint (TC-relative) → needs TC correction.
+        // Mode A: sourceTime = user-supplied file position → already file-relative, no correction.
+        const ff = runFfmpegFrame({ sourcePath, sourceTime, outputPath, maxWidth: args.max_width ?? 1920, format, premiereTime: !!args.clip_id });
         if (!ff.success) return { success: false, error: ff.error };
 
         const stat = statSync(outputPath);
